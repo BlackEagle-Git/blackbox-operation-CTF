@@ -1,0 +1,6 @@
+{
+  "name": "Blackbox Operation",
+  "description": "Multiplayer 3D tactical forest FPS where operatives hunt 20 encrypted blackboxes, crack real cryptographic ciphers, and unlock the Whitebox.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

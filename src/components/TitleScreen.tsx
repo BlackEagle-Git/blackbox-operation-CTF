@@ -1,0 +1,480 @@
+import { useState } from 'react';
+import { Shield, Trash2, Trophy, UserCheck, Volume2, VolumeX } from 'lucide-react';
+import { abbreviatePlayerName, ADMIN_VEHICLES, SKINS, VEHICLES } from '../game/rules.ts';
+import type {
+  CountryCode,
+  Gender,
+  HighScoreEntry,
+  PlayerProfile,
+  VehicleId,
+} from '../game/types.ts';
+
+interface TitleScreenProps {
+  profile: PlayerProfile;
+  onChangeProfile: (next: PlayerProfile) => void;
+  onDeploy: () => void;
+  highScores: HighScoreEntry[];
+  authEmail: string | null;
+  onSignInGoogle: () => void;
+  onSignOut: () => void;
+  muted: boolean;
+  onToggleMute: () => void;
+  onResetHighScores?: () => Promise<boolean>;
+}
+
+const COUNTRIES: Array<{ code: CountryCode; label: string }> = [
+  { code: 'usa', label: 'USA' },
+  { code: 'russia', label: 'Russia' },
+  { code: 'china', label: 'China' },
+  { code: 'algeria', label: 'Algeria' },
+  { code: 'uk', label: 'UK' },
+];
+
+function FlagIcon({ country }: { country: CountryCode }) {
+  if (country === 'usa') {
+    return (
+      <svg viewBox="0 0 24 16" className="w-5 h-3.5 shrink-0 rounded-[2px]">
+        <rect width="24" height="16" fill="#b22234" />
+        <rect y="2" width="24" height="2" fill="#fff" />
+        <rect y="6" width="24" height="2" fill="#fff" />
+        <rect y="10" width="24" height="2" fill="#fff" />
+        <rect y="14" width="24" height="2" fill="#fff" />
+        <rect width="10" height="9" fill="#3c3b6e" />
+      </svg>
+    );
+  }
+  if (country === 'russia') {
+    return (
+      <svg viewBox="0 0 24 16" className="w-5 h-3.5 shrink-0 rounded-[2px]">
+        <rect width="24" height="5.3" fill="#ffffff" />
+        <rect y="5.3" width="24" height="5.4" fill="#0039a6" />
+        <rect y="10.7" width="24" height="5.3" fill="#d52b1e" />
+      </svg>
+    );
+  }
+  if (country === 'china') {
+    return (
+      <svg viewBox="0 0 24 16" className="w-5 h-3.5 shrink-0 rounded-[2px]">
+        <rect width="24" height="16" fill="#de2910" />
+        <circle cx="5.5" cy="5.5" r="2.2" fill="#ffde00" />
+      </svg>
+    );
+  }
+  if (country === 'algeria') {
+    return (
+      <svg viewBox="0 0 24 16" className="w-5 h-3.5 shrink-0 rounded-[2px]">
+        <rect width="12" height="16" fill="#006233" />
+        <rect x="12" width="12" height="16" fill="#ffffff" />
+        <circle cx="12" cy="8" r="3.4" fill="#d21034" />
+        <circle cx="13" cy="8" r="2.7" fill="#ffffff" />
+        <circle cx="13.5" cy="8" r="0.9" fill="#d21034" />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 24 16" className="w-5 h-3.5 shrink-0 rounded-[2px]">
+      <rect width="24" height="16" fill="#012169" />
+      <path d="M0 0L24 16M24 0L0 16" stroke="#fff" strokeWidth="2.5" />
+      <path d="M12 0V16M0 8H24" stroke="#fff" strokeWidth="4" />
+      <path d="M12 0V16M0 8H24" stroke="#c8102e" strokeWidth="2.2" />
+    </svg>
+  );
+}
+
+export function TitleScreen({
+  profile,
+  onChangeProfile,
+  onDeploy,
+  highScores,
+  authEmail,
+  onSignInGoogle,
+  onSignOut,
+  muted,
+  onToggleMute,
+  onResetHighScores,
+}: TitleScreenProps) {
+  const [adminPassInput, setAdminPassInput] = useState(profile.adminCode || '');
+  const [adminError, setAdminError] = useState('');
+  const [verifyingAdmin, setVerifyingAdmin] = useState(false);
+  const [confirmingReset, setConfirmingReset] = useState(false);
+  const [resettingHall, setResettingHall] = useState(false);
+
+  const isTypingAdmin = profile.fullName.trim().toLowerCase() === 'admin';
+  const abbreviatedPreview = profile.isAdmin
+    ? profile.displayName || '(Hidden Identity)'
+    : abbreviatePlayerName(profile.fullName, false);
+
+  const handleNameChange = (val: string) => {
+    const lower = val.trim().toLowerCase();
+    onChangeProfile({
+      ...profile,
+      fullName: val,
+      displayName: profile.isAdmin ? profile.displayName : abbreviatePlayerName(val, false),
+      isAdmin: lower === 'admin' ? profile.isAdmin : false,
+      vehicleId: lower === 'admin' ? profile.vehicleId : 'none',
+    });
+    setAdminError('');
+  };
+
+  const handleVerifyAdmin = async () => {
+    setVerifyingAdmin(true);
+    setAdminError('');
+    try {
+      const res = await fetch('/api/admin/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: adminPassInput }),
+      });
+      const data = await res.json();
+      if (data.valid) {
+        onChangeProfile({
+          ...profile,
+          isAdmin: true,
+          adminCode: adminPassInput,
+          displayName: '',
+        });
+      } else {
+        setAdminError('Access code rejected.');
+      }
+    } catch {
+      setAdminError('Unable to verify access code.');
+    } finally {
+      setVerifyingAdmin(false);
+    }
+  };
+
+  const handleConfirmResetHall = async () => {
+    if (!onResetHighScores) return;
+    setResettingHall(true);
+    await onResetHighScores();
+    setResettingHall(false);
+    setConfirmingReset(false);
+  };
+
+  return (
+    <div className="fixed inset-0 z-20 flex flex-col justify-between p-3.5 sm:p-5 md:p-8 pointer-events-none overflow-y-auto">
+      {/* Top Row: Bespoke SVG Emblem Lockup + Sound & Account */}
+      <div className="flex items-center justify-between gap-2 sm:gap-4">
+        <div className="pointer-events-auto shrink-0">
+          <svg
+            viewBox="0 0 420 74"
+            className="w-[180px] sm:w-[280px] md:w-[400px] h-auto drop-shadow-[0_4px_16px_rgba(0,0,0,0.8)]"
+            aria-label="Blackbox Operation"
+          >
+            <rect x="2" y="8" width="52" height="52" rx="4" fill="#111827" stroke="#f59e0b" strokeWidth="2.5" />
+            <circle cx="28" cy="34" r="14" fill="none" stroke="#f59e0b" strokeWidth="2" />
+            <path d="M28 15V23M28 45V53M9 34H17M39 34H47" stroke="#f59e0b" strokeWidth="2" />
+            <rect x="23" y="29" width="10" height="10" fill="#f59e0b" />
+            <text
+              x="68"
+              y="36"
+              fill="#f8fafc"
+              fontFamily="Chakra Petch, sans-serif"
+              fontWeight="700"
+              fontSize="28"
+              letterSpacing="2"
+            >
+              BLACKBOX
+            </text>
+            <text
+              x="69"
+              y="58"
+              fill="#f59e0b"
+              fontFamily="Chakra Petch, sans-serif"
+              fontWeight="600"
+              fontSize="16"
+              letterSpacing="5.5"
+            >
+              OPERATION
+            </text>
+          </svg>
+        </div>
+
+        <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto shrink-0">
+          {authEmail ? (
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="cryzen-hud-box px-2.5 sm:px-3 py-2 text-xs font-medium text-slate-200 hover:border-amber-500/60 transition-colors flex items-center gap-1.5 sm:gap-2 rounded"
+            >
+              <UserCheck className="w-4 h-4 text-emerald-400" />
+              <span className="max-w-[90px] sm:max-w-[140px] truncate">{authEmail}</span>
+              <span className="hidden sm:inline text-slate-400">· Sign out</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onSignInGoogle}
+              className="cryzen-hud-box px-2.5 sm:px-3 py-2 text-xs font-medium text-slate-200 hover:border-amber-500/60 transition-colors rounded whitespace-nowrap"
+            >
+              <span className="hidden sm:inline">Save Progress with Google</span>
+              <span className="sm:hidden">Sign In</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onToggleMute}
+            aria-label={muted ? 'Unmute Audio' : 'Mute Audio'}
+            className="cryzen-hud-box w-9 h-9 flex items-center justify-center rounded text-slate-200 hover:border-amber-500/60 transition-colors"
+          >
+            {muted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4" />}
+          </button>
+        </div>
+      </div>
+
+      {/* Main Content: Left Deployment Loadout + Calm Center Forest Vista + Right High Scores */}
+      <div className="flex flex-col lg:flex-row items-stretch lg:items-end justify-between gap-6 my-auto py-4">
+        {/* Deployment Card (Cryzen.io sharp tactical style) */}
+        <div className="cryzen-panel pointer-events-auto w-full max-w-[410px] rounded p-5 space-y-4">
+          <div className="flex items-center justify-between border-b border-white/10 pb-3">
+            <h2 className="font-display text-lg font-bold tracking-wide text-white">
+              Operative Deployment
+            </h2>
+            <span className="font-mono-tabular text-xs text-amber-400">
+              {abbreviatedPreview}
+            </span>
+          </div>
+
+          <div className="space-y-1.5">
+            <label htmlFor="full-name-input" className="block text-xs font-medium text-slate-300">
+              Full Name (abbreviated in field)
+            </label>
+            <input
+              id="full-name-input"
+              type="text"
+              value={profile.fullName}
+              onChange={(e) => handleNameChange(e.target.value)}
+              placeholder="e.g. Debab Mohammed"
+              className="w-full bg-[#090c11] border border-white/15 rounded px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-500"
+            />
+          </div>
+
+          {isTypingAdmin && !profile.isAdmin && (
+            <div className="bg-[#090c11] border border-amber-500/40 rounded p-3 space-y-2">
+              <label htmlFor="admin-code-input" className="block text-xs font-medium text-amber-400">
+                Admin Authorization Code
+              </label>
+              <div className="flex gap-2">
+                <input
+                  id="admin-code-input"
+                  type="password"
+                  value={adminPassInput}
+                  onChange={(e) => setAdminPassInput(e.target.value)}
+                  placeholder="Enter access code"
+                  className="flex-1 bg-[#0d1117] border border-white/15 rounded px-2.5 py-1.5 text-xs font-mono text-white focus:outline-none focus:border-amber-500"
+                />
+                <button
+                  type="button"
+                  onClick={handleVerifyAdmin}
+                  disabled={verifyingAdmin}
+                  className="px-3 py-1.5 bg-amber-500 text-slate-950 font-semibold text-xs rounded hover:bg-amber-400 transition-colors"
+                >
+                  {verifyingAdmin ? '...' : 'Unlock'}
+                </button>
+              </div>
+              {adminError && <p className="text-xs text-rose-400">{adminError}</p>}
+            </div>
+          )}
+
+          {profile.isAdmin && (
+            <div className="bg-[#090c11] border border-amber-500/50 rounded p-3 space-y-2.5">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-400">
+                <Shield className="w-3.5 h-3.5" />
+                <span>Admin Mode Active</span>
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="admin-alias-input" className="block text-xs text-slate-300">
+                  Disguise Callsign (optional, leave empty to hide)
+                </label>
+                <input
+                  id="admin-alias-input"
+                  type="text"
+                  value={profile.displayName}
+                  onChange={(e) => onChangeProfile({ ...profile, displayName: e.target.value })}
+                  placeholder="Leave empty or enter alias"
+                  className="w-full bg-[#0d1117] border border-white/15 rounded px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500"
+                />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="admin-vehicle-select" className="block text-xs text-slate-300">
+                  Deploy Unit / Vehicle
+                </label>
+                <select
+                  id="admin-vehicle-select"
+                  value={profile.vehicleId}
+                  onChange={(e) =>
+                    onChangeProfile({ ...profile, vehicleId: e.target.value as VehicleId })
+                  }
+                  className="w-full bg-[#0d1117] border border-white/15 rounded px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500"
+                >
+                  {ADMIN_VEHICLES.map((vid) => (
+                    <option key={vid} value={vid}>
+                      {VEHICLES[vid].name} ({VEHICLES[vid].maxHp} HP)
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {onResetHighScores && (
+                <div className="pt-1 border-t border-white/10 flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-slate-400">Hall of Operatives DB</span>
+                  {confirmingReset ? (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleConfirmResetHall}
+                        disabled={resettingHall}
+                        className="px-2 py-1 rounded bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-semibold transition-colors"
+                      >
+                        {resettingHall ? 'Clearing...' : 'Confirm Reset'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmingReset(false)}
+                        className="px-2 py-1 rounded bg-white/10 hover:bg-white/20 text-slate-300 text-[11px]"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid="admin-reset-hall-btn"
+                      onClick={() => setConfirmingReset(true)}
+                      className="flex items-center gap-1 px-2.5 py-1 rounded bg-rose-500/15 border border-rose-500/45 text-rose-300 hover:bg-rose-500/25 text-[11px] font-semibold transition-colors"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Reset Hall</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Gender Selector */}
+          <div className="grid grid-cols-2 gap-2">
+            {(['male', 'female'] as Gender[]).map((g) => (
+              <button
+                key={g}
+                type="button"
+                onClick={() => onChangeProfile({ ...profile, gender: g })}
+                className={`py-2 px-3 rounded text-xs font-semibold border transition-colors ${
+                  profile.gender === g
+                    ? 'bg-amber-500 text-slate-950 border-amber-400'
+                    : 'bg-[#090c11] text-slate-300 border-white/12 hover:border-white/30'
+                }`}
+              >
+                {g === 'male' ? 'Armed Male' : 'Armed Female'}
+              </button>
+            ))}
+          </div>
+
+          {/* Nation / Arm Flag Skin Selector */}
+          <div className="space-y-1.5">
+            <span className="block text-xs font-medium text-slate-300">
+              Military Uniform & Right-Arm Insignia
+            </span>
+            <div className="grid grid-cols-5 gap-1.5">
+              {COUNTRIES.map((c) => (
+                <button
+                  key={c.code}
+                  type="button"
+                  onClick={() => onChangeProfile({ ...profile, country: c.code })}
+                  title={SKINS[c.code].label}
+                  className={`flex flex-col items-center gap-1 py-2 px-1 rounded border text-[11px] font-medium transition-colors ${
+                    profile.country === c.code
+                      ? 'bg-white/12 border-amber-500 text-white'
+                      : 'bg-[#090c11] border-white/10 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <FlagIcon country={c.code} />
+                  <span>{c.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            data-start="true"
+            onClick={onDeploy}
+            className="w-full py-3 px-4 rounded bg-amber-500 hover:bg-amber-400 active:translate-y-px text-slate-950 font-display font-bold text-base tracking-wider uppercase transition-all"
+          >
+            Deploy to Forest
+          </button>
+        </div>
+
+        {/* High Score Table (Desktop right-hand corner, compact) */}
+        <div className="cryzen-panel pointer-events-auto hidden md:block w-[320px] rounded p-4 space-y-3">
+          <div className="flex items-center justify-between border-b border-white/10 pb-2">
+            <div className="flex items-center gap-2 text-sm font-display font-bold text-white">
+              <Trophy className="w-4 h-4 text-amber-400" />
+              <span>Hall of Operatives</span>
+            </div>
+            {profile.isAdmin && onResetHighScores ? (
+              confirmingReset ? (
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={handleConfirmResetHall}
+                    disabled={resettingHall}
+                    className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-semibold"
+                  >
+                    {resettingHall ? '...' : 'Confirm'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmingReset(false)}
+                    className="px-1.5 py-0.5 rounded bg-white/10 text-slate-300 text-[11px]"
+                  >
+                    No
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmingReset(true)}
+                  title="Reset Hall of Operatives database"
+                  className="flex items-center gap-1 px-2 py-0.5 rounded bg-rose-500/15 border border-rose-500/40 text-rose-300 hover:bg-rose-500/25 text-[11px] font-semibold transition-colors"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  <span>Reset</span>
+                </button>
+              )
+            ) : (
+              <span className="text-xs text-slate-400">Top Scores</span>
+            )}
+          </div>
+          {highScores.length === 0 ? (
+            <p className="text-xs text-slate-400 py-4 text-center">
+              No Whitebox victories recorded yet. Be the first Prince of the Game.
+            </p>
+          ) : (
+            <div className="space-y-1.5 max-h-[210px] overflow-y-auto">
+              {highScores.slice(0, 7).map((entry, idx) => (
+                <div
+                  key={`${entry.playerName}-${idx}`}
+                  className="flex items-center justify-between text-xs py-1 border-b border-white/5 last:border-none"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="font-mono-tabular text-slate-500 w-4">{idx + 1}.</span>
+                    <span className="truncate text-slate-100 font-medium">{entry.playerName}</span>
+                  </div>
+                  <div className="flex items-center gap-3 font-mono-tabular shrink-0">
+                    <span className="text-slate-400">{entry.cardsCollected}/20</span>
+                    <span className="text-amber-400 font-semibold">{entry.score}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Single flat control-hint line in bottom safe margin */}
+      <div className="text-center text-xs text-slate-300/90 hud-text-stroke tracking-wide">
+        WASD Move · Mouse Aim &amp; Fire · Right-Click Scope · 1–0 Weapons · E Inspect Box · Esc Pause
+      </div>
+    </div>
+  );
+}
