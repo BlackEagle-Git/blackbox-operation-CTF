@@ -1,11 +1,57 @@
-import { EyeOff, Flashlight, Pause, Volume2, VolumeX } from 'lucide-react';
-import { getCompassHeading, WEAPON_ORDER, WEAPONS, VEHICLES } from '../game/rules.ts';
+import { useState } from 'react';
+import {
+  Bot,
+  Crosshair,
+  Eye,
+  EyeOff,
+  Flashlight,
+  Pause,
+  Plane,
+  Radio,
+  Satellite,
+  Shield,
+  Snowflake,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import {
+  getCompassHeading,
+  getCountrySpecialSpec,
+  getCountryWeapons,
+  isSniperWeapon,
+  VEHICLES,
+  WEAPONS,
+} from '../game/rules.ts';
 import type { HudLiveSnapshot, TouchInputState } from './GameCanvas.tsx';
-import type { KillFeedItem, NetworkPlayer, WeaponId } from '../game/types.ts';
+import type { CountryCode, KillFeedItem, NetworkCompanion, NetworkPlayer, WeaponId } from '../game/types.ts';
+
+function formatCooldown(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+function SpecialIcon({ country, className }: { country: CountryCode; className?: string }) {
+  switch (country) {
+    case 'usa':
+      return <Plane className={className} />;
+    case 'russia':
+      return <Satellite className={className} />;
+    case 'china':
+      return <Bot className={className} />;
+    case 'uk':
+      return <Radio className={className} />;
+    case 'algeria':
+    default:
+      return <Eye className={className} />;
+  }
+}
 
 interface GameHudProps {
   hud: HudLiveSnapshot;
   players: NetworkPlayer[];
+  companions: NetworkCompanion[];
   localPlayerId: string | null;
   cardsCollected: number[];
   score: number;
@@ -22,6 +68,7 @@ interface GameHudProps {
 export function GameHud({
   hud,
   players,
+  companions,
   localPlayerId,
   cardsCollected,
   score,
@@ -34,15 +81,18 @@ export function GameHud({
   touchInputRef,
   respawning,
 }: GameHudProps) {
+  const [tacCursor, setTacCursor] = useState<{ x: number; y: number } | null>(null);
+
   const hpPct = Math.max(0, Math.min(100, Math.round((hud.hp / Math.max(1, hud.maxHp)) * 100)));
+  const countryWeapons = getCountryWeapons(hud.country);
+  const specialSpec = getCountrySpecialSpec(hud.country);
   const weaponSpec = WEAPONS[hud.weaponId];
   const vehicleSpec = VEHICLES[hud.vehicleId];
   const showHitmarker = performance.now() - hud.hitmarkerAt < 180;
   const isSniperOpticActive =
-    hud.adsZoom &&
-    (hud.weaponId === 'awm' || hud.weaponId === 'barrett') &&
-    hud.vehicleId === 'none';
+    hud.adsZoom && isSniperWeapon(hud.weaponId) && hud.vehicleId === 'none' && hud.tacMode === 'none' && !hud.fpvActive;
   const heading = getCompassHeading(hud.yaw);
+  const onFoot = hud.vehicleId === 'none';
 
   return (
     <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-3 md:p-5">
@@ -52,6 +102,173 @@ export function GameHud({
           className="fixed inset-0 pointer-events-none"
           style={{ boxShadow: 'inset 0 0 110px rgba(239, 68, 68, 0.55)' }}
         />
+      )}
+
+      {/* USA UAV Support & Russia Orbital Satellite Live Overhead Strike Interface */}
+      {hud.tacMode !== 'none' && !respawning && (
+        <div
+          data-testid="tac-targeting-overlay"
+          onMouseMove={(e) => setTacCursor({ x: e.clientX, y: e.clientY })}
+          onClick={(e) => {
+            if ((e.target as HTMLElement | null)?.closest('button')) return;
+            touchInputRef.current.tacTargetClick = { clientX: e.clientX, clientY: e.clientY };
+          }}
+          className="fixed inset-0 z-30 pointer-events-auto cursor-crosshair select-none flex flex-col justify-between p-4"
+          style={{
+            backgroundImage:
+              hud.tacMode === 'usa_uav'
+                ? 'radial-gradient(circle at center, rgba(14, 165, 233, 0.04) 0%, rgba(4, 12, 24, 0.48) 85%)'
+                : 'radial-gradient(circle at center, rgba(239, 68, 68, 0.04) 0%, rgba(12, 8, 12, 0.52) 85%)',
+          }}
+        >
+          {/* Top Aerial Recon Bar */}
+          <div className="flex items-center justify-between gap-3 bg-[#090f18]/92 border border-white/20 px-4 py-2.5 rounded">
+            <div className="flex items-center gap-2.5">
+              {hud.tacMode === 'usa_uav' ? (
+                <Plane className="w-5 h-5 text-sky-400" />
+              ) : (
+                <Satellite className="w-5 h-5 text-rose-400" />
+              )}
+              <div>
+                <div className="font-display text-xs sm:text-sm font-bold tracking-wider text-white">
+                  {hud.tacMode === 'usa_uav'
+                    ? 'USA UAV LOCAL RECON — CLICK TARGET FOR F-35 AIRSTRIKE'
+                    : 'RUSSIA ORBITAL SATELLITE — CLICK MAP TARGET FOR KALIBR CRUISE MISSILE'}
+                </div>
+                <div className="text-[11px] font-mono-tabular text-slate-300">
+                  {hud.tacMode === 'usa_uav'
+                    ? `CENTERED AT (${hud.x}, ${hud.z}) · 58m STRIKE ZONE · AUTOMATIC F-35 FLYBY`
+                    : 'FULL 280m × 280m SATELLITE COVERAGE · PRECISION CRUISE MISSILE WARHEAD'}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="tac-cancel-btn"
+              onClick={(e) => {
+                e.stopPropagation();
+                touchInputRef.current.tacCancelPressed = true;
+              }}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-white/10 hover:bg-rose-600/80 border border-white/20 text-xs font-semibold text-white transition-colors"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Cancel [ESC]</span>
+            </button>
+          </div>
+
+          {/* Center UAV Sector Ring or Full Satellite Grid */}
+          <div className="fixed inset-0 pointer-events-none flex items-center justify-center">
+            {hud.tacMode === 'usa_uav' ? (
+              <div className="w-[min(66vw,66vh)] h-[min(66vw,66vh)] rounded-full border-2 border-dashed border-sky-400/65 flex items-center justify-center relative">
+                <div className="w-3 h-3 rounded-full bg-amber-400 ring-4 ring-amber-400/30" />
+                <span className="absolute -bottom-6 text-[10px] font-mono-tabular text-sky-300 bg-black/75 px-2 py-0.5 rounded">
+                  SOLDIER ORIGIN · 58m UAV SNAPSHOT
+                </span>
+              </div>
+            ) : (
+              <div className="w-[min(76vw,76vh)] h-[min(76vw,76vh)] border border-rose-400/45 relative flex items-center justify-center">
+                <div className="w-px h-full bg-rose-400/20" />
+                <div className="h-px w-full bg-rose-400/20 absolute" />
+                <span className="absolute -bottom-6 text-[10px] font-mono-tabular text-rose-300 bg-black/75 px-2 py-0.5 rounded">
+                  ORBITAL SAT-CAM · ENTIRE ARENA (280m × 280m)
+                </span>
+              </div>
+            )}
+          </div>
+
+          {/* Live Cursor Target Reticle */}
+          {tacCursor && (
+            <div
+              className="fixed pointer-events-none -translate-x-1/2 -translate-y-1/2 flex flex-col items-center"
+              style={{ left: tacCursor.x, top: tacCursor.y }}
+            >
+              <Crosshair
+                className={`w-9 h-9 ${hud.tacMode === 'usa_uav' ? 'text-sky-300' : 'text-rose-400'}`}
+              />
+              <span className="mt-1 bg-black/85 border border-white/20 px-1.5 py-0.5 rounded text-[9px] font-mono-tabular text-amber-300 whitespace-nowrap">
+                {hud.tacMode === 'usa_uav' ? 'CLICK: CALL F-35' : 'CLICK: LAUNCH CRUISE MISSILE'}
+              </span>
+            </div>
+          )}
+
+          <div className="self-center bg-[#090f18]/90 border border-white/15 px-4 py-1.5 rounded text-[11px] font-mono-tabular text-slate-300">
+            Click anywhere on the live aerial feed to designate impact coordinates · [RMB / ESC] Abort
+          </div>
+        </div>
+      )}
+
+      {/* UK FPV Kamikaze Drone First-Person Goggle OSD */}
+      {hud.fpvActive && !respawning && (
+        <div
+          data-testid="fpv-hud-overlay"
+          className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-4"
+          style={{ boxShadow: 'inset 0 0 95px rgba(16, 185, 129, 0.28)' }}
+        >
+          <div className="self-center bg-[#091310]/92 border border-emerald-400/60 px-4 py-1.5 rounded flex items-center gap-3 font-mono-tabular text-xs">
+            <Radio className="w-4 h-4 text-emerald-400 animate-pulse" />
+            <span className="font-bold text-emerald-300 tracking-wider">FPV KAMIKAZE LINK ACTIVE</span>
+            <span className="text-slate-400">·</span>
+            <span className="text-amber-300">SOLDIER HIDDEN</span>
+            <span className="text-slate-400">·</span>
+            <span className="text-white">BAT {hud.fpvRemainingSec}s</span>
+          </div>
+
+          <div className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none flex flex-col items-center">
+            <div className="w-28 h-20 border-x-2 border-emerald-400/65 flex items-center justify-center">
+              <div className="w-4 h-px bg-emerald-400" />
+              <div className="w-1.5 h-1.5 rounded-full bg-rose-500 mx-2" />
+              <div className="w-4 h-px bg-emerald-400" />
+            </div>
+            <div className="mt-2 text-[10px] font-mono-tabular text-emerald-300 bg-black/70 px-2 py-0.5 rounded">
+              SPD {hud.fpvSpeed} m/s · ALT {hud.fpvAltitude}m
+            </div>
+          </div>
+
+          <div className="self-center flex items-center gap-2 pointer-events-auto mb-16">
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="fpv-detonate-btn"
+              onClick={() => { touchInputRef.current.fpvDetonatePressed = true; }}
+              className="px-3.5 py-1.5 rounded bg-rose-600 hover:bg-rose-500 text-white text-xs font-display font-bold tracking-wider"
+            >
+              [LMB / G] DETONATE WARHEAD
+            </button>
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="fpv-abort-btn"
+              onClick={() => { touchInputRef.current.fpvAbortPressed = true; }}
+              className="px-3 py-1.5 rounded bg-[#090f18]/90 hover:bg-white/15 border border-white/25 text-slate-200 text-xs font-semibold"
+            >
+              [ESC] Return to Shooter
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Frozen by Algerian Evil Eyes full-screen frost lock */}
+      {hud.frozenSec > 0 && !respawning && (
+        <div
+          data-testid="evil-eyes-frozen-overlay"
+          className="fixed inset-0 z-20 pointer-events-none flex items-start justify-center pt-24"
+          style={{ boxShadow: 'inset 0 0 130px rgba(56, 189, 248, 0.72)' }}
+        >
+          <div className="bg-[#081326]/95 border-2 border-sky-400 px-5 py-2.5 rounded flex items-center gap-2.5 text-sky-200 shadow-lg">
+            <Snowflake className="w-5 h-5 text-sky-400 animate-spin" />
+            <span className="font-display font-bold tracking-wider text-sm">
+              FROZEN BY EVIL EYES · {hud.frozenSec.toFixed(1)}s — CANNOT MOVE OR FIRE
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* Dodge Warning when incoming Evil Eyes orb approaches */}
+      {hud.incomingEvilEye && hud.frozenSec <= 0 && !respawning && (
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-20 pointer-events-none bg-[#0a1628]/95 border border-sky-400 px-4 py-1.5 rounded text-xs font-display font-bold text-sky-300 tracking-wider">
+          INCOMING EVIL EYES — DODGE OR TAKE COVER!
+        </div>
       )}
 
       {/* AWM / Barrett Real Optical Mil-Dot Sniper Scope Overlay */}
@@ -67,9 +284,7 @@ export function GameHud({
                 '0 0 0 9999px rgba(4, 7, 11, 0.94), inset 0 0 42px rgba(0, 0, 0, 0.72)',
             }}
           >
-            {/* Full Precision Ballistic Mil-Dot SVG Reticle */}
             <svg viewBox="0 0 400 400" className="w-full h-full">
-              {/* Outer lens curvature shadow ring */}
               <circle
                 cx="200"
                 cy="200"
@@ -78,17 +293,14 @@ export function GameHud({
                 stroke="rgba(16, 185, 129, 0.14)"
                 strokeWidth="2"
               />
-              {/* Thick Outer Post Bars (classic sniper heavy duplex outer edges) */}
               <line x1="0" y1="200" x2="105" y2="200" stroke="#0b0f14" strokeWidth="5" />
               <line x1="295" y1="200" x2="400" y2="200" stroke="#0b0f14" strokeWidth="5" />
               <line x1="200" y1="295" x2="200" y2="400" stroke="#0b0f14" strokeWidth="5" />
               <line x1="200" y1="0" x2="200" y2="95" stroke="#0b0f14" strokeWidth="4" />
 
-              {/* Fine Inner Reticle Wires */}
               <line x1="105" y1="200" x2="295" y2="200" stroke="rgba(15, 23, 42, 0.92)" strokeWidth="1.2" />
               <line x1="200" y1="95" x2="200" y2="295" stroke="rgba(15, 23, 42, 0.92)" strokeWidth="1.2" />
 
-              {/* Horizontal & Vertical Mil-Dot Ticks (-4 to +4 mil) */}
               {[-60, -45, -30, -15, 15, 30, 45, 60].map((off) => (
                 <g key={off}>
                   <circle cx={200 + off} cy="200" r="1.9" fill="#0f172a" />
@@ -96,7 +308,6 @@ export function GameHud({
                 </g>
               ))}
 
-              {/* Ballistic Drop Compensation (BDC) Lower Stadia Ticks */}
               {[222, 238, 256, 276].map((yPos, idx) => (
                 <line
                   key={yPos}
@@ -109,7 +320,6 @@ export function GameHud({
                 />
               ))}
 
-              {/* Stadiametric Rangefinder Curve (Lower Left) */}
               <path
                 d="M 48 296 L 106 296 M 48 296 Q 76 266 106 254"
                 fill="none"
@@ -117,7 +327,6 @@ export function GameHud({
                 strokeWidth="1.4"
               />
 
-              {/* Illuminated Central Precision Dot */}
               <circle cx="200" cy="200" r="2.1" fill="#ef4444" />
               {showHitmarker && (
                 <path
@@ -128,7 +337,6 @@ export function GameHud({
               )}
             </svg>
 
-            {/* Optical Scope Telemetry Badges inside lens edge */}
             <div className="absolute top-4 left-1/2 -translate-x-1/2 flex items-center gap-2 bg-black/75 border border-white/15 px-2.5 py-0.5 rounded text-[11px] font-mono-tabular text-amber-300">
               <span data-testid="scope-mag-label">{hud.scopeMagLabel}</span>
               <span className="text-slate-500">·</span>
@@ -164,14 +372,12 @@ export function GameHud({
 
       {/* Top Perimeter Clusters */}
       <div className="relative z-10 flex items-start justify-between gap-2 sm:gap-4">
-        {/* Top-Left: Stealth-Aware Radar (keeps Blackboxes AND Whitebox cave hidden!) + Secret Cards */}
         <div className="flex items-start gap-1.5 sm:gap-3 min-w-0">
           <div className="cryzen-hud-box w-16 h-16 sm:w-24 sm:h-24 md:w-28 md:h-28 rounded relative overflow-hidden shrink-0">
             <svg viewBox="-140 -140 280 280" className="w-full h-full">
               <circle cx="0" cy="0" r="136" fill="#0d141b" stroke="rgba(255,255,255,0.16)" strokeWidth="3" />
               <line x1="-140" y1="0" x2="140" y2="0" stroke="rgba(255,255,255,0.06)" strokeWidth="2" />
               <line x1="0" y1="-140" x2="0" y2="140" stroke="rgba(255,255,255,0.06)" strokeWidth="2" />
-              {/* Radar only shows LOUD targets (vehicles, sprinting, gunfire) — crouching/hiding stays off radar! */}
               {players.map((p) => {
                 if (p.id === localPlayerId || !p.alive) return null;
                 if (p.vehicleId === 'none' && !p.isLoud) return null;
@@ -185,7 +391,16 @@ export function GameHud({
                   />
                 );
               })}
-              {/* Local Player Position */}
+              {companions.map((c) => (
+                <rect
+                  key={c.id}
+                  x={c.x - 4}
+                  y={c.z - 4}
+                  width="8"
+                  height="8"
+                  fill={c.ownerId === localPlayerId ? '#22d3ee' : '#f43f5e'}
+                />
+              ))}
               <circle cx={hud.x} cy={hud.z} r="6.5" fill={hud.isStealthed ? '#34d399' : '#f59e0b'} />
             </svg>
             <span className="hidden sm:block absolute bottom-1 right-1.5 text-[10px] font-mono-tabular text-slate-400">
@@ -210,7 +425,16 @@ export function GameHud({
               </div>
             </div>
 
-            {/* Compact Killfeed */}
+            {hud.companionActive && !respawning && (
+              <div
+                data-testid="companion-hud"
+                className="cryzen-hud-box px-2.5 py-1 rounded border-cyan-400/50 flex items-center gap-2 text-[11px] font-mono-tabular text-cyan-200"
+              >
+                <Bot className="w-3.5 h-3.5 text-cyan-400" />
+                <span>PLA FIGHTER {hud.companionHp}/{hud.companionMaxHp} HP · {hud.companionSec}s</span>
+              </div>
+            )}
+
             <div className="hidden sm:flex flex-col gap-1 max-w-[280px]">
               {killFeed.slice(0, 3).map((item) => (
                 <div
@@ -276,9 +500,9 @@ export function GameHud({
         </div>
       </div>
 
-      {/* Exact Center Crosshair (hidden during full sniper optical scope) & Contextual Prompts */}
+      {/* Exact Center Crosshair (hidden during scope, overhead recon, or FPV flight) */}
       <div className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none flex flex-col items-center">
-        {!isSniperOpticActive && (
+        {!isSniperOpticActive && hud.tacMode === 'none' && !hud.fpvActive && (
           <svg viewBox="0 0 32 32" className="w-7 h-7">
             <circle cx="16" cy="16" r="1.6" fill="#f8fafc" />
             <path d="M16 5V11M16 21V27M5 16H11M21 16H27" stroke="#f8fafc" strokeWidth="1.6" strokeLinecap="round" />
@@ -294,13 +518,13 @@ export function GameHud({
           </div>
         )}
 
-        {!respawning && hud.nearbyBlackbox && (
+        {!respawning && hud.tacMode === 'none' && !hud.fpvActive && hud.nearbyBlackbox && (
           <div className="mt-8 bg-[#0d1117]/95 border border-amber-500/70 px-3.5 py-1.5 rounded text-xs font-semibold text-amber-300">
             Press [E] to Inspect {hud.nearbyBlackbox.codeName}
           </div>
         )}
 
-        {!respawning && hud.nearWhitebox && (
+        {!respawning && hud.tacMode === 'none' && !hud.fpvActive && hud.nearWhitebox && (
           <div className="mt-8 bg-[#0d1117]/95 border border-white/70 px-3.5 py-1.5 rounded text-xs font-semibold text-white">
             Press [E] to Open Whitebox Sanctuary ({cardsCollected.length}/20 Cards)
           </div>
@@ -347,9 +571,21 @@ export function GameHud({
               D
             </button>
           </div>
-          <div className="flex flex-wrap justify-end gap-1.5 max-w-[205px]">
-            {hud.vehicleId === 'none' ? (
+          <div className="flex flex-wrap justify-end gap-1.5 max-w-[215px]">
+            {onFoot ? (
               <>
+                <button
+                  type="button"
+                  onClick={() => { touchInputRef.current.specialPressed = true; }}
+                  title={`${specialSpec.label} [G]`}
+                  aria-label={`${specialSpec.label} [G]`}
+                  className={`cryzen-hud-box px-2.5 py-2 rounded text-[11px] font-bold flex items-center gap-1 ${
+                    hud.specialCooldownSec === 0 ? 'text-sky-300 border-sky-400/60' : 'text-slate-400'
+                  }`}
+                >
+                  <SpecialIcon country={hud.country} className="w-4 h-4 text-sky-400" />
+                  <span>{hud.specialCooldownSec === 0 ? '[G]' : formatCooldown(hud.specialCooldownSec)}</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => { touchInputRef.current.flashlightTogglePressed = true; }}
@@ -425,10 +661,27 @@ export function GameHud({
                 style={{ width: `${hpPct}%` }}
               />
             </div>
-            {hud.vehicleId === 'none' ? (
+            {onFoot ? (
               <>
+                <div className="space-y-1 pt-0.5" data-testid="armor-hud">
+                  <div className="flex items-center justify-between text-[10px] font-mono-tabular">
+                    <span className="flex items-center gap-1 uppercase tracking-wider text-sky-300">
+                      <Shield className="w-3 h-3 text-sky-400" />
+                      <span>Armor</span>
+                    </span>
+                    <span className="font-bold text-sky-200">
+                      {hud.armor} <span className="text-slate-400">/ {hud.maxArmor}</span>
+                    </span>
+                  </div>
+                  <div className="h-1.5 bg-black/70 rounded-sm overflow-hidden">
+                    <div
+                      className="h-full bg-sky-400 transition-all duration-150"
+                      style={{ width: `${Math.max(0, Math.min(100, Math.round((hud.armor / Math.max(1, hud.maxArmor)) * 100)))}%` }}
+                    />
+                  </div>
+                </div>
                 <div className="h-1 bg-black/60 rounded-sm overflow-hidden">
-                  <div className="h-full bg-sky-400" style={{ width: `${hud.stamina}%` }} />
+                  <div className="h-full bg-emerald-400/75" style={{ width: `${hud.stamina}%` }} />
                 </div>
                 <div className="flex items-center justify-between text-[10px] font-mono-tabular text-slate-400 pt-0.5">
                   <span className="flex items-center gap-1">
@@ -464,36 +717,74 @@ export function GameHud({
             )}
           </div>
 
-          {/* Bottom-Center: Compact Weapon Bar (desktop) */}
-          {hud.vehicleId === 'none' && (
-            <div className="hidden lg:flex items-center gap-1 pointer-events-auto">
-              {WEAPON_ORDER.map((wId) => {
-                const w = WEAPONS[wId];
-                const active = hud.weaponId === wId;
-                return (
-                  <button
-                    key={wId}
-                    type="button"
-                    tabIndex={-1}
-                    onClick={(e) => {
-                      e.currentTarget.blur();
-                      onSelectWeapon(wId);
-                    }}
-                    className={`px-2 py-1.5 rounded border text-left transition-colors ${
-                      active
-                        ? 'bg-amber-500 text-slate-950 border-amber-400'
-                        : 'cryzen-hud-box text-slate-300 hover:border-white/30'
-                    }`}
-                  >
-                    <div className="text-[10px] font-mono-tabular opacity-75">[{w.slot}]</div>
-                    <div className="text-[11px] font-semibold whitespace-nowrap">{w.name}</div>
-                  </button>
-                );
-              })}
+          {/* Bottom-Center: Compact Country Weapon Bar & Compact [G] Special Icon (desktop) */}
+          {onFoot && hud.tacMode === 'none' && (
+            <div className="hidden lg:flex items-center gap-1.5 pointer-events-auto">
+              <div className="flex items-center gap-1" data-testid="weapon-bar">
+                {countryWeapons.map((wId, idx) => {
+                  const w = WEAPONS[wId];
+                  const active = hud.weaponId === wId;
+                  return (
+                    <button
+                      key={wId}
+                      type="button"
+                      tabIndex={-1}
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        onSelectWeapon(wId);
+                      }}
+                      className={`px-2 py-1.5 rounded border text-left transition-colors ${
+                        active
+                          ? 'bg-amber-500 text-slate-950 border-amber-400'
+                          : 'cryzen-hud-box text-slate-300 hover:border-white/30'
+                      }`}
+                    >
+                      <div className="text-[10px] font-mono-tabular opacity-75">[{idx + 1}]</div>
+                      <div className="text-[11px] font-semibold whitespace-nowrap">{w.name}</div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="special-ability-btn"
+                title={
+                  hud.specialCooldownSec === 0
+                    ? `${specialSpec.label} [G] — Ready`
+                    : `${specialSpec.label} [G] — ${formatCooldown(hud.specialCooldownSec)}`
+                }
+                aria-label={`${specialSpec.label} [G]`}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  touchInputRef.current.specialPressed = true;
+                }}
+                className={`flex flex-col items-center justify-center min-w-[50px] px-2 py-1 rounded border font-mono-tabular transition-colors ${
+                  hud.tacMode !== 'none' || hud.fpvActive
+                    ? 'bg-amber-500 text-slate-950 border-amber-300'
+                    : hud.specialCooldownSec === 0
+                    ? 'bg-sky-950/90 border-sky-400 text-sky-200 hover:bg-sky-900/90'
+                    : 'cryzen-hud-box text-slate-400 border-white/15'
+                }`}
+              >
+                <div className="flex items-center gap-1 text-[10px] leading-none">
+                  <span className="opacity-75">[G]</span>
+                  <span className="font-bold">{specialSpec.shortTag}</span>
+                </div>
+                {hud.specialCooldownSec === 0 ? (
+                  <SpecialIcon country={hud.country} className="w-4 h-4 text-sky-300 mt-0.5" />
+                ) : (
+                  <div className="flex items-center gap-1 mt-0.5 text-[10px] font-bold text-amber-300">
+                    <SpecialIcon country={hud.country} className="w-3 h-3 text-slate-400" />
+                    <span>{formatCooldown(hud.specialCooldownSec)}</span>
+                  </div>
+                )}
+              </button>
             </div>
           )}
 
-          {/* Bottom-Right: Ammo / Vehicle Weapon (tap on mobile to cycle weapons) */}
+          {/* Bottom-Right: Ammo / Vehicle Weapon */}
           <div className="cryzen-hud-box p-2.5 sm:p-3 rounded min-w-[148px] sm:min-w-[190px] text-right">
             {hud.vehicleId !== 'none' ? (
               <div className="space-y-1">
@@ -529,8 +820,8 @@ export function GameHud({
                     tabIndex={-1}
                     onClick={(e) => {
                       e.currentTarget.blur();
-                      const idx = WEAPON_ORDER.indexOf(hud.weaponId);
-                      onSelectWeapon(WEAPON_ORDER[(idx + 1) % WEAPON_ORDER.length]);
+                      const idx = Math.max(0, countryWeapons.indexOf(hud.weaponId));
+                      onSelectWeapon(countryWeapons[(idx + 1) % countryWeapons.length]);
                     }}
                     className="lg:hidden pointer-events-auto text-[10px] font-semibold px-1.5 py-0.5 rounded bg-white/10 text-slate-200 border border-white/15"
                   >
@@ -538,14 +829,32 @@ export function GameHud({
                   </button>
                   <div className="text-[11px] font-semibold text-amber-400">{weaponSpec.name}</div>
                 </div>
-                <div className="font-mono-tabular text-xl sm:text-2xl font-bold text-white leading-tight">
+                <div className="font-mono-tabular text-xl sm:text-2xl font-bold text-white leading-tight" data-testid="ammo-hud">
                   {hud.reloading ? (
                     <span className="text-sm text-amber-300">RELOADING...</span>
+                  ) : weaponSpec.infiniteAmmo ? (
+                    <span className="text-amber-300">∞</span>
+                  ) : hud.ammo === 0 && hud.reserve === 0 ? (
+                    <span className="text-sm text-rose-400">0 / 0 · FIND BULLETS</span>
                   ) : (
                     <>
-                      {hud.ammo} <span className="text-xs sm:text-sm text-slate-400">/ {hud.magSize}</span>
+                      {hud.ammo}{' '}
+                      <span
+                        className={`text-xs sm:text-sm ${
+                          hud.reserve === 0 ? 'text-amber-400/90' : 'text-slate-400'
+                        }`}
+                      >
+                        / {hud.reserve}
+                      </span>
                     </>
                   )}
+                </div>
+                <div className="text-[9px] font-mono-tabular uppercase tracking-wider text-slate-400">
+                  {weaponSpec.infiniteAmmo
+                    ? 'Unlimited Throwable'
+                    : hud.weaponId === 'mine'
+                    ? 'Loaded · Reserve Mines'
+                    : 'In Mag · Reserve Bullets'}
                 </div>
               </div>
             )}

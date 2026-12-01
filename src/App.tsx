@@ -7,13 +7,22 @@ import { TitleScreen } from './components/TitleScreen.tsx';
 import { GameHud } from './components/GameHud.tsx';
 import { BlackboxModal } from './components/BlackboxModal.tsx';
 import { PauseModal, VictoryModal } from './components/StatusModals.tsx';
-import { abbreviatePlayerName, WEAPONS } from './game/rules.ts';
+import {
+  abbreviatePlayerName,
+  ARMOR_MAX,
+  getDefaultWeaponForCountry,
+  getWeaponInitialAmmo,
+  getWeaponInitialReserve,
+  WEAPONS,
+} from './game/rules.ts';
 import { soundEngine } from './game/audio.ts';
 import type {
   BlackboxChallengePublic,
   GamePhase,
   HighScoreEntry,
   KillFeedItem,
+  NetworkCompanion,
+  NetworkFpvDrone,
   NetworkMine,
   NetworkPickup,
   NetworkPlayer,
@@ -73,7 +82,9 @@ export default function App() {
   const [muted, setMuted] = useState(false);
 
   const [localPlayerId, setLocalPlayerId] = useState<string | null>(null);
-  const [localWeaponId, setLocalWeaponId] = useState<WeaponId>('ak47');
+  const [localWeaponId, setLocalWeaponId] = useState<WeaponId>(() =>
+    getDefaultWeaponForCountry(profile.country)
+  );
   const [cardsCollected, setCardsCollected] = useState<number[]>([]);
   const [score, setScore] = useState(0);
   const [kills, setKills] = useState(0);
@@ -88,43 +99,65 @@ export default function App() {
     kills: number;
   } | null>(null);
 
-  const [hud, setHud] = useState<HudLiveSnapshot>({
-    hp: 100,
-    maxHp: 100,
-    ammo: WEAPONS.ak47.magSize,
-    magSize: WEAPONS.ak47.magSize,
-    reloading: false,
-    weaponId: 'ak47',
-    vehicleId: 'none',
-    stamina: 100,
-    speed: 9,
-    airspeed: 0,
-    altitude: 0,
-    throttlePct: 0,
-    afterburner: false,
-    missileAmmo: 0,
-    missileMax: 0,
-    missileReloadPct: 100,
-    x: 0,
-    z: 14,
-    yaw: 0,
-    nearbyBlackbox: null,
-    nearWhitebox: false,
-    hitmarkerAt: 0,
-    adsZoom: false,
-    scopeZoomStep: 0,
-    scopeMagLabel: '6x',
-    scopeRangeMeters: null,
-    holdingBreath: false,
-    crouched: false,
-    flashlightOn: false,
-    isStealthed: true,
+  const [hud, setHud] = useState<HudLiveSnapshot>(() => {
+    const defW = getDefaultWeaponForCountry(profile.country);
+    return {
+      hp: 100,
+      maxHp: 100,
+      armor: 0,
+      maxArmor: ARMOR_MAX,
+      ammo: getWeaponInitialAmmo(defW),
+      reserve: getWeaponInitialReserve(defW),
+      magSize: WEAPONS[defW].magSize,
+      reloading: false,
+      weaponId: defW,
+      vehicleId: 'none',
+      country: profile.country,
+      stamina: 100,
+      speed: 9,
+      airspeed: 0,
+      altitude: 0,
+      throttlePct: 0,
+      afterburner: false,
+      missileAmmo: 0,
+      missileMax: 0,
+      missileReloadPct: 100,
+      x: 0,
+      z: 14,
+      yaw: 0,
+      nearbyBlackbox: null,
+      nearWhitebox: false,
+      hitmarkerAt: 0,
+      adsZoom: false,
+      scopeZoomStep: 0,
+      scopeMagLabel: '6x',
+      scopeRangeMeters: null,
+      holdingBreath: false,
+      crouched: false,
+      flashlightOn: false,
+      isStealthed: true,
+      frozenSec: 0,
+      evilEyeCooldownSec: 0,
+      specialCooldownSec: 0,
+      incomingEvilEye: false,
+      tacMode: 'none',
+      fpvActive: false,
+      fpvRemainingSec: 0,
+      fpvSpeed: 0,
+      fpvAltitude: 0,
+      companionActive: false,
+      companionHp: 0,
+      companionMaxHp: 0,
+      companionSec: 0,
+    };
   });
 
   const wsRef = useRef<WebSocket | null>(null);
   const remotePlayersRef = useRef<NetworkPlayer[]>([]);
   const minesRef = useRef<NetworkMine[]>([]);
   const pickupsRef = useRef<NetworkPickup[]>([]);
+  const companionsRef = useRef<NetworkCompanion[]>([]);
+  const fpvDronesRef = useRef<NetworkFpvDrone[]>([]);
   const netEventsRef = useRef<RemoteVisualEvent[]>([]);
   const pendingSpawnRef = useRef<{ x: number; y: number; z: number; yaw: number; isRespawn?: boolean } | null>(null);
   const blackboxResolverRef = useRef<((res: { ok: boolean; error?: string }) => void) | null>(null);
@@ -146,6 +179,9 @@ export default function App() {
   // Persist non-sensitive operative profile in browser cache
   const updateProfile = useCallback((next: PlayerProfile) => {
     setProfile(next);
+    setLocalWeaponId((prev) =>
+      next.country !== profile.country ? getDefaultWeaponForCountry(next.country) : prev
+    );
     try {
       localStorage.setItem(
         PROFILE_STORAGE_KEY,
@@ -159,7 +195,7 @@ export default function App() {
     } catch {
       // ignore storage errors
     }
-  }, []);
+  }, [profile.country]);
 
   const refreshHighScores = useCallback(async () => {
     const local = loadLocalScores();
@@ -313,6 +349,7 @@ export default function App() {
         if (msg.type === 'joined') {
           const joinedPlayer = msg.player as NetworkPlayer;
           setLocalPlayerId(joinedPlayer.id);
+          setLocalWeaponId(joinedPlayer.weaponId || getDefaultWeaponForCountry(joinedPlayer.country));
           pendingSpawnRef.current = {
             x: joinedPlayer.x,
             y: joinedPlayer.y,
@@ -324,11 +361,15 @@ export default function App() {
             players: NetworkPlayer[];
             mines: NetworkMine[];
             pickups: NetworkPickup[];
+            companions?: NetworkCompanion[];
+            fpvDrones?: NetworkFpvDrone[];
             killFeed: KillFeedItem[];
           };
           remotePlayersRef.current = st.players || [];
           minesRef.current = st.mines || [];
           pickupsRef.current = st.pickups || [];
+          companionsRef.current = st.companions || [];
+          fpvDronesRef.current = st.fpvDrones || [];
           setKillFeed(st.killFeed || []);
           return;
         }
@@ -338,6 +379,8 @@ export default function App() {
           remotePlayersRef.current = players;
           minesRef.current = (msg.mines as NetworkMine[]) || [];
           pickupsRef.current = (msg.pickups as NetworkPickup[]) || [];
+          companionsRef.current = (msg.companions as NetworkCompanion[]) || [];
+          fpvDronesRef.current = (msg.fpvDrones as NetworkFpvDrone[]) || [];
           setKillFeed((msg.killFeed as KillFeedItem[]) || []);
 
           const me = players.find((pl) => pl.id === localPlayerIdRef.current);
@@ -385,9 +428,110 @@ export default function App() {
           return;
         }
 
+        if (msg.type === 'evil_eyes_cast') {
+          if (msg.casterId !== localPlayerIdRef.current) {
+            netEventsRef.current.push({
+              kind: 'evil_eyes_cast',
+              casterId: String(msg.casterId || ''),
+              ox: Number(msg.ox) || 0,
+              oy: Number(msg.oy) || 1.5,
+              oz: Number(msg.oz) || 0,
+              dx: Number(msg.dx) || 0,
+              dy: Number(msg.dy) || 0,
+              dz: Number(msg.dz) || -1,
+            });
+          }
+          return;
+        }
+
+        if (msg.type === 'player_frozen') {
+          netEventsRef.current.push({
+            kind: 'player_frozen',
+            targetId: String(msg.targetId || ''),
+            casterId: String(msg.casterId || ''),
+            frozenUntil: Number(msg.frozenUntil) || Date.now() + 10000,
+          });
+          if (msg.targetId === localPlayerIdRef.current) {
+            showToast('FROZEN BY EVIL EYES FOR 10 SECONDS!');
+          }
+          return;
+        }
+
+        if (msg.type === 'f35_airstrike') {
+          netEventsRef.current.push({
+            kind: 'f35_airstrike',
+            callerId: String(msg.callerId || ''),
+            tx: Number(msg.tx) || 0,
+            ty: Number(msg.ty) || 0,
+            tz: Number(msg.tz) || 0,
+            approachYaw: Number(msg.approachYaw) || 0,
+          });
+          if (msg.callerId === localPlayerIdRef.current) {
+            showToast('F-35 Lightning II Inbound on Target!');
+          }
+          return;
+        }
+
+        if (msg.type === 'cruise_missile_strike') {
+          netEventsRef.current.push({
+            kind: 'cruise_missile_strike',
+            callerId: String(msg.callerId || ''),
+            tx: Number(msg.tx) || 0,
+            ty: Number(msg.ty) || 0,
+            tz: Number(msg.tz) || 0,
+          });
+          if (msg.callerId === localPlayerIdRef.current) {
+            showToast('Kalibr Cruise Missile Inbound!');
+          }
+          return;
+        }
+
+        if (msg.type === 'companion_summoned') {
+          netEventsRef.current.push({
+            kind: 'companion_summoned',
+            ownerId: String(msg.ownerId || ''),
+          });
+          if (msg.ownerId === localPlayerIdRef.current) {
+            showToast('PLA Humanoid Fighter Deployed!');
+          }
+          return;
+        }
+
+        if (msg.type === 'fpv_started') {
+          const drone = msg.drone as NetworkFpvDrone;
+          netEventsRef.current.push({ kind: 'fpv_started', drone });
+          showToast('FPV Kamikaze Link Active — Body Hidden!');
+          return;
+        }
+
+        if (msg.type === 'fpv_ended') {
+          netEventsRef.current.push({ kind: 'fpv_ended', reason: String(msg.reason || 'detonated') });
+          if (msg.reason === 'detonated') {
+            showToast('FPV Kamikaze Detonated — Control Returned!');
+          } else if (msg.reason === 'timeout') {
+            showToast('FPV Battery Depleted — Control Returned!');
+          }
+          return;
+        }
+
         if (msg.type === 'healed') {
           soundEngine.playPickup();
           showToast(`Restored health (${msg.source})`);
+          return;
+        }
+
+        if (msg.type === 'supply_collected') {
+          const supplyType = (msg.supplyType as NetworkPickup['type']) || 'armor';
+          const refillAll = Boolean(msg.refillAll);
+          netEventsRef.current.push({ kind: 'supply_collected', supplyType, refillAll });
+          soundEngine.playPickup();
+          if (supplyType === 'armor') {
+            showToast('Tactical Armor Restored (+100)!');
+          } else if (supplyType === 'ammo') {
+            showToast('Bullet & Mine Crate: Full Ammo Refilled!');
+          } else {
+            showToast('Medkit Package: Health Restored!');
+          }
           return;
         }
 
@@ -633,6 +777,8 @@ export default function App() {
         remotePlayersRef={remotePlayersRef}
         minesRef={minesRef}
         pickupsRef={pickupsRef}
+        companionsRef={companionsRef}
+        fpvDronesRef={fpvDronesRef}
         netEventsRef={netEventsRef}
         matchWinnerActive={Boolean(winnerInfo)}
         modalOpen={Boolean(activeBlackbox) || phase !== 'playing'}
@@ -646,8 +792,14 @@ export default function App() {
           sendWs({ type: 'move', x, y, z, yaw, pitch, weaponId, crouched, isLoud })
         }
         onSendFire={(payload) => sendWs({ type: 'fire', ...payload })}
-        onSendFireHit={(weaponId, hitPlayerId, isSecondary) =>
-          sendWs({ type: 'fire_hit', weaponId, hitPlayerId, isSecondary: Boolean(isSecondary) })
+        onSendFireHit={(weaponId, hitPlayerId, isSecondary, hitCompanionId) =>
+          sendWs({
+            type: 'fire_hit',
+            weaponId,
+            hitPlayerId,
+            hitCompanionId,
+            isSecondary: Boolean(isSecondary),
+          })
         }
         onSendExplosion={(x, y, z, radius, weaponId, isSecondary) =>
           sendWs({
@@ -661,6 +813,17 @@ export default function App() {
           })
         }
         onPlaceMine={(x, z) => sendWs({ type: 'place_mine', x, z })}
+        onCastEvilEyes={(ox, oy, oz, dx, dy, dz) =>
+          sendWs({ type: 'cast_evil_eyes', ox, oy, oz, dx, dy, dz })
+        }
+        onSendEvilEyesHit={(targetId) => sendWs({ type: 'evil_eyes_hit', targetId })}
+        onCallUsaAirstrike={(tx, tz) => sendWs({ type: 'usa_airstrike', tx, tz })}
+        onCallRussiaCruiseMissile={(tx, tz) => sendWs({ type: 'russia_cruise_missile', tx, tz })}
+        onSummonChinaFighter={() => sendWs({ type: 'china_summon_fighter' })}
+        onLaunchUkFpv={() => sendWs({ type: 'uk_launch_fpv' })}
+        onMoveUkFpv={(x, y, z, yaw, pitch) => sendWs({ type: 'uk_fpv_move', x, y, z, yaw, pitch })}
+        onDetonateUkFpv={(x, y, z, aborted) => sendWs({ type: 'uk_fpv_detonate', x, y, z, aborted })}
+        onCollectSupply={(pickupId) => sendWs({ type: 'collect_supply', pickupId })}
         onPauseRequest={() => setPhase('paused')}
       />
 
@@ -683,6 +846,7 @@ export default function App() {
         <GameHud
           hud={hud}
           players={remotePlayersRef.current}
+          companions={companionsRef.current}
           localPlayerId={localPlayerId}
           cardsCollected={cardsCollected}
           score={score}

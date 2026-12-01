@@ -7,17 +7,38 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import {
   buildForestWorld,
+  createCruiseMissileMesh,
+  createEvilEyeProjectileMesh,
+  createFrozenCrystalShell,
+  createHumanoidFighterMesh,
+  createLandmineMesh,
   createOperativeMesh,
+  createPotatoProjectileMesh,
   createVehicleMesh,
   createWeaponViewModel,
   createWhiteboxSanctuaryMesh,
 } from '../game/models.ts';
 import {
+  ARMOR_MAX,
+  COUNTRY_SPECIAL_COOLDOWN_MS,
+  EVIL_EYES_COOLDOWN_MS,
+  EVIL_EYES_RANGE,
+  EVIL_EYES_SPEED,
+  getCountryWeapons,
+  getDefaultWeaponForCountry,
   getScopeZoomSpec,
   getVehicleChaseCameraOffset,
   getWeaponBallistics,
+  getWeaponInitialAmmo,
+  getWeaponInitialReserve,
+  getWeaponMaxReserve,
   isOperativeLoud,
+  isSniperWeapon,
   isThirdPersonVehicle,
+  isWeaponAllowedForCountry,
+  UK_FPV_MAX_DURATION_MS,
+  UK_FPV_SPEED,
+  USA_UAV_RADIUS,
   VEHICLES,
   WEAPON_ORDER,
   WEAPONS,
@@ -39,6 +60,8 @@ import type {
   BlackboxChallengePublic,
   CountryCode,
   GamePhase,
+  NetworkCompanion,
+  NetworkFpvDrone,
   NetworkMine,
   NetworkPickup,
   NetworkPlayer,
@@ -66,16 +89,68 @@ export type RemoteVisualEvent =
       y: number;
       z: number;
       radius: number;
+    }
+  | {
+      kind: 'evil_eyes_cast';
+      casterId: string;
+      ox: number;
+      oy: number;
+      oz: number;
+      dx: number;
+      dy: number;
+      dz: number;
+    }
+  | {
+      kind: 'player_frozen';
+      targetId: string;
+      casterId: string;
+      frozenUntil: number;
+    }
+  | {
+      kind: 'supply_collected';
+      supplyType: NetworkPickup['type'];
+      refillAll?: boolean;
+    }
+  | {
+      kind: 'f35_airstrike';
+      callerId: string;
+      tx: number;
+      ty: number;
+      tz: number;
+      approachYaw: number;
+    }
+  | {
+      kind: 'cruise_missile_strike';
+      callerId: string;
+      tx: number;
+      ty: number;
+      tz: number;
+    }
+  | {
+      kind: 'companion_summoned';
+      ownerId: string;
+    }
+  | {
+      kind: 'fpv_started';
+      drone: NetworkFpvDrone;
+    }
+  | {
+      kind: 'fpv_ended';
+      reason: string;
     };
 
 export interface HudLiveSnapshot {
   hp: number;
   maxHp: number;
+  armor: number;
+  maxArmor: number;
   ammo: number;
+  reserve: number;
   magSize: number;
   reloading: boolean;
   weaponId: WeaponId;
   vehicleId: VehicleId;
+  country: CountryCode;
   stamina: number;
   speed: number;
   airspeed: number;
@@ -99,6 +174,19 @@ export interface HudLiveSnapshot {
   crouched: boolean;
   flashlightOn: boolean;
   isStealthed: boolean;
+  frozenSec: number;
+  evilEyeCooldownSec: number;
+  specialCooldownSec: number;
+  incomingEvilEye: boolean;
+  tacMode: 'none' | 'usa_uav' | 'russia_sat';
+  fpvActive: boolean;
+  fpvRemainingSec: number;
+  fpvSpeed: number;
+  fpvAltitude: number;
+  companionActive: boolean;
+  companionHp: number;
+  companionMaxHp: number;
+  companionSec: number;
 }
 
 export interface TouchInputState {
@@ -114,6 +202,12 @@ export interface TouchInputState {
   cycleScopePressed?: boolean;
   crouchTogglePressed?: boolean;
   flashlightTogglePressed?: boolean;
+  evilEyesPressed?: boolean;
+  specialPressed?: boolean;
+  tacTargetClick?: { clientX: number; clientY: number } | null;
+  tacCancelPressed?: boolean;
+  fpvDetonatePressed?: boolean;
+  fpvAbortPressed?: boolean;
 }
 
 interface GameCanvasProps {
@@ -125,6 +219,8 @@ interface GameCanvasProps {
   remotePlayersRef: React.MutableRefObject<NetworkPlayer[]>;
   minesRef: React.MutableRefObject<NetworkMine[]>;
   pickupsRef: React.MutableRefObject<NetworkPickup[]>;
+  companionsRef: React.MutableRefObject<NetworkCompanion[]>;
+  fpvDronesRef: React.MutableRefObject<NetworkFpvDrone[]>;
   netEventsRef: React.MutableRefObject<RemoteVisualEvent[]>;
   matchWinnerActive: boolean;
   modalOpen: boolean;
@@ -155,7 +251,12 @@ interface GameCanvasProps {
     dz: number;
     hitPlayerId?: string;
   }) => void;
-  onSendFireHit: (weaponId: WeaponId, hitPlayerId: string, isSecondary?: boolean) => void;
+  onSendFireHit: (
+    weaponId: WeaponId,
+    hitPlayerId: string,
+    isSecondary?: boolean,
+    hitCompanionId?: string
+  ) => void;
   onSendExplosion: (
     x: number,
     y: number,
@@ -165,6 +266,15 @@ interface GameCanvasProps {
     isSecondary?: boolean
   ) => void;
   onPlaceMine: (x: number, z: number) => void;
+  onCastEvilEyes: (ox: number, oy: number, oz: number, dx: number, dy: number, dz: number) => void;
+  onSendEvilEyesHit: (targetId: string) => void;
+  onCallUsaAirstrike: (tx: number, tz: number) => void;
+  onCallRussiaCruiseMissile: (tx: number, tz: number) => void;
+  onSummonChinaFighter: () => void;
+  onLaunchUkFpv: () => void;
+  onMoveUkFpv: (x: number, y: number, z: number, yaw: number, pitch: number) => void;
+  onDetonateUkFpv: (x: number, y: number, z: number, aborted?: boolean) => void;
+  onCollectSupply: (pickupId: string) => void;
   onPauseRequest: () => void;
 }
 
@@ -222,6 +332,30 @@ interface ActiveProjectile {
   isLocalOwned: boolean;
   isMissile?: boolean;
   isSecondary?: boolean;
+}
+
+interface ActiveExplosion {
+  group: THREE.Group;
+  core: THREE.Mesh;
+  fireball: THREE.Mesh;
+  ring: THREE.Mesh;
+  light: THREE.PointLight;
+  life: number;
+  maxLife: number;
+  radius: number;
+}
+
+interface EvilEyeOrb {
+  mesh: THREE.Group;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  distTraveled: number;
+  casterId: string;
+  isLocalOwned: boolean;
 }
 
 export function GameCanvas(props: GameCanvasProps) {
@@ -321,18 +455,25 @@ export function GameCanvas(props: GameCanvasProps) {
 
     const colliders = getStructureColliders();
 
-    // Dynamic Muzzle Flash PointLight + Muzzle Star Mesh
-    const muzzleLight = new THREE.PointLight(0xffb84d, 0, 16, 2);
+    // Dynamic Muzzle Flash PointLight + Multi-Fin Star Flash Mesh
+    const muzzleLight = new THREE.PointLight(0xffb84d, 0, 22, 2);
     scene.add(muzzleLight);
     let muzzleFlashUntil = 0;
 
     const flashMat = new THREE.MeshBasicMaterial({
       color: 0xfef08a,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.94,
       depthWrite: false,
     });
-    const muzzleFlashMesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.065, 0), flashMat);
+    const muzzleFlashMesh = new THREE.Group();
+    const starA = new THREE.Mesh(new THREE.OctahedronGeometry(0.085, 0), flashMat);
+    starA.scale.set(0.65, 0.65, 2.2);
+    const starB = new THREE.Mesh(new THREE.OctahedronGeometry(0.075, 0), flashMat);
+    starB.scale.set(2.1, 0.45, 0.55);
+    const starC = new THREE.Mesh(new THREE.OctahedronGeometry(0.075, 0), flashMat);
+    starC.scale.set(0.45, 2.1, 0.55);
+    muzzleFlashMesh.add(starA, starB, starC);
     muzzleFlashMesh.visible = false;
     scene.add(muzzleFlashMesh);
 
@@ -394,8 +535,8 @@ export function GameCanvas(props: GameCanvasProps) {
     };
 
     // Pooled Particle Ring Buffer (Zero-GC InstancedMesh with per-instance colors)
-    const PARTICLE_CAP = 240;
-    const particleGeo = new THREE.BoxGeometry(0.18, 0.18, 0.18);
+    const PARTICLE_CAP = 420;
+    const particleGeo = new THREE.DodecahedronGeometry(0.16, 0);
     const particleMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
     const particleInstanced = new THREE.InstancedMesh(particleGeo, particleMat, PARTICLE_CAP);
     particleInstanced.frustumCulled = false;
@@ -422,7 +563,8 @@ export function GameCanvas(props: GameCanvasProps) {
       count: number,
       speed: number,
       colorHex: number,
-      baseScale = 1
+      baseScale = 1,
+      lifeScale = 1
     ) {
       for (let i = 0; i < count; i++) {
         const p = particles[particleCursor];
@@ -435,10 +577,70 @@ export function GameCanvas(props: GameCanvasProps) {
         p.vy = Math.random() * speed * 0.85 + 1.4;
         p.vz = (Math.random() - 0.5) * speed;
         p.life = 0;
-        p.maxLife = 0.28 + Math.random() * 0.36;
-        p.scale = baseScale * (0.65 + Math.random() * 0.85);
+        p.maxLife = (0.28 + Math.random() * 0.38) * lifeScale;
+        p.scale = baseScale * (0.65 + Math.random() * 0.9);
         p.color = colorHex;
       }
+    }
+
+    const activeExplosions: ActiveExplosion[] = [];
+    const evilEyeOrbs: EvilEyeOrb[] = [];
+
+    function spawnMultiStageExplosion(x: number, y: number, z: number, radius: number) {
+      const blastScale = Math.max(0.75, radius / 7);
+      const group = new THREE.Group();
+      group.position.set(x, y, z);
+
+      const coreMat = new THREE.MeshBasicMaterial({
+        color: 0xfffbeb,
+        transparent: true,
+        opacity: 0.98,
+        depthWrite: false,
+      });
+      const core = new THREE.Mesh(new THREE.SphereGeometry(Math.max(1.2, radius * 0.2), 14, 10), coreMat);
+
+      const fireballMat = new THREE.MeshBasicMaterial({
+        color: 0xf97316,
+        transparent: true,
+        opacity: 0.86,
+        depthWrite: false,
+      });
+      const fireball = new THREE.Mesh(
+        new THREE.DodecahedronGeometry(Math.max(1.8, radius * 0.28), 1),
+        fireballMat
+      );
+
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: 0xfef08a,
+        transparent: true,
+        opacity: 0.78,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(Math.max(1.4, radius * 0.22), 0.14 * blastScale, 8, 28), ringMat);
+      ring.rotation.x = Math.PI / 2;
+
+      const light = new THREE.PointLight(0xff9e2c, Math.min(28, 7 * blastScale), Math.max(24, radius * 3.5), 1.6);
+      group.add(core, fireball, ring, light);
+      scene.add(group);
+
+      activeExplosions.push({
+        group,
+        core,
+        fireball,
+        ring,
+        light,
+        life: 0,
+        maxLife: Math.min(1.45, 0.58 + blastScale * 0.2),
+        radius,
+      });
+
+      // Layered fireball embers + billowing dark smoke clouds + ground shrapnel dust
+      const emberCount = Math.min(48, Math.round(16 * blastScale));
+      const smokeCount = Math.min(34, Math.round(12 * blastScale));
+      spawnParticles(x, y + 0.4, z, emberCount, 14 * Math.min(2.2, blastScale), 0xf97316, 1.3 * Math.min(2.4, blastScale), 1.35);
+      spawnParticles(x, y + 0.8, z, smokeCount, 8 * Math.min(2.0, blastScale), 0x334155, 2.2 * Math.min(2.6, blastScale), 2.1);
+      spawnParticles(x, y + 0.25, z, Math.round(emberCount * 0.5), 18 * Math.min(2.2, blastScale), 0xfef08a, 0.75 * Math.min(1.8, blastScale), 0.9);
     }
 
     // Pooled Ejected Brass Shell Casings (Zero-GC InstancedMesh)
@@ -477,11 +679,36 @@ export function GameCanvas(props: GameCanvasProps) {
       sh.life = 1.6;
     }
 
-    // Visual entity caches for remote players, mines, and pickups
+    // Visual entity caches for remote players, mines, pickups, companions, drones & strikes
     const remoteMeshes = new Map<
       string,
       { group: THREE.Group; signature: string; hitFlashUntil: number }
     >();
+    const companionMeshes = new Map<string, THREE.Group>();
+    const fpvDroneMeshes = new Map<string, THREE.Group>();
+    const activeAirStrikes: Array<{
+      mesh: THREE.Group;
+      startX: number;
+      startZ: number;
+      endX: number;
+      endZ: number;
+      altY: number;
+      progress: number;
+      duration: number;
+      strafed: boolean;
+      tx: number;
+      ty: number;
+      tz: number;
+    }> = [];
+    const activeCruiseMissiles: Array<{
+      mesh: THREE.Group;
+      startY: number;
+      tx: number;
+      ty: number;
+      tz: number;
+      progress: number;
+      duration: number;
+    }> = [];
     const mineMeshes = new Map<string, THREE.Group>();
     const pickupMeshes = new Map<string, THREE.Group>();
     const activeProjectiles: ActiveProjectile[] = [];
@@ -505,17 +732,25 @@ export function GameCanvas(props: GameCanvasProps) {
       const ballistics = getWeaponBallistics(params.weaponId);
       const isVehicleShot = params.vehicleId !== 'none';
       const isMissile =
-        Boolean(params.isSecondary) || params.weaponId === 'rpg' || params.weaponId === 'aa';
+        Boolean(params.isSecondary) ||
+        params.weaponId === 'rpg' ||
+        params.weaponId === 'pf89' ||
+        params.weaponId === 'nlaw' ||
+        params.weaponId === 'aa' ||
+        params.weaponId === 'igla' ||
+        params.weaponId === 'qw2' ||
+        params.weaponId === 'starstreak';
+      const isPotato = !isVehicleShot && params.weaponId === 'potato';
       const vSpec = VEHICLES[params.vehicleId];
 
       const speed = isVehicleShot
         ? params.isSecondary
-          ? 96
-          : 190
+          ? 102
+          : 196
         : ballistics.muzzleSpeed;
       const gravity = isVehicleShot
         ? params.isSecondary
-          ? 0.45
+          ? 0.4
           : 1.4
         : ballistics.gravity;
       const tracerColor = isVehicleShot
@@ -540,7 +775,9 @@ export function GameCanvas(props: GameCanvasProps) {
         : WEAPONS[params.weaponId].splashRadius;
 
       let mesh: THREE.Object3D;
-      if (isMissile) {
+      if (isPotato) {
+        mesh = createPotatoProjectileMesh();
+      } else if (isMissile) {
         const mGroup = new THREE.Group();
         const body = new THREE.Mesh(
           new THREE.CylinderGeometry(0.11, 0.11, 1.55, 8),
@@ -583,7 +820,7 @@ export function GameCanvas(props: GameCanvasProps) {
         vy: _v2.y * speed,
         vz: _v2.z * speed,
         gravity,
-        life: splashRadius > 0 ? 4.0 : 1.8,
+        life: splashRadius > 0 ? 4.2 : isPotato ? 3.5 : 1.8,
         weaponId: params.weaponId,
         splashRadius,
         isLocalOwned: params.isLocalOwned,
@@ -596,33 +833,92 @@ export function GameCanvas(props: GameCanvasProps) {
       const g = new THREE.Group();
       if (type === 'medkit') {
         const box = new THREE.Mesh(
-          new THREE.BoxGeometry(0.65, 0.36, 0.45),
+          new THREE.BoxGeometry(0.68, 0.36, 0.48),
           new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35, metalness: 0.1 })
         );
         box.position.y = 0.25;
         const cross1 = new THREE.Mesh(
           new THREE.BoxGeometry(0.28, 0.04, 0.09),
-          new THREE.MeshStandardMaterial({ color: 0x10b981, emissive: 0x10b981, emissiveIntensity: 0.8 })
+          new THREE.MeshStandardMaterial({ color: 0x10b981, emissive: 0x10b981, emissiveIntensity: 0.85 })
         );
         cross1.position.y = 0.45;
         const cross2 = new THREE.Mesh(
           new THREE.BoxGeometry(0.09, 0.04, 0.28),
-          new THREE.MeshStandardMaterial({ color: 0x10b981, emissive: 0x10b981, emissiveIntensity: 0.8 })
+          new THREE.MeshStandardMaterial({ color: 0x10b981, emissive: 0x10b981, emissiveIntensity: 0.85 })
         );
         cross2.position.y = 0.45;
         g.add(box, cross1, cross2);
+      } else if (type === 'armor') {
+        // Military Supply Package + Stylized Kevlar Plate Vest + Brass Ammo Band
+        const crate = new THREE.Mesh(
+          new THREE.BoxGeometry(0.84, 0.38, 0.58),
+          new THREE.MeshStandardMaterial({ color: 0x26323d, roughness: 0.52, metalness: 0.38 })
+        );
+        crate.position.y = 0.2;
+        const glowBand = new THREE.Mesh(
+          new THREE.BoxGeometry(0.87, 0.075, 0.61),
+          new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 1.25 })
+        );
+        glowBand.position.y = 0.26;
+        const ammoStrip = new THREE.Mesh(
+          new THREE.BoxGeometry(0.86, 0.045, 0.6),
+          new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.28, metalness: 0.78 })
+        );
+        ammoStrip.position.y = 0.14;
+
+        // Tactical Kevlar Plate Carrier Silhouette mounted atop package
+        const vestMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.46, metalness: 0.32 });
+        const chestPlate = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.46, 0.16), vestMat);
+        chestPlate.position.y = 0.74;
+        const armorCrest = new THREE.Mesh(
+          new THREE.BoxGeometry(0.24, 0.22, 0.18),
+          new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0ea5e9, emissiveIntensity: 0.9 })
+        );
+        armorCrest.position.y = 0.75;
+        for (const sx of [-0.14, 0.14]) {
+          const strap = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.12, 0.16), vestMat);
+          strap.position.set(sx, 1.0, 0);
+          g.add(strap);
+        }
+        g.add(crate, glowBand, ammoStrip, chestPlate, armorCrest);
       } else if (type === 'ammo') {
         const crate = new THREE.Mesh(
-          new THREE.BoxGeometry(0.7, 0.42, 0.48),
-          new THREE.MeshStandardMaterial({ color: 0x3f4e39, roughness: 0.65, metalness: 0.2 })
+          new THREE.BoxGeometry(0.82, 0.44, 0.56),
+          new THREE.MeshStandardMaterial({ color: 0x3b4d34, roughness: 0.58, metalness: 0.28 })
         );
         crate.position.y = 0.22;
         const band = new THREE.Mesh(
-          new THREE.BoxGeometry(0.72, 0.08, 0.5),
-          new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.3, metalness: 0.7 })
+          new THREE.BoxGeometry(0.84, 0.09, 0.58),
+          new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xd97706, emissiveIntensity: 0.95, roughness: 0.26, metalness: 0.72 })
         );
-        band.position.y = 0.28;
-        g.add(crate, band);
+        band.position.y = 0.29;
+        // Twin rifle mags + glowing brass bullet cartridges + mini landmine atop ammo crate
+        for (const mx of [-0.22, -0.06]) {
+          const magTop = new THREE.Mesh(
+            new THREE.BoxGeometry(0.08, 0.22, 0.14),
+            new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.75 })
+          );
+          magTop.position.set(mx, 0.53, -0.06);
+          g.add(magTop);
+        }
+        const brassMat = new THREE.MeshStandardMaterial({
+          color: 0xfbbf24,
+          emissive: 0xb45309,
+          emissiveIntensity: 0.65,
+          roughness: 0.25,
+          metalness: 0.85,
+        });
+        for (const bx of [-0.14, -0.05, 0.04]) {
+          const round = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.032, 0.16, 8), brassMat);
+          round.position.set(bx, 0.52, 0.12);
+          g.add(round);
+        }
+        const mineBadge = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.13, 0.14, 0.05, 12),
+          new THREE.MeshStandardMaterial({ color: 0x45583c, roughness: 0.5, metalness: 0.3 })
+        );
+        mineBadge.position.set(0.21, 0.46, 0);
+        g.add(crate, band, mineBadge);
       } else {
         for (let i = 0; i < 4; i++) {
           const log = new THREE.Mesh(
@@ -663,7 +959,11 @@ export function GameCanvas(props: GameCanvasProps) {
       coyoteTimer: 0,
       jumpBuffer: 0,
       stamina: 100,
-      ammoMap: Object.fromEntries(WEAPON_ORDER.map((w) => [w, WEAPONS[w].magSize])) as Record<
+      ammoMap: Object.fromEntries(WEAPON_ORDER.map((w) => [w, getWeaponInitialAmmo(w)])) as Record<
+        WeaponId,
+        number
+      >,
+      reserveMap: Object.fromEntries(WEAPON_ORDER.map((w) => [w, getWeaponInitialReserve(w)])) as Record<
         WeaponId,
         number
       >,
@@ -687,11 +987,68 @@ export function GameCanvas(props: GameCanvasProps) {
       hitmarkerAt: 0,
       lastNetSync: 0,
       lastHudSync: 0,
+      lastSupplyClaimAt: 0,
       flyoverAngle: 0,
       missileAmmo: 0,
       missileNextRechargeAt: 0,
       lastVehicleStateId: 'none' as VehicleId,
       mouseTurnImpulse: 0,
+      localEvilEyeReadyAt: 0,
+      localSpecialReadyAt: 0,
+      localFrozenUntil: 0,
+      isFrozen: false,
+      tacMode: 'none' as 'none' | 'usa_uav' | 'russia_sat',
+      fpvActive: false,
+      fpvX: 0,
+      fpvY: 2,
+      fpvZ: 14,
+      fpvYaw: 0,
+      fpvPitch: 0,
+      fpvRoll: 0,
+      fpvSpeed: 0,
+      fpvStartedAt: 0,
+      fpvExpiresAt: 0,
+      fpvLastSync: 0,
+    };
+
+    const resetWeaponInventory = () => {
+      for (const w of WEAPON_ORDER) {
+        sim.ammoMap[w] = getWeaponInitialAmmo(w);
+        sim.reserveMap[w] = getWeaponInitialReserve(w);
+      }
+      sim.reloadingUntil = 0;
+    };
+
+    const refillWeaponInventory = () => {
+      for (const w of WEAPON_ORDER) {
+        sim.ammoMap[w] = WEAPONS[w].magSize;
+        sim.reserveMap[w] = getWeaponMaxReserve(w);
+      }
+      sim.reloadingUntil = 0;
+    };
+
+    const needsSupplyPickup = (
+      pickupType: NetworkPickup['type'],
+      country: CountryCode,
+      selfPlayer: NetworkPlayer | undefined
+    ) => {
+      if (pickupType === 'armor') {
+        return selfPlayer ? (selfPlayer.armor || 0) < (selfPlayer.maxArmor || ARMOR_MAX) : false;
+      }
+      if (pickupType === 'medkit') {
+        return selfPlayer ? selfPlayer.hp < selfPlayer.maxHp : false;
+      }
+      if (pickupType === 'ammo') {
+        for (const w of getCountryWeapons(country)) {
+          const spec = WEAPONS[w];
+          if (spec.infiniteAmmo) continue;
+          if (sim.ammoMap[w] < spec.magSize || sim.reserveMap[w] < getWeaponMaxReserve(w)) {
+            return true;
+          }
+        }
+        return false;
+      }
+      return false;
     };
 
     const vehicleState: VehiclePhysicsState = createInitialVehicleState('none', 0, sim.y, 14, 0);
@@ -711,6 +1068,31 @@ export function GameCanvas(props: GameCanvasProps) {
     let draggingLook = false;
     let lastMouseX = 0;
     let lastMouseY = 0;
+    let lastPointerLockExitAt = 0;
+    let wasPointerLocked = document.pointerLockElement === renderer.domElement;
+
+    const onPointerLockChange = () => {
+      const isLocked = document.pointerLockElement === renderer.domElement;
+      if (wasPointerLocked && !isLocked) {
+        lastPointerLockExitAt = performance.now();
+      }
+      wasPointerLocked = isLocked;
+    };
+
+    const requestSafePointerLock = () => {
+      if (document.pointerLockElement === renderer.domElement) return;
+      if (performance.now() - lastPointerLockExitAt < 1400) return;
+      try {
+        const maybePromise = renderer.domElement.requestPointerLock?.() as unknown;
+        if (maybePromise && typeof (maybePromise as Promise<void>).catch === 'function') {
+          (maybePromise as Promise<void>).catch(() => {
+            lastPointerLockExitAt = performance.now();
+          });
+        }
+      } catch {
+        // Ignore in headless or restricted environments
+      }
+    };
 
     const cycleScopeZoom = (dir = 1) => {
       sim.scopeZoomStep = (sim.scopeZoomStep + dir + 3) % 3;
@@ -723,18 +1105,34 @@ export function GameCanvas(props: GameCanvasProps) {
       if (propsRef.current.phase === 'playing') {
         const inVehicle = isThirdPersonVehicle(propsRef.current.localVehicleId);
         if (code === 'Escape' || code === 'KeyP') {
+          if (sim.tacMode !== 'none') {
+            sim.tacMode = 'none';
+            sim.lastHudSync = 0;
+            return;
+          }
+          if (sim.fpvActive && code === 'Escape') {
+            detonateUkFpv(true);
+            return;
+          }
           document.exitPointerLock?.();
           propsRef.current.onPauseRequest();
           return;
         }
+        if (sim.isFrozen) return;
         if (code === 'Space') {
           sim.jumpBuffer = 0.12;
         }
         if (code === 'KeyE') {
           handleInteract();
         }
-        if (code === 'KeyG' && inVehicle && !e.repeat) {
-          tryFireSecondaryMissile();
+        if (code === 'KeyG' && !e.repeat) {
+          if (inVehicle) {
+            tryFireSecondaryMissile();
+          } else if (sim.fpvActive) {
+            detonateUkFpv(false);
+          } else {
+            tryActivateCountrySpecial();
+          }
         }
         if (code === 'KeyR') {
           startReload();
@@ -755,8 +1153,9 @@ export function GameCanvas(props: GameCanvasProps) {
         if (code.startsWith('Digit')) {
           const digit = Number(code.replace('Digit', ''));
           const idx = digit === 0 ? 9 : digit - 1;
-          if (WEAPON_ORDER[idx]) {
-            propsRef.current.onWeaponChange(WEAPON_ORDER[idx]);
+          const countryArsenal = getCountryWeapons(propsRef.current.localCountry || 'usa');
+          if (countryArsenal[idx]) {
+            propsRef.current.onWeaponChange(countryArsenal[idx]);
           }
         }
       }
@@ -775,7 +1174,21 @@ export function GameCanvas(props: GameCanvasProps) {
 
     const onMouseDown = (e: MouseEvent) => {
       if (propsRef.current.phase !== 'playing' || propsRef.current.modalOpen) return;
-      if (e.target instanceof HTMLButtonElement) return;
+      if ((e.target as HTMLElement | null)?.closest('button')) return;
+      if (sim.isFrozen) return;
+      if (sim.tacMode !== 'none') {
+        if (e.button === 2) {
+          sim.tacMode = 'none';
+          sim.lastHudSync = 0;
+        }
+        return;
+      }
+      if (sim.fpvActive) {
+        if (e.button === 0) {
+          detonateUkFpv(false);
+        }
+        return;
+      }
       if (e.button === 2) {
         if (isThirdPersonVehicle(propsRef.current.localVehicleId)) {
           tryFireSecondaryMissile();
@@ -790,13 +1203,7 @@ export function GameCanvas(props: GameCanvasProps) {
         draggingLook = true;
         lastMouseX = e.clientX;
         lastMouseY = e.clientY;
-        if (document.pointerLockElement !== renderer.domElement) {
-          try {
-            renderer.domElement.requestPointerLock?.();
-          } catch {
-            // Ignore in headless environments
-          }
-        }
+        requestSafePointerLock();
         tryShoot(true);
       }
     };
@@ -812,9 +1219,16 @@ export function GameCanvas(props: GameCanvasProps) {
     };
 
     const onMouseMove = (e: MouseEvent) => {
-      if (propsRef.current.phase !== 'playing' || propsRef.current.modalOpen) return;
+      if (propsRef.current.phase !== 'playing' || propsRef.current.modalOpen || sim.isFrozen) return;
+      if (sim.tacMode !== 'none') return;
       const sens = 0.0024 * Math.max(0.14, camera.fov / 72);
       const applyDelta = (dx: number, dy: number) => {
+        if (sim.fpvActive) {
+          sim.fpvYaw -= dx * 0.0028;
+          sim.fpvPitch = THREE.MathUtils.clamp(sim.fpvPitch - dy * 0.0028, -1.35, 1.35);
+          sim.fpvRoll = THREE.MathUtils.clamp(sim.fpvRoll - dx * 0.008, -0.65, 0.65);
+          return;
+        }
         const vId = propsRef.current.localVehicleId;
         const vSpec = VEHICLES[vId];
         if (vSpec.category === 'jet') {
@@ -847,16 +1261,17 @@ export function GameCanvas(props: GameCanvasProps) {
     };
 
     const onWheel = (e: WheelEvent) => {
-      if (propsRef.current.phase !== 'playing' || propsRef.current.modalOpen) return;
+      if (propsRef.current.phase !== 'playing' || propsRef.current.modalOpen || sim.isFrozen) return;
       const wId = propsRef.current.localWeaponId;
       // When actively looking through a sniper scope, scroll wheel steps optical zoom (6x <-> 12x <-> 18x)
-      if (sim.ads && (wId === 'awm' || wId === 'barrett') && !isThirdPersonVehicle(propsRef.current.localVehicleId)) {
+      if (sim.ads && isSniperWeapon(wId) && !isThirdPersonVehicle(propsRef.current.localVehicleId)) {
         cycleScopeZoom(e.deltaY < 0 ? 1 : -1);
         return;
       }
-      const idx = WEAPON_ORDER.indexOf(wId);
-      const next = (idx + (e.deltaY > 0 ? 1 : -1) + WEAPON_ORDER.length) % WEAPON_ORDER.length;
-      propsRef.current.onWeaponChange(WEAPON_ORDER[next]);
+      const countryArsenal = getCountryWeapons(propsRef.current.localCountry || 'usa');
+      const idx = Math.max(0, countryArsenal.indexOf(wId));
+      const next = (idx + (e.deltaY > 0 ? 1 : -1) + countryArsenal.length) % countryArsenal.length;
+      propsRef.current.onWeaponChange(countryArsenal[next]);
     };
 
     const onContextMenu = (e: MouseEvent) => {
@@ -866,11 +1281,21 @@ export function GameCanvas(props: GameCanvasProps) {
     function startReload() {
       const wId = propsRef.current.localWeaponId;
       const spec = WEAPONS[wId];
-      if (sim.ammoMap[wId] >= spec.magSize || sim.reloadingUntil > performance.now()) return;
+      if (
+        spec.infiniteAmmo ||
+        sim.ammoMap[wId] >= spec.magSize ||
+        sim.reserveMap[wId] <= 0 ||
+        sim.reloadingUntil > performance.now()
+      ) {
+        return;
+      }
       sim.reloadingUntil = performance.now() + spec.reloadMs;
       soundEngine.playReloadClick();
       setTimeout(() => {
-        sim.ammoMap[wId] = spec.magSize;
+        const needed = Math.max(0, spec.magSize - sim.ammoMap[wId]);
+        const take = Math.min(needed, sim.reserveMap[wId]);
+        sim.ammoMap[wId] += take;
+        sim.reserveMap[wId] -= take;
         sim.reloadingUntil = 0;
       }, spec.reloadMs);
     }
@@ -919,19 +1344,265 @@ export function GameCanvas(props: GameCanvasProps) {
       }
     }
 
-    function triggerMuzzleFlash(pos: THREE.Vector3) {
+    function triggerMuzzleFlash(pos: THREE.Vector3, heavy = false) {
       muzzleLight.position.copy(pos);
-      muzzleLight.intensity = 5.0;
+      muzzleLight.intensity = heavy ? 8.5 : 5.8;
       muzzleFlashMesh.position.copy(pos);
       muzzleFlashMesh.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+      muzzleFlashMesh.scale.setScalar(heavy ? 1.65 : 1.0);
       muzzleFlashMesh.visible = true;
-      muzzleFlashUntil = performance.now() + 55;
-      spawnParticles(pos.x, pos.y, pos.z, 2, 3.2, 0xfbbf24, 0.22);
+      muzzleFlashUntil = performance.now() + (heavy ? 75 : 55);
+      // Muzzle sparks + swirling gunsmoke puffs
+      spawnParticles(pos.x, pos.y, pos.z, heavy ? 5 : 3, heavy ? 5.5 : 3.6, 0xfef08a, heavy ? 0.42 : 0.25, 0.55);
+      spawnParticles(pos.x, pos.y + 0.04, pos.z, heavy ? 4 : 2, 1.8, 0x94a3b8, heavy ? 0.55 : 0.34, 1.25);
+    }
+
+    function spawnEvilEyeOrb(params: {
+      ox: number;
+      oy: number;
+      oz: number;
+      dx: number;
+      dy: number;
+      dz: number;
+      casterId: string;
+      isLocalOwned: boolean;
+    }) {
+      const mesh = createEvilEyeProjectileMesh();
+      mesh.position.set(params.ox, params.oy, params.oz);
+      _v2.set(params.dx, params.dy, params.dz).normalize();
+      mesh.lookAt(params.ox + _v2.x, params.oy + _v2.y, params.oz + _v2.z);
+      scene.add(mesh);
+      evilEyeOrbs.push({
+        mesh,
+        x: params.ox,
+        y: params.oy,
+        z: params.oz,
+        vx: _v2.x * EVIL_EYES_SPEED,
+        vy: _v2.y * EVIL_EYES_SPEED,
+        vz: _v2.z * EVIL_EYES_SPEED,
+        distTraveled: 0,
+        casterId: params.casterId,
+        isLocalOwned: params.isLocalOwned,
+      });
+    }
+
+    function spawnF35AirstrikeVisual(tx: number, ty: number, tz: number, approachYaw: number) {
+      const f35 = createVehicleMesh('f35');
+      f35.scale.setScalar(0.95);
+      const dirX = Math.sin(approachYaw);
+      const dirZ = Math.cos(approachYaw);
+      const startX = tx - dirX * 105;
+      const startZ = tz - dirZ * 105;
+      const endX = tx + dirX * 105;
+      const endZ = tz + dirZ * 105;
+      const altY = Math.max(ty + 28, 34);
+      f35.position.set(startX, altY, startZ);
+      f35.lookAt(endX, altY, endZ);
+      scene.add(f35);
+      soundEngine.playJetAirstrikeFlyby();
+      activeAirStrikes.push({
+        mesh: f35,
+        startX,
+        startZ,
+        endX,
+        endZ,
+        altY,
+        progress: 0,
+        duration: 2.35,
+        strafed: false,
+        tx,
+        ty,
+        tz,
+      });
+    }
+
+    function spawnCruiseMissileVisual(tx: number, ty: number, tz: number) {
+      const missile = createCruiseMissileMesh();
+      const startY = Math.max(ty + 115, 130);
+      missile.position.set(tx, startY, tz);
+      missile.lookAt(tx, ty, tz);
+      scene.add(missile);
+      soundEngine.playCruiseMissileIncoming();
+      activeCruiseMissiles.push({
+        mesh: missile,
+        startY,
+        tx,
+        ty,
+        tz,
+        progress: 0,
+        duration: 1.55,
+      });
+    }
+
+    function handleTacStrikeClick(clientX: number, clientY: number) {
+      const mode = sim.tacMode;
+      if (mode === 'none') return;
+      const rect = renderer.domElement.getBoundingClientRect();
+      const ndcX = ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+      const ndcY = -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+
+      camera.updateMatrixWorld();
+      _raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
+      _raycaster.far = 420;
+      const hits = _raycaster.intersectObjects(worldCollidableMeshes, true);
+      let tx = sim.x;
+      let tz = sim.z;
+      if (hits.length > 0) {
+        tx = hits[0].point.x;
+        tz = hits[0].point.z;
+      } else if (Math.abs(_raycaster.ray.direction.y) > 0.001) {
+        const t = -_raycaster.ray.origin.y / _raycaster.ray.direction.y;
+        if (t > 0) {
+          tx = _raycaster.ray.origin.x + _raycaster.ray.direction.x * t;
+          tz = _raycaster.ray.origin.z + _raycaster.ray.direction.z * t;
+        }
+      }
+
+      if (mode === 'usa_uav') {
+        const dx = tx - sim.x;
+        const dz = tz - sim.z;
+        const d = Math.hypot(dx, dz);
+        if (d > USA_UAV_RADIUS) {
+          tx = sim.x + (dx / d) * USA_UAV_RADIUS;
+          tz = sim.z + (dz / d) * USA_UAV_RADIUS;
+        }
+      } else {
+        const d = Math.hypot(tx, tz);
+        if (d > 136) {
+          tx = (tx / d) * 136;
+          tz = (tz / d) * 136;
+        }
+      }
+
+      sim.localSpecialReadyAt = Date.now() + COUNTRY_SPECIAL_COOLDOWN_MS;
+      sim.tacMode = 'none';
+      sim.lastHudSync = 0;
+
+      if (mode === 'usa_uav') {
+        propsRef.current.onCallUsaAirstrike(tx, tz);
+      } else {
+        propsRef.current.onCallRussiaCruiseMissile(tx, tz);
+      }
+    }
+
+    function detonateUkFpv(aborted = false) {
+      if (!sim.fpvActive) return;
+      sim.fpvActive = false;
+      sim.lastHudSync = 0;
+      if (!aborted) {
+        soundEngine.playExplosion(1.6);
+        spawnMultiStageExplosion(
+          sim.fpvX,
+          Math.max(groundHeightAt(sim.fpvX, sim.fpvZ) + 0.35, sim.fpvY),
+          sim.fpvZ,
+          13
+        );
+      }
+      propsRef.current.onDetonateUkFpv(sim.fpvX, sim.fpvY, sim.fpvZ, aborted);
+    }
+
+    function tryCastEvilEyes() {
+      const { localCountry = 'usa', localVehicleId, localPlayerId, remotePlayersRef } = propsRef.current;
+      if (localCountry !== 'algeria' || isThirdPersonVehicle(localVehicleId) || sim.isFrozen) return;
+      const selfPlayer = remotePlayersRef.current.find((p) => p.id === localPlayerId);
+      const readyAt = Math.max(sim.localEvilEyeReadyAt, selfPlayer?.evilEyeReadyAt || 0);
+      const nowMs = Date.now();
+      if (nowMs < readyAt) return;
+
+      sim.localEvilEyeReadyAt = nowMs + EVIL_EYES_COOLDOWN_MS;
+      sim.lastHudSync = 0;
+      soundEngine.playEvilEyesCast();
+      sim.trauma = Math.min(1, sim.trauma + 0.2);
+
+      camera.getWorldDirection(_forward);
+      _v1.copy(camera.position).addScaledVector(_forward, 1.15);
+      computeCrosshairAimPoint(EVIL_EYES_RANGE, _v3);
+      _v2.subVectors(_v3, _v1).normalize();
+
+      spawnParticles(_v1.x, _v1.y - 0.15, _v1.z, 6, 4.2, 0xbae6fd, 0.16, 0.45);
+      spawnEvilEyeOrb({
+        ox: _v1.x,
+        oy: _v1.y,
+        oz: _v1.z,
+        dx: _v2.x,
+        dy: _v2.y,
+        dz: _v2.z,
+        casterId: localPlayerId || 'local',
+        isLocalOwned: true,
+      });
+      propsRef.current.onCastEvilEyes(_v1.x, _v1.y, _v1.z, _v2.x, _v2.y, _v2.z);
+    }
+
+    function tryActivateCountrySpecial() {
+      const { localCountry = 'usa', localVehicleId, localPlayerId, remotePlayersRef } = propsRef.current;
+      if (isThirdPersonVehicle(localVehicleId) || sim.isFrozen) return;
+      if (localCountry === 'algeria') {
+        tryCastEvilEyes();
+        return;
+      }
+      if (sim.fpvActive) {
+        detonateUkFpv(false);
+        return;
+      }
+
+      const selfPlayer = remotePlayersRef.current.find((p) => p.id === localPlayerId);
+      const readyAt = Math.max(sim.localSpecialReadyAt, selfPlayer?.specialReadyAt || 0);
+      const nowMs = Date.now();
+      if (nowMs < readyAt) return;
+
+      if (localCountry === 'usa') {
+        sim.tacMode = sim.tacMode === 'usa_uav' ? 'none' : 'usa_uav';
+        if (sim.tacMode !== 'none') {
+          sim.ads = false;
+          document.exitPointerLock?.();
+          soundEngine.playTacTabletOpen();
+        }
+        sim.lastHudSync = 0;
+        return;
+      }
+
+      if (localCountry === 'russia') {
+        sim.tacMode = sim.tacMode === 'russia_sat' ? 'none' : 'russia_sat';
+        if (sim.tacMode !== 'none') {
+          sim.ads = false;
+          document.exitPointerLock?.();
+          soundEngine.playTacTabletOpen();
+        }
+        sim.lastHudSync = 0;
+        return;
+      }
+
+      if (localCountry === 'china') {
+        sim.localSpecialReadyAt = nowMs + COUNTRY_SPECIAL_COOLDOWN_MS;
+        sim.lastHudSync = 0;
+        soundEngine.playHumanoidDeploy();
+        propsRef.current.onSummonChinaFighter();
+        return;
+      }
+
+      if (localCountry === 'uk') {
+        sim.localSpecialReadyAt = nowMs + COUNTRY_SPECIAL_COOLDOWN_MS;
+        sim.crouched = true;
+        sim.ads = false;
+        sim.fpvActive = true;
+        sim.fpvX = sim.x;
+        sim.fpvY = groundHeightAt(sim.x, sim.z) + 6.2;
+        sim.fpvZ = sim.z;
+        sim.fpvYaw = sim.yaw;
+        sim.fpvPitch = 0.05;
+        sim.fpvRoll = 0;
+        sim.fpvSpeed = UK_FPV_SPEED * 0.62;
+        sim.fpvStartedAt = nowMs;
+        sim.fpvExpiresAt = nowMs + UK_FPV_MAX_DURATION_MS;
+        sim.lastHudSync = 0;
+        soundEngine.playFpvDroneArm();
+        propsRef.current.onLaunchUkFpv();
+      }
     }
 
     function tryFireSecondaryMissile() {
       const { localVehicleId } = propsRef.current;
-      if (!isThirdPersonVehicle(localVehicleId)) return;
+      if (!isThirdPersonVehicle(localVehicleId) || sim.isFrozen) return;
       const vSpec = VEHICLES[localVehicleId];
       if (vSpec.isKamikaze) {
         tryShoot(true);
@@ -947,7 +1618,7 @@ export function GameCanvas(props: GameCanvasProps) {
       sim.lastShotAt = now;
       sim.lastHudSync = 0;
       soundEngine.playMissileLaunch();
-      sim.trauma = Math.min(1, sim.trauma + 0.36);
+      sim.trauma = Math.min(1, sim.trauma + 0.44);
 
       const mAnchor =
         localVehicleGroup?.getObjectByName('missileMuzzle') ||
@@ -959,11 +1630,11 @@ export function GameCanvas(props: GameCanvasProps) {
         _v1.set(sim.x, sim.y - 0.3, sim.z).addScaledVector(_forward, 2.4);
       }
 
-      computeCrosshairAimPoint(290, _v3);
+      computeCrosshairAimPoint(320, _v3);
       _v2.subVectors(_v3, _v1).normalize();
 
-      triggerMuzzleFlash(_v1);
-      spawnParticles(_v1.x, _v1.y, _v1.z, 8, 5, 0xf1f5f9, 0.85);
+      triggerMuzzleFlash(_v1, true);
+      spawnParticles(_v1.x, _v1.y, _v1.z, 12, 7, 0xf1f5f9, 1.15, 1.2);
       spawnBallisticProjectile({
         ox: _v1.x,
         oy: _v1.y,
@@ -990,7 +1661,8 @@ export function GameCanvas(props: GameCanvasProps) {
     }
 
     function tryShoot(isInitialClick: boolean) {
-      const { localWeaponId, localVehicleId } = propsRef.current;
+      if (sim.isFrozen) return;
+      const { localWeaponId, localVehicleId, localCountry = 'usa' } = propsRef.current;
       const now = performance.now();
 
       if (isThirdPersonVehicle(localVehicleId)) {
@@ -998,10 +1670,10 @@ export function GameCanvas(props: GameCanvasProps) {
         if (now - sim.lastShotAt < vSpec.fireRateMs) return;
         sim.lastShotAt = now;
         soundEngine.playWeaponFire(localWeaponId, localVehicleId);
-        sim.trauma = Math.min(1, sim.trauma + 0.22);
+        sim.trauma = Math.min(1, sim.trauma + 0.24);
 
         if (vSpec.isKamikaze) {
-          spawnParticles(sim.x, sim.y + 0.8, sim.z, 28, 18, 0xf97316, 2.2);
+          spawnMultiStageExplosion(sim.x, sim.y + 0.5, sim.z, vSpec.splashRadius);
           propsRef.current.onSendExplosion(sim.x, sim.y, sim.z, vSpec.splashRadius, 'rpg', false);
           return;
         }
@@ -1014,10 +1686,10 @@ export function GameCanvas(props: GameCanvasProps) {
           _v1.set(sim.x, sim.y, sim.z).addScaledVector(_forward, 2.2);
         }
 
-        computeCrosshairAimPoint(260, _v3);
+        computeCrosshairAimPoint(270, _v3);
         _v2.subVectors(_v3, _v1).normalize();
 
-        triggerMuzzleFlash(_v1);
+        triggerMuzzleFlash(_v1, true);
         spawnBallisticProjectile({
           ox: _v1.x,
           oy: _v1.y,
@@ -1044,47 +1716,71 @@ export function GameCanvas(props: GameCanvasProps) {
         return;
       }
 
-      const spec = WEAPONS[localWeaponId];
-      if (
-        !isInitialClick &&
-        (localWeaponId === 'awm' ||
-          localWeaponId === 'barrett' ||
-          localWeaponId === 'shotgun' ||
-          localWeaponId === 'rpg' ||
-          localWeaponId === 'aa' ||
-          localWeaponId === 'mine')
-      ) {
+      const activeWeaponId = isWeaponAllowedForCountry(localCountry, localWeaponId)
+        ? localWeaponId
+        : getDefaultWeaponForCountry(localCountry);
+      const spec = WEAPONS[activeWeaponId];
+      const semiAuto =
+        isSniperWeapon(activeWeaponId) ||
+        activeWeaponId === 'shotgun' ||
+        activeWeaponId === 'saiga12' ||
+        activeWeaponId === 'm1014' ||
+        activeWeaponId === 'qbs09' ||
+        activeWeaponId === 'l128a1' ||
+        activeWeaponId === 'rpg' ||
+        activeWeaponId === 'pf89' ||
+        activeWeaponId === 'nlaw' ||
+        activeWeaponId === 'aa' ||
+        activeWeaponId === 'igla' ||
+        activeWeaponId === 'qw2' ||
+        activeWeaponId === 'starstreak' ||
+        activeWeaponId === 'mine' ||
+        activeWeaponId === 'potato';
+
+      if (!isInitialClick && semiAuto) {
         return;
       }
-      if (now < sim.reloadingUntil) return;
+      if (!spec.infiniteAmmo && now < sim.reloadingUntil) return;
       if (now - sim.lastShotAt < spec.fireRateMs) return;
-      if (sim.ammoMap[localWeaponId] <= 0) {
-        startReload();
+      if (!spec.infiniteAmmo && sim.ammoMap[activeWeaponId] <= 0) {
+        if (sim.reserveMap[activeWeaponId] > 0) {
+          startReload();
+        }
         return;
       }
 
       sim.lastShotAt = now;
-      sim.ammoMap[localWeaponId] -= 1;
-      soundEngine.playWeaponFire(localWeaponId, 'none');
+      if (!spec.infiniteAmmo) {
+        sim.ammoMap[activeWeaponId] -= 1;
+      }
+      soundEngine.playWeaponFire(activeWeaponId, 'none');
 
       const crouchFactor = sim.crouched || keys.has('ControlLeft') ? 0.58 : 1;
       const adsFactor = sim.ads ? 0.38 : 1;
+      const isHeavyGun = isSniperWeapon(activeWeaponId) || spec.splashRadius > 0;
       const recoilWeight =
-        (localWeaponId === 'barrett' || localWeaponId === 'rpg'
+        (activeWeaponId === 'barrett' || spec.splashRadius > 0
           ? 0.055
-          : localWeaponId === 'awm'
+          : isSniperWeapon(activeWeaponId)
           ? 0.045
-          : 0.014) * crouchFactor;
+          : activeWeaponId === 'potato'
+          ? 0.01
+          : 0.015) * crouchFactor;
       sim.recoilPitch += recoilWeight;
-      sim.recoilKickZ = Math.min(0.13, sim.recoilKickZ + 0.065);
-      sim.trauma = Math.min(1, sim.trauma + (spec.splashRadius > 0 ? 0.42 : 0.16));
+      sim.recoilKickZ = Math.min(0.14, sim.recoilKickZ + 0.072);
+      sim.trauma = Math.min(1, sim.trauma + (spec.splashRadius > 0 ? 0.44 : activeWeaponId === 'potato' ? 0.06 : 0.17));
 
-      if (localWeaponId === 'mine') {
+      if (activeWeaponId === 'mine') {
         camera.getWorldDirection(_forward);
         const mx = sim.x + _forward.x * 1.6;
         const mz = sim.z + _forward.z * 1.6;
         propsRef.current.onPlaceMine(mx, mz);
-        spawnParticles(mx, groundHeightAt(mx, mz) + 0.2, mz, 5, 3, 0xef4444, 0.7);
+        spawnParticles(mx, groundHeightAt(mx, mz) + 0.2, mz, 5, 3, 0xef4444, 0.45);
+        if (sim.ammoMap.mine === 0 && sim.reserveMap.mine > 0) {
+          const take = Math.min(WEAPONS.mine.magSize, sim.reserveMap.mine);
+          sim.ammoMap.mine += take;
+          sim.reserveMap.mine -= take;
+        }
         return;
       }
 
@@ -1097,24 +1793,31 @@ export function GameCanvas(props: GameCanvasProps) {
       }
 
       computeCrosshairAimPoint(spec.range, _v3);
-      if (currentWeaponVm?.visible) {
-        triggerMuzzleFlash(_v1);
-      } else {
-        // Scoped shot still illuminates muzzle point slightly without blinding lens
-        muzzleLight.position.copy(_v1);
-        muzzleLight.intensity = 3.2;
-        muzzleFlashUntil = performance.now() + 45;
+      if (activeWeaponId !== 'potato') {
+        if (currentWeaponVm?.visible) {
+          triggerMuzzleFlash(_v1, isHeavyGun);
+        } else {
+          muzzleLight.position.copy(_v1);
+          muzzleLight.intensity = 3.8;
+          muzzleFlashUntil = performance.now() + 50;
+        }
       }
 
-      // Eject spinning brass shell casing for ballistic rifles/shotguns/snipers
-      if (localWeaponId !== 'rpg' && localWeaponId !== 'aa') {
+      // Eject spinning brass shell casing for ballistic firearms
+      if (spec.splashRadius === 0 && activeWeaponId !== 'potato') {
         _right.set(Math.cos(sim.yaw), 0, -Math.sin(sim.yaw)).normalize();
-        ejectBrassShell(camera.position.clone().addScaledVector(_right, 0.25).addScaledVector(_forward, 0.4), _right);
+        ejectBrassShell(
+          camera.position.clone().addScaledVector(_right, 0.25).addScaledVector(_forward, 0.4),
+          _right
+        );
       }
 
-      // Spawn real ballistic projectile(s) with gravity, crouch & ADS stability spread!
       const effectiveSpread = spec.spread * crouchFactor * adsFactor;
       _v2.subVectors(_v3, _v1).normalize();
+      if (activeWeaponId === 'potato') {
+        _v2.y += 0.08;
+        _v2.normalize();
+      }
       for (let p = 0; p < spec.pellets; p++) {
         const dx = _v2.x + (Math.random() - 0.5) * effectiveSpread;
         const dy = _v2.y + (Math.random() - 0.5) * effectiveSpread;
@@ -1127,14 +1830,14 @@ export function GameCanvas(props: GameCanvasProps) {
           dx: dx * inv,
           dy: dy * inv,
           dz: dz * inv,
-          weaponId: localWeaponId,
+          weaponId: activeWeaponId,
           vehicleId: 'none',
           isLocalOwned: true,
         });
       }
 
       propsRef.current.onSendFire({
-        weaponId: localWeaponId,
+        weaponId: activeWeaponId,
         ox: _v1.x,
         oy: _v1.y,
         oz: _v1.z,
@@ -1152,6 +1855,7 @@ export function GameCanvas(props: GameCanvasProps) {
     window.addEventListener('mousemove', onMouseMove);
     window.addEventListener('wheel', onWheel, { passive: true });
     window.addEventListener('contextmenu', onContextMenu);
+    document.addEventListener('pointerlockchange', onPointerLockChange);
 
     let lastW = initW;
     let lastH = initH;
@@ -1283,11 +1987,13 @@ export function GameCanvas(props: GameCanvasProps) {
           );
           sim.missileAmmo = VEHICLES[localVehicleId].missileCapacity;
           sim.missileNextRechargeAt = 0;
+          resetWeaponInventory();
         } else {
           vehicleState.x = sp.x;
           vehicleState.y = sp.y;
           vehicleState.z = sp.z;
           vehicleState.yaw = sp.yaw;
+          resetWeaponInventory();
         }
         snapChaseCamera = true;
         pendingSpawnRef.current = null;
@@ -1306,11 +2012,13 @@ export function GameCanvas(props: GameCanvasProps) {
       ringMesh.rotation.y += dt * 0.9;
       ringMesh.rotation.x = Math.sin(now * 0.0012) * 0.28;
 
-      // Drain incoming multiplayer gunfire & explosions
+      // Drain incoming multiplayer gunfire, explosions & Evil Eyes casts
       while (netEventsRef.current.length > 0) {
         const ev = netEventsRef.current.shift()!;
         if (ev.kind === 'fire') {
-          spawnParticles(ev.ox, ev.oy, ev.oz, 4, 4, 0xfbbf24, 0.5);
+          if (ev.weaponId !== 'potato') {
+            spawnParticles(ev.ox, ev.oy, ev.oz, 5, 4.5, 0xfbbf24, 0.55, 0.8);
+          }
           spawnBallisticProjectile({
             ox: ev.ox,
             oy: ev.oy,
@@ -1324,16 +2032,76 @@ export function GameCanvas(props: GameCanvasProps) {
             isSecondary: ev.isSecondary,
           });
         } else if (ev.kind === 'explosion') {
-          soundEngine.playExplosion();
-          spawnParticles(ev.x, ev.y + 0.4, ev.z, 26, 17, 0xf97316, 1.9);
+          const expScale = Math.max(0.75, ev.radius / 7);
+          soundEngine.playExplosion(expScale);
+          spawnMultiStageExplosion(ev.x, ev.y + 0.35, ev.z, ev.radius);
           const dist = Math.hypot(ev.x - sim.x, ev.z - sim.z);
-          if (dist < 45) {
-            sim.trauma = Math.min(1, sim.trauma + (1 - dist / 45) * 0.45);
+          const traumaDist = Math.max(45, ev.radius * 2.5);
+          if (dist < traumaDist) {
+            sim.trauma = Math.min(1, sim.trauma + (1 - dist / traumaDist) * 0.65);
           }
+        } else if (ev.kind === 'evil_eyes_cast') {
+          soundEngine.playEvilEyesCast();
+          spawnParticles(ev.ox, ev.oy - 0.15, ev.oz, 6, 4.2, 0xbae6fd, 0.16, 0.45);
+          spawnEvilEyeOrb({
+            ox: ev.ox,
+            oy: ev.oy,
+            oz: ev.oz,
+            dx: ev.dx,
+            dy: ev.dy,
+            dz: ev.dz,
+            casterId: ev.casterId,
+            isLocalOwned: false,
+          });
+        } else if (ev.kind === 'player_frozen') {
+          soundEngine.playEvilEyesFreeze();
+          if (ev.targetId === localPlayerId) {
+            sim.localFrozenUntil = ev.frozenUntil;
+          }
+          const frozenEntry = remoteMeshes.get(ev.targetId);
+          if (frozenEntry) {
+            spawnParticles(
+              frozenEntry.group.position.x,
+              frozenEntry.group.position.y + 1.2,
+              frozenEntry.group.position.z,
+              18,
+              7,
+              0x38bdf8,
+              0.9,
+              1.1
+            );
+          }
+        } else if (ev.kind === 'supply_collected') {
+          soundEngine.playPickup();
+          if (ev.refillAll || ev.supplyType === 'ammo') {
+            refillWeaponInventory();
+          }
+          sim.lastHudSync = 0;
+        } else if (ev.kind === 'f35_airstrike') {
+          spawnF35AirstrikeVisual(ev.tx, ev.ty, ev.tz, ev.approachYaw);
+        } else if (ev.kind === 'cruise_missile_strike') {
+          spawnCruiseMissileVisual(ev.tx, ev.ty, ev.tz);
+        } else if (ev.kind === 'companion_summoned') {
+          soundEngine.playHumanoidDeploy();
+        } else if (ev.kind === 'fpv_started') {
+          sim.fpvActive = true;
+          sim.crouched = true;
+          sim.fpvX = ev.drone.x;
+          sim.fpvY = ev.drone.y;
+          sim.fpvZ = ev.drone.z;
+          sim.fpvYaw = ev.drone.yaw;
+          sim.fpvPitch = ev.drone.pitch;
+          sim.fpvStartedAt = Date.now();
+          sim.fpvExpiresAt = ev.drone.expiresAt;
+          sim.lastHudSync = 0;
+        } else if (ev.kind === 'fpv_ended') {
+          sim.fpvActive = false;
+          sim.lastHudSync = 0;
         }
       }
 
-      // Sync remote player meshes
+      // Sync remote player meshes + Frozen Evil Eyes crystalline cage
+      const nowMs = Date.now();
       const seenPlayers = new Set<string>();
       const remoteTargets: THREE.Object3D[] = [];
       for (const rp of remotePlayersRef.current) {
@@ -1348,6 +2116,9 @@ export function GameCanvas(props: GameCanvasProps) {
               ? createVehicleMesh(rp.vehicleId)
               : createOperativeMesh(rp.gender, rp.country);
           group.userData.playerId = rp.id;
+          const frozenShell = createFrozenCrystalShell();
+          frozenShell.visible = false;
+          group.add(frozenShell);
           scene.add(group);
           entry = { group, signature: sig, hitFlashUntil: 0 };
           remoteMeshes.set(rp.id, entry);
@@ -1357,6 +2128,13 @@ export function GameCanvas(props: GameCanvasProps) {
         entry.group.position.y = THREE.MathUtils.damp(entry.group.position.y, rp.y, 14, dt);
         entry.group.position.z = THREE.MathUtils.damp(entry.group.position.z, rp.z, 14, dt);
         entry.group.rotation.y = rp.yaw;
+        const frozenShell = entry.group.getObjectByName('frozenShell');
+        if (frozenShell) {
+          frozenShell.visible = rp.alive && nowMs < (rp.frozenUntil || 0);
+          if (frozenShell.visible) {
+            frozenShell.rotation.y += dt * 1.8;
+          }
+        }
         if (rp.vehicleId === 'none') {
           const targetScaleY = rp.crouched ? 0.72 : 1.0;
           entry.group.scale.y = THREE.MathUtils.damp(entry.group.scale.y, targetScaleY, 12, dt);
@@ -1376,15 +2154,130 @@ export function GameCanvas(props: GameCanvasProps) {
         }
       }
 
-      // Sync Mines
+      // Sync China Humanoid Fighter Companions
+      const seenCompanions = new Set<string>();
+      for (const comp of propsRef.current.companionsRef.current) {
+        seenCompanions.add(comp.id);
+        let cm = companionMeshes.get(comp.id);
+        if (!cm) {
+          cm = createHumanoidFighterMesh();
+          cm.userData.companionId = comp.id;
+          scene.add(cm);
+          companionMeshes.set(comp.id, cm);
+        }
+        cm.position.x = THREE.MathUtils.damp(cm.position.x, comp.x, 14, dt);
+        cm.position.y = THREE.MathUtils.damp(cm.position.y, comp.y, 14, dt);
+        cm.position.z = THREE.MathUtils.damp(cm.position.z, comp.z, 14, dt);
+        cm.rotation.y = comp.yaw;
+        if (comp.ownerId !== localPlayerId) {
+          remoteTargets.push(cm);
+        }
+      }
+      for (const [cid, cm] of companionMeshes.entries()) {
+        if (!seenCompanions.has(cid)) {
+          scene.remove(cm);
+          companionMeshes.delete(cid);
+        }
+      }
+
+      // Sync remote UK FPV Kamikaze Drones in flight
+      const seenDrones = new Set<string>();
+      for (const dr of propsRef.current.fpvDronesRef.current) {
+        if (dr.ownerId === localPlayerId && sim.fpvActive) continue;
+        seenDrones.add(dr.id);
+        let dm = fpvDroneMeshes.get(dr.id);
+        if (!dm) {
+          dm = createVehicleMesh('kamikaze_drone');
+          dm.scale.setScalar(0.55);
+          scene.add(dm);
+          fpvDroneMeshes.set(dr.id, dm);
+        }
+        dm.position.x = THREE.MathUtils.damp(dm.position.x, dr.x, 18, dt);
+        dm.position.y = THREE.MathUtils.damp(dm.position.y, dr.y, 18, dt);
+        dm.position.z = THREE.MathUtils.damp(dm.position.z, dr.z, 18, dt);
+        dm.rotation.set(dr.pitch, dr.yaw, 0, 'YXZ');
+        animateVehicleParts(dm, dt, now);
+      }
+      for (const [did, dm] of fpvDroneMeshes.entries()) {
+        if (!seenDrones.has(did)) {
+          scene.remove(dm);
+          fpvDroneMeshes.delete(did);
+        }
+      }
+
+      // Step USA Automatic F-35 Airstrikes
+      for (let i = activeAirStrikes.length - 1; i >= 0; i--) {
+        const st = activeAirStrikes[i];
+        st.progress += dt / st.duration;
+        if (st.progress >= 1) {
+          scene.remove(st.mesh);
+          activeAirStrikes.splice(i, 1);
+          continue;
+        }
+        const t = st.progress;
+        const px = THREE.MathUtils.lerp(st.startX, st.endX, t);
+        const pz = THREE.MathUtils.lerp(st.startZ, st.endZ, t);
+        const diveOffset = Math.sin(t * Math.PI) * -9;
+        const py = st.altY + diveOffset;
+        st.mesh.position.set(px, py, pz);
+        st.mesh.lookAt(st.endX, st.altY + Math.sin(Math.min(1, t + 0.05) * Math.PI) * -9, st.endZ);
+        if (Math.random() < 0.7) {
+          spawnParticles(px, py - 0.3, pz, 1, 2.2, 0xf59e0b, 0.35, 0.45);
+        }
+        // Fire burst of cannon tracers straight onto target right before midpoint pass
+        if (!st.strafed && t >= 0.38) {
+          st.strafed = true;
+          const dx = st.tx - px;
+          const dy = st.ty - py;
+          const dz = st.tz - pz;
+          const len = Math.max(0.1, Math.hypot(dx, dy, dz));
+          for (let b = 0; b < 5; b++) {
+            spawnBallisticProjectile({
+              ox: px + (Math.random() - 0.5) * 1.8,
+              oy: py - 0.6,
+              oz: pz + (Math.random() - 0.5) * 1.8,
+              dx: dx / len,
+              dy: dy / len,
+              dz: dz / len,
+              weaponId: 'm4',
+              vehicleId: 'f35',
+              isLocalOwned: false,
+            });
+          }
+        }
+      }
+
+      // Step Russia Satellite Kalibr Cruise Missiles
+      for (let i = activeCruiseMissiles.length - 1; i >= 0; i--) {
+        const cm = activeCruiseMissiles[i];
+        cm.progress += dt / cm.duration;
+        if (cm.progress >= 1) {
+          scene.remove(cm.mesh);
+          activeCruiseMissiles.splice(i, 1);
+          continue;
+        }
+        const ease = cm.progress * cm.progress;
+        const py = THREE.MathUtils.lerp(cm.startY, cm.ty + 0.6, ease);
+        cm.mesh.position.set(cm.tx, py, cm.tz);
+        cm.mesh.lookAt(cm.tx, cm.ty, cm.tz);
+        spawnParticles(cm.tx, py + 2.2, cm.tz, 2, 3.2, 0xf97316, 0.65, 0.85);
+        spawnParticles(cm.tx, py + 2.8, cm.tz, 2, 2.0, 0xe2e8f0, 0.9, 1.3);
+      }
+
+      // Sync Mines (Realistic Circular Ribbed Landmines)
       const seenMines = new Set<string>();
       for (const m of minesRef.current) {
         seenMines.add(m.id);
-        if (!mineMeshes.has(m.id)) {
-          const mg = createWeaponViewModel('mine');
-          mg.position.set(m.x, m.y, m.z);
+        let mg = mineMeshes.get(m.id);
+        if (!mg) {
+          mg = createLandmineMesh(false);
+          mg.position.set(m.x, groundHeightAt(m.x, m.z), m.z);
           scene.add(mg);
           mineMeshes.set(m.id, mg);
+        }
+        const led = mg.getObjectByName('mineLed') as THREE.Mesh | undefined;
+        if (led) {
+          led.visible = Math.sin(now * 0.008) > -0.25;
         }
       }
       for (const [id, mg] of mineMeshes.entries()) {
@@ -1394,18 +2287,31 @@ export function GameCanvas(props: GameCanvasProps) {
         }
       }
 
-      // Sync Pickups (Medkits, Ammo, Campfires)
+      // Sync Pickups (Armor/Ammo/Medkit Random Drop Packages & Campfires)
+      const selfPlayerForSupply = remotePlayersRef.current.find((pl) => pl.id === localPlayerId);
       for (const p of pickupsRef.current) {
         let pg = pickupMeshes.get(p.id);
         if (!pg) {
           pg = createPickupMesh(p.type);
-          pg.position.set(p.x, p.y, p.z);
           scene.add(pg);
           pickupMeshes.set(p.id, pg);
         }
+        pg.position.set(p.x, p.y, p.z);
         pg.visible = p.active;
         if (p.type !== 'campfire') {
           pg.rotation.y += dt * 1.4;
+          if (
+            p.active &&
+            phase === 'playing' &&
+            !isThirdPersonVehicle(localVehicleId) &&
+            !sim.isFrozen &&
+            now - sim.lastSupplyClaimAt > 650 &&
+            Math.hypot(sim.x - p.x, sim.z - p.z) < 2.6 &&
+            needsSupplyPickup(p.type, localCountry, selfPlayerForSupply)
+          ) {
+            sim.lastSupplyClaimAt = now;
+            propsRef.current.onCollectSupply(p.id);
+          }
         } else {
           const flame = pg.getObjectByName('flame');
           if (flame) flame.scale.y = 0.85 + Math.sin(now * 0.015 + p.x) * 0.2;
@@ -1493,6 +2399,7 @@ export function GameCanvas(props: GameCanvasProps) {
         const segLen = _v2.length();
 
         let hitPlayerId: string | undefined;
+        let hitCompanionId: string | undefined;
         let hitPoint: THREE.Vector3 | null = null;
         let hitKind: 'player' | 'world' | 'none' = 'none';
 
@@ -1507,10 +2414,15 @@ export function GameCanvas(props: GameCanvasProps) {
             const pHits = _raycaster.intersectObjects(remoteTargets, true);
             if (pHits.length > 0 && pHits[0].distance < bestDist) {
               let obj: THREE.Object3D | null = pHits[0].object;
-              while (obj && !obj.userData.playerId) obj = obj.parent;
+              while (obj && !obj.userData.playerId && !obj.userData.companionId) obj = obj.parent;
               if (obj && obj.userData.playerId) {
                 bestDist = pHits[0].distance;
                 hitPlayerId = obj.userData.playerId as string;
+                hitPoint = pHits[0].point.clone();
+                hitKind = 'player';
+              } else if (obj && obj.userData.companionId) {
+                bestDist = pHits[0].distance;
+                hitCompanionId = obj.userData.companionId as string;
                 hitPoint = pHits[0].point.clone();
                 hitKind = 'player';
               }
@@ -1521,6 +2433,7 @@ export function GameCanvas(props: GameCanvasProps) {
           if (wHits.length > 0 && wHits[0].distance < bestDist) {
             bestDist = wHits[0].distance;
             hitPlayerId = undefined;
+            hitCompanionId = undefined;
             hitPoint = wHits[0].point.clone();
             hitKind = 'world';
           }
@@ -1541,10 +2454,11 @@ export function GameCanvas(props: GameCanvasProps) {
           const impZ = hitPoint ? hitPoint.z : nextZ;
 
           if (pr.splashRadius > 0) {
-            soundEngine.playExplosion();
-            spawnParticles(impX, Math.max(gh + 0.35, impY), impZ, 26, 17, 0xf97316, 1.85);
+            const expScale = Math.max(0.75, pr.splashRadius / 7);
+            soundEngine.playExplosion(expScale);
+            spawnMultiStageExplosion(impX, Math.max(gh + 0.35, impY), impZ, pr.splashRadius);
             if (pr.isLocalOwned) {
-              sim.trauma = Math.min(1, sim.trauma + 0.48);
+              sim.trauma = Math.min(1, sim.trauma + Math.min(0.95, 0.35 + expScale * 0.22));
               propsRef.current.onSendExplosion(
                 impX,
                 impY,
@@ -1554,18 +2468,37 @@ export function GameCanvas(props: GameCanvasProps) {
                 pr.isSecondary
               );
             }
-          } else if (hitKind === 'player' && hitPlayerId) {
-            spawnParticles(impX, impY, impZ, 12, 8, 0xef4444, 0.95);
+          } else if (hitKind === 'player' && (hitPlayerId || hitCompanionId)) {
+            const isPotatoHit = pr.weaponId === 'potato';
+            spawnParticles(
+              impX,
+              impY,
+              impZ,
+              isPotatoHit ? 10 : 14,
+              isPotatoHit ? 6 : 9.5,
+              isPotatoHit ? 0xb48342 : 0xef4444,
+              isPotatoHit ? 0.85 : 1.0
+            );
+            if (isPotatoHit) soundEngine.playPotatoImpact();
             if (pr.isLocalOwned) {
-              const entry = remoteMeshes.get(hitPlayerId);
-              if (entry) entry.hitFlashUntil = now + 55;
+              if (hitPlayerId) {
+                const entry = remoteMeshes.get(hitPlayerId);
+                if (entry) entry.hitFlashUntil = now + 55;
+              }
               sim.hitmarkerAt = now;
               sim.hitstop = 0.032;
               soundEngine.playHitmarker(false);
-              propsRef.current.onSendFireHit(pr.weaponId, hitPlayerId, pr.isSecondary);
+              propsRef.current.onSendFireHit(pr.weaponId, hitPlayerId || '', pr.isSecondary, hitCompanionId);
             }
           } else if (hitKind === 'world') {
-            spawnParticles(impX, impY, impZ, 6, 6.5, 0xfef08a, 0.55);
+            if (pr.weaponId === 'potato') {
+              soundEngine.playPotatoImpact();
+              spawnParticles(impX, impY, impZ, 9, 5.5, 0xa67443, 0.72, 0.9);
+            } else {
+              // Bright metallic/stone sparks + grey impact dust puff
+              spawnParticles(impX, impY, impZ, 7, 7.5, 0xfef08a, 0.5, 0.65);
+              spawnParticles(impX, impY + 0.05, impZ, 4, 3.2, 0x94a3b8, 0.65, 1.3);
+            }
           }
           continue;
         }
@@ -1574,10 +2507,111 @@ export function GameCanvas(props: GameCanvasProps) {
         pr.y = nextY;
         pr.z = nextZ;
         pr.mesh.position.set(pr.x, pr.y, pr.z);
-        pr.mesh.lookAt(pr.x + pr.vx, pr.y + pr.vy, pr.z + pr.vz);
-        if (pr.isMissile) {
-          spawnParticles(pr.x, pr.y, pr.z, 2, 2.2, 0xe2e8f0, 0.72);
+        if (pr.weaponId === 'potato') {
+          pr.mesh.rotation.x += dt * 11;
+          pr.mesh.rotation.z += dt * 8;
+        } else {
+          pr.mesh.lookAt(pr.x + pr.vx, pr.y + pr.vy, pr.z + pr.vz);
         }
+        if (pr.isMissile) {
+          spawnParticles(pr.x, pr.y, pr.z, 3, 2.8, 0xe2e8f0, 0.88, 1.35);
+          spawnParticles(pr.x, pr.y, pr.z, 1, 1.4, 0xf97316, 0.52, 0.4);
+        }
+      }
+
+      // Step Active Multi-Stage 3D Explosions
+      for (let i = activeExplosions.length - 1; i >= 0; i--) {
+        const ex = activeExplosions[i];
+        ex.life += dt;
+        const p = Math.min(1, ex.life / ex.maxLife);
+        if (p >= 1) {
+          scene.remove(ex.group);
+          activeExplosions.splice(i, 1);
+          continue;
+        }
+        const easeOut = 1 - Math.pow(1 - p, 2.2);
+        const coreScale = Math.max(0.01, (1 - p * 1.4) * 1.4);
+        ex.core.scale.setScalar(coreScale);
+        (ex.core.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 1 - p * 1.6);
+
+        const fbScale = 0.7 + easeOut * 2.5;
+        ex.fireball.scale.setScalar(fbScale);
+        ex.fireball.rotation.y += dt * 2.5;
+        (ex.fireball.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.88 * (1 - p));
+
+        const ringScale = 0.6 + easeOut * 4.4;
+        ex.ring.scale.set(ringScale, ringScale, 1);
+        (ex.ring.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.82 * (1 - p));
+        ex.light.intensity = Math.max(0, 18 * (1 - p * 1.35));
+      }
+
+      // Step Dodgeable Evil Eyes Projectiles
+      let incomingEvilEye = false;
+      for (let i = evilEyeOrbs.length - 1; i >= 0; i--) {
+        const orb = evilEyeOrbs[i];
+        const nextX = orb.x + orb.vx * dt;
+        const nextY = orb.y + orb.vy * dt;
+        const nextZ = orb.z + orb.vz * dt;
+        _v1.set(orb.x, orb.y, orb.z);
+        _v2.set(nextX - orb.x, nextY - orb.y, nextZ - orb.z);
+        const segLen = _v2.length();
+        orb.distTraveled += segLen;
+
+        // Alert local target if an enemy Evil Eye orb is heading near them so they can dodge!
+        if (!orb.isLocalOwned && orb.casterId !== localPlayerId) {
+          const distToMe = Math.hypot(sim.x - orb.x, sim.y + 1.2 - orb.y, sim.z - orb.z);
+          if (distToMe < 38) {
+            incomingEvilEye = true;
+          }
+        }
+
+        let blocked = false;
+        let hitTargetId: string | null = null;
+        if (segLen > 0.0001) {
+          _v2.divideScalar(segLen);
+          _raycaster.set(_v1, _v2);
+          _raycaster.far = segLen + 0.55;
+
+          const wHits = _raycaster.intersectObjects(worldCollidableMeshes, true);
+          let bestWorldDist = wHits.length > 0 ? wHits[0].distance : Infinity;
+
+          if (orb.isLocalOwned && remoteTargets.length > 0) {
+            const pHits = _raycaster.intersectObjects(remoteTargets, true);
+            if (pHits.length > 0 && pHits[0].distance < bestWorldDist) {
+              let obj: THREE.Object3D | null = pHits[0].object;
+              while (obj && !obj.userData.playerId) obj = obj.parent;
+              if (obj && obj.userData.playerId && obj.userData.playerId !== orb.casterId) {
+                hitTargetId = obj.userData.playerId as string;
+              }
+            }
+          }
+          if (bestWorldDist <= segLen + 0.35) {
+            blocked = true;
+          }
+        }
+
+        if (hitTargetId) {
+          soundEngine.playEvilEyesFreeze();
+          spawnParticles(nextX, nextY, nextZ, 22, 8, 0x38bdf8, 0.95, 1.2);
+          propsRef.current.onSendEvilEyesHit(hitTargetId);
+          scene.remove(orb.mesh);
+          evilEyeOrbs.splice(i, 1);
+          continue;
+        }
+        if (blocked || orb.distTraveled >= EVIL_EYES_RANGE || nextY < groundHeightAt(nextX, nextZ) + 0.1) {
+          spawnParticles(nextX, nextY, nextZ, 12, 6, 0x60a5fa, 0.75, 0.9);
+          scene.remove(orb.mesh);
+          evilEyeOrbs.splice(i, 1);
+          continue;
+        }
+
+        orb.x = nextX;
+        orb.y = nextY;
+        orb.z = nextZ;
+        orb.mesh.position.set(orb.x, orb.y, orb.z);
+        orb.mesh.rotation.z += dt * 4.5;
+        orb.mesh.rotation.y += dt * 3.0;
+        spawnParticles(orb.x, orb.y, orb.z, 1, 1.8, 0x7dd3fc, 0.18, 0.4);
       }
 
       if (phase === 'title') {
@@ -1593,11 +2627,26 @@ export function GameCanvas(props: GameCanvasProps) {
         camera.lookAt(18, groundHeightAt(18, -24) + 3.5, -24);
         if (currentWeaponVm) currentWeaponVm.visible = false;
       } else if (phase === 'playing') {
+        const selfPlayer = remotePlayersRef.current.find((p) => p.id === localPlayerId);
+        const selfFrozenUntil = Math.max(selfPlayer?.frozenUntil || 0, sim.localFrozenUntil);
+        const frozenRemMs = Math.max(0, selfFrozenUntil - nowMs);
+        sim.isFrozen = frozenRemMs > 0;
+        if (!sim.isFrozen && nowMs > sim.localFrozenUntil) {
+          sim.localFrozenUntil = 0;
+        }
+
+        const effectiveWeaponId = isWeaponAllowedForCountry(localCountry, localWeaponId)
+          ? localWeaponId
+          : getDefaultWeaponForCountry(localCountry);
+        if (effectiveWeaponId !== localWeaponId) {
+          propsRef.current.onWeaponChange(effectiveWeaponId);
+        }
+
         const inVehicle = isThirdPersonVehicle(localVehicleId);
         const vSpec = VEHICLES[localVehicleId];
-        const scopeSpec = getScopeZoomSpec(localWeaponId, sim.scopeZoomStep);
+        const scopeSpec = getScopeZoomSpec(effectiveWeaponId, sim.scopeZoomStep);
         const isScopedOptic = sim.ads && !inVehicle && scopeSpec.isSniperOptic;
-        ensureViewModel(localWeaponId, localVehicleId, isScopedOptic, localCountry);
+        ensureViewModel(effectiveWeaponId, localVehicleId, isScopedOptic, localCountry);
         ensureLocalVehicleMesh(localVehicleId, true);
 
         // Recharge vehicle missile rack automatically
@@ -1612,18 +2661,23 @@ export function GameCanvas(props: GameCanvasProps) {
         }
 
         sim.mouseTurnImpulse = THREE.MathUtils.damp(sim.mouseTurnImpulse, 0, 8, dt);
-        const effectiveCrouch = !inVehicle && (sim.crouched || keys.has('ControlLeft'));
+        const effectiveCrouch = !inVehicle && (sim.fpvActive || sim.crouched || keys.has('ControlLeft'));
 
         if (sim.hitstop > 0) {
           sim.hitstop = Math.max(0, sim.hitstop - dt);
-        } else if (!modalOpen) {
+        } else if (!modalOpen && !sim.isFrozen) {
           const touch = touchInputRef.current;
           if (touch.lookDx !== 0 || touch.lookDy !== 0) {
             const touchSens = 0.004 * Math.max(0.18, camera.fov / 72);
-            sim.yaw -= touch.lookDx * touchSens;
-            sim.pitch = THREE.MathUtils.clamp(sim.pitch - touch.lookDy * touchSens, -1.45, 1.45);
-            vehicleState.yaw = sim.yaw;
-            vehicleState.pitch = sim.pitch;
+            if (sim.fpvActive) {
+              sim.fpvYaw -= touch.lookDx * touchSens;
+              sim.fpvPitch = THREE.MathUtils.clamp(sim.fpvPitch - touch.lookDy * touchSens, -1.35, 1.35);
+            } else if (sim.tacMode === 'none') {
+              sim.yaw -= touch.lookDx * touchSens;
+              sim.pitch = THREE.MathUtils.clamp(sim.pitch - touch.lookDy * touchSens, -1.45, 1.45);
+              vehicleState.yaw = sim.yaw;
+              vehicleState.pitch = sim.pitch;
+            }
             touch.lookDx = 0;
             touch.lookDy = 0;
           }
@@ -1639,8 +2693,31 @@ export function GameCanvas(props: GameCanvasProps) {
             tryFireSecondaryMissile();
             touch.secondaryFirePressed = false;
           }
+          if (touch.evilEyesPressed || touch.specialPressed) {
+            tryActivateCountrySpecial();
+            touch.evilEyesPressed = false;
+            touch.specialPressed = false;
+          }
+          if (touch.tacTargetClick) {
+            const clickPt = touch.tacTargetClick;
+            touch.tacTargetClick = null;
+            handleTacStrikeClick(clickPt.clientX, clickPt.clientY);
+          }
+          if (touch.tacCancelPressed) {
+            sim.tacMode = 'none';
+            sim.lastHudSync = 0;
+            touch.tacCancelPressed = false;
+          }
+          if (touch.fpvDetonatePressed) {
+            detonateUkFpv(false);
+            touch.fpvDetonatePressed = false;
+          }
+          if (touch.fpvAbortPressed) {
+            detonateUkFpv(true);
+            touch.fpvAbortPressed = false;
+          }
           if (touch.adsTogglePressed) {
-            if (!inVehicle) sim.ads = !sim.ads;
+            if (!inVehicle && sim.tacMode === 'none' && !sim.fpvActive) sim.ads = !sim.ads;
             touch.adsTogglePressed = false;
           }
           if (touch.cycleScopePressed) {
@@ -1648,7 +2725,7 @@ export function GameCanvas(props: GameCanvasProps) {
             touch.cycleScopePressed = false;
           }
           if (touch.crouchTogglePressed) {
-            if (!inVehicle) sim.crouched = !sim.crouched;
+            if (!inVehicle && !sim.fpvActive) sim.crouched = !sim.crouched;
             touch.crouchTogglePressed = false;
           }
           if (touch.flashlightTogglePressed) {
@@ -1658,7 +2735,7 @@ export function GameCanvas(props: GameCanvasProps) {
             }
             touch.flashlightTogglePressed = false;
           }
-          if (mouseDown || touch.firing) {
+          if ((mouseDown || touch.firing) && !sim.fpvActive && sim.tacMode === 'none') {
             tryShoot(false);
           }
 
@@ -1675,7 +2752,92 @@ export function GameCanvas(props: GameCanvasProps) {
           _forward.set(-Math.sin(sim.yaw), 0, -Math.cos(sim.yaw)).normalize();
           _right.set(Math.cos(sim.yaw), 0, -Math.sin(sim.yaw)).normalize();
 
-          if (inVehicle) {
+          if (sim.fpvActive) {
+            // Player soldier stays safely hidden & crouched while controlling the UK FPV Kamikaze drone!
+            sim.currentSpeed = 0;
+            sim.isSprinting = false;
+            sim.vy = 0;
+            sim.y = groundHeightAt(sim.x, sim.z);
+
+            const throttleMul = forwardIn > 0 ? 1.35 : forwardIn < 0 ? 0.25 : 0.62;
+            const speed = UK_FPV_SPEED * throttleMul;
+            sim.fpvSpeed = speed;
+            const cosP = Math.cos(sim.fpvPitch);
+            const fwdX = -Math.sin(sim.fpvYaw) * cosP;
+            const fwdY = Math.sin(sim.fpvPitch);
+            const fwdZ = -Math.cos(sim.fpvYaw) * cosP;
+            const rightX = Math.cos(sim.fpvYaw);
+            const rightZ = -Math.sin(sim.fpvYaw);
+            const climbIn =
+              (keys.has('Space') ? 1 : 0) - (keys.has('KeyC') || keys.has('ControlLeft') ? 1 : 0);
+
+            sim.fpvYaw -= strafeIn * dt * 1.45;
+            sim.fpvRoll = THREE.MathUtils.damp(sim.fpvRoll, -strafeIn * 0.42, 8, dt);
+
+            const nextFpvX = sim.fpvX + (fwdX * speed + rightX * strafeIn * 10) * dt;
+            const nextFpvY = Math.min(95, sim.fpvY + (fwdY * speed + climbIn * 14) * dt);
+            const nextFpvZ = sim.fpvZ + (fwdZ * speed + rightZ * strafeIn * 10) * dt;
+
+            const fpvArmed = nowMs - sim.fpvStartedAt > 700;
+            _v1.set(sim.fpvX, sim.fpvY, sim.fpvZ);
+            _v2.set(nextFpvX - sim.fpvX, nextFpvY - sim.fpvY, nextFpvZ - sim.fpvZ);
+            const stepDist = _v2.length();
+            let hitSolidWorld = false;
+            if (fpvArmed && stepDist > 0.001) {
+              _v2.divideScalar(stepDist);
+              _raycaster.set(_v1, _v2);
+              _raycaster.far = stepDist + 0.7;
+              const hits = _raycaster.intersectObjects(worldCollidableMeshes, true);
+              if (hits.length > 0 && hits[0].distance < stepDist + 0.65) {
+                hitSolidWorld = true;
+              }
+            }
+
+            const radial = Math.hypot(nextFpvX, nextFpvZ);
+            if (radial > 137) {
+              sim.fpvX = (nextFpvX / radial) * 137;
+              sim.fpvZ = (nextFpvZ / radial) * 137;
+            } else {
+              sim.fpvX = nextFpvX;
+              sim.fpvZ = nextFpvZ;
+            }
+            const fpvGh = groundHeightAt(sim.fpvX, sim.fpvZ);
+            sim.fpvY = fpvArmed ? nextFpvY : Math.max(fpvGh + 3.0, nextFpvY);
+
+            let hitEnemyTarget = false;
+            if (fpvArmed) {
+              for (const rp of remotePlayersRef.current) {
+                if (rp.id === localPlayerId || !rp.alive) continue;
+                const hitRad = rp.vehicleId !== 'none' ? 3.8 : 2.3;
+                if (Math.hypot(sim.fpvX - rp.x, sim.fpvY - (rp.y + 1.1), sim.fpvZ - rp.z) < hitRad) {
+                  hitEnemyTarget = true;
+                  break;
+                }
+              }
+              if (!hitEnemyTarget) {
+                for (const comp of propsRef.current.companionsRef.current) {
+                  if (comp.ownerId === localPlayerId) continue;
+                  if (Math.hypot(sim.fpvX - comp.x, sim.fpvY - (comp.y + 1.1), sim.fpvZ - comp.z) < 2.2) {
+                    hitEnemyTarget = true;
+                    break;
+                  }
+                }
+              }
+            }
+
+            if (hitSolidWorld || hitEnemyTarget || (fpvArmed && sim.fpvY <= fpvGh + 0.45) || nowMs >= sim.fpvExpiresAt) {
+              detonateUkFpv(false);
+            } else if (now - sim.fpvLastSync > 55) {
+              sim.fpvLastSync = now;
+              propsRef.current.onMoveUkFpv(sim.fpvX, sim.fpvY, sim.fpvZ, sim.fpvYaw, sim.fpvPitch);
+            }
+          } else if (sim.tacMode !== 'none') {
+            // Keep body stationary while operating overhead UAV or Satellite targeting feed
+            sim.currentSpeed = 0;
+            sim.isSprinting = false;
+            sim.vy = 0;
+            sim.y = groundHeightAt(sim.x, sim.z);
+          } else if (inVehicle) {
             const ascendIn =
               (keys.has('Space') ? 1 : 0) -
               (keys.has('KeyC') || keys.has('ControlLeft') ? 1 : 0);
@@ -1802,7 +2964,32 @@ export function GameCanvas(props: GameCanvasProps) {
 
         const shake = sim.trauma * sim.trauma * 0.045;
 
-        if (inVehicle && localVehicleGroup) {
+        if (scene.fog instanceof THREE.FogExp2) {
+          scene.fog.density =
+            sim.tacMode === 'russia_sat'
+              ? 0.0012
+              : sim.tacMode === 'usa_uav'
+              ? 0.003
+              : 0.0082;
+        }
+
+        const hideFpViewModel = isScopedOptic || inVehicle || sim.tacMode !== 'none' || sim.fpvActive;
+        if (currentWeaponVm) currentWeaponVm.visible = !hideFpViewModel;
+
+        if (sim.tacMode === 'usa_uav') {
+          // USA UAV Overhead Camera centered on local operative
+          const uavHeight = groundHeightAt(sim.x, sim.z) + 68;
+          camera.position.set(sim.x, uavHeight, sim.z);
+          camera.rotation.set(-Math.PI / 2, 0, 0, 'YXZ');
+        } else if (sim.tacMode === 'russia_sat') {
+          // Russia Orbital Satellite Camera watching the entire 280m x 280m battlefield
+          camera.position.set(0, 195, 0);
+          camera.rotation.set(-Math.PI / 2, 0, 0, 'YXZ');
+        } else if (sim.fpvActive) {
+          // UK FPV Kamikaze Drone First-Person Goggle Camera
+          camera.position.set(sim.fpvX, sim.fpvY, sim.fpvZ);
+          camera.rotation.set(sim.fpvPitch, sim.fpvYaw, sim.fpvRoll, 'YXZ');
+        } else if (inVehicle && localVehicleGroup) {
           // THIRD-PERSON VEHICLE VIEW (mandatory for ALL Admin vehicles!)
           localVehicleGroup.position.set(vehicleState.x, vehicleState.y, vehicleState.z);
           localVehicleGroup.rotation.order = 'YXZ';
@@ -1872,7 +3059,16 @@ export function GameCanvas(props: GameCanvasProps) {
             ? THREE.MathUtils.clamp((vehicleState.airspeed - vSpec.cruiseSpeed) * 0.35, -3, 12) +
               (vehicleState.afterburner ? 4 : 0)
             : 0;
-        const targetFov = sim.ads && !inVehicle ? scopeSpec.fov : 72 + jetFovBoost;
+        const targetFov =
+          sim.tacMode === 'usa_uav'
+            ? 74
+            : sim.tacMode === 'russia_sat'
+            ? 74
+            : sim.fpvActive
+            ? 92
+            : sim.ads && !inVehicle
+            ? scopeSpec.fov
+            : 72 + jetFovBoost;
         if (Math.abs(camera.fov - targetFov) > 0.08) {
           camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, 14, dt);
           camera.updateProjectionMatrix();
@@ -1907,7 +3103,7 @@ export function GameCanvas(props: GameCanvasProps) {
             sim.z,
             sim.yaw,
             sim.pitch,
-            localWeaponId,
+            effectiveWeaponId,
             effectiveCrouch,
             isLoud
           );
@@ -1928,8 +3124,7 @@ export function GameCanvas(props: GameCanvasProps) {
           }
           sim.scopeRangeMeters = rangeMeters;
 
-          const selfPlayer = remotePlayersRef.current.find((p) => p.id === localPlayerId);
-          const wSpec = WEAPONS[localWeaponId];
+          const wSpec = WEAPONS[effectiveWeaponId];
           const reloadRemMs =
             sim.missileAmmo < vSpec.missileCapacity && sim.missileNextRechargeAt > now
               ? sim.missileNextRechargeAt - now
@@ -1939,15 +3134,29 @@ export function GameCanvas(props: GameCanvasProps) {
               ? Math.round((1 - reloadRemMs / vSpec.missileCooldownMs) * 100)
               : 100;
           const agl = Math.max(0, Math.round(sim.y - groundHeightAt(sim.x, sim.z)));
+          const readyAt = Math.max(sim.localEvilEyeReadyAt, selfPlayer?.evilEyeReadyAt || 0);
+          const evilEyeCooldownSec = Math.max(0, Math.ceil((readyAt - nowMs) / 1000));
+          const specialReadyAt = Math.max(sim.localSpecialReadyAt, selfPlayer?.specialReadyAt || 0);
+          const specialCooldownSec =
+            localCountry === 'algeria'
+              ? evilEyeCooldownSec
+              : Math.max(0, Math.ceil((specialReadyAt - nowMs) / 1000));
+          const myCompanion = propsRef.current.companionsRef.current.find(
+            (c) => c.ownerId === localPlayerId
+          );
 
           propsRef.current.onHudUpdate({
             hp: selfPlayer ? Math.round(selfPlayer.hp) : vSpec.maxHp,
             maxHp: vSpec.maxHp,
-            ammo: sim.ammoMap[localWeaponId],
+            armor: selfPlayer && !inVehicle ? Math.round(selfPlayer.armor || 0) : 0,
+            maxArmor: selfPlayer?.maxArmor || ARMOR_MAX,
+            ammo: wSpec.infiniteAmmo ? 999 : sim.ammoMap[effectiveWeaponId],
+            reserve: wSpec.infiniteAmmo ? 999 : sim.reserveMap[effectiveWeaponId],
             magSize: wSpec.magSize,
-            reloading: now < sim.reloadingUntil,
-            weaponId: localWeaponId,
+            reloading: !wSpec.infiniteAmmo && now < sim.reloadingUntil,
+            weaponId: effectiveWeaponId,
             vehicleId: localVehicleId,
+            country: localCountry,
             stamina: Math.round(sim.stamina),
             speed: Math.round(sim.currentSpeed),
             airspeed: Math.round(Math.abs(vehicleState.airspeed)),
@@ -1971,6 +3180,21 @@ export function GameCanvas(props: GameCanvasProps) {
             crouched: effectiveCrouch,
             flashlightOn: sim.flashlightOn,
             isStealthed: !isLoud,
+            frozenSec: frozenRemMs > 0 ? Number((frozenRemMs / 1000).toFixed(1)) : 0,
+            evilEyeCooldownSec,
+            specialCooldownSec,
+            incomingEvilEye,
+            tacMode: sim.tacMode,
+            fpvActive: sim.fpvActive,
+            fpvRemainingSec: sim.fpvActive
+              ? Math.max(0, Math.ceil((sim.fpvExpiresAt - nowMs) / 1000))
+              : 0,
+            fpvSpeed: Math.round(sim.fpvSpeed),
+            fpvAltitude: Math.max(0, Math.round(sim.fpvY - groundHeightAt(sim.fpvX, sim.fpvZ))),
+            companionActive: Boolean(myCompanion),
+            companionHp: myCompanion ? Math.round(myCompanion.hp) : 0,
+            companionMaxHp: myCompanion ? myCompanion.maxHp : 240,
+            companionSec: myCompanion ? Math.max(0, Math.ceil((myCompanion.expiresAt - nowMs) / 1000)) : 0,
           });
         }
       } else {
@@ -1999,6 +3223,7 @@ export function GameCanvas(props: GameCanvasProps) {
       window.removeEventListener('wheel', onWheel);
       window.removeEventListener('contextmenu', onContextMenu);
       window.removeEventListener('resize', onResize);
+      document.removeEventListener('pointerlockchange', onPointerLockChange);
       composer?.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {

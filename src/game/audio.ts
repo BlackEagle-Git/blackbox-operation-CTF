@@ -427,6 +427,16 @@ class SoundEngine {
         this.playMechClick(0.048, 3100, 0.08);
         break;
 
+      case 'ak74m':
+      case 'qbz95':
+      case 'qbz191':
+      case 'l85a3':
+        this.scheduleNoiseBurst({ duration: 0.016, gain: 0.55, filterType: 'highpass', freqStart: 1950, reverbSend: 0.45 });
+        this.scheduleNoiseBurst({ duration: 0.125, gain: 0.4, filterType: 'lowpass', freqStart: 3900, freqEnd: 290, reverbSend: 0.46 });
+        this.playTone(198, 54, 0.072, 'triangle', 0.26);
+        this.playMechClick(0.044, 3900, 0.072);
+        break;
+
       case 'scar':
         this.scheduleNoiseBurst({ duration: 0.022, gain: 0.62, filterType: 'highpass', freqStart: 1350, reverbSend: 0.52 });
         this.scheduleNoiseBurst({ duration: 0.17, gain: 0.48, filterType: 'lowpass', freqStart: 2800, freqEnd: 185, reverbSend: 0.55 });
@@ -436,6 +446,7 @@ class SoundEngine {
 
       case 'm4':
       case 'm16':
+      case 'l119a2':
         this.scheduleNoiseBurst({ duration: 0.014, gain: 0.52, filterType: 'highpass', freqStart: 2100, reverbSend: 0.42 });
         this.scheduleNoiseBurst({ duration: 0.115, gain: 0.36, filterType: 'lowpass', freqStart: 4200, freqEnd: 340, reverbSend: 0.44 });
         this.playTone(215, 62, 0.068, 'triangle', 0.24);
@@ -443,6 +454,10 @@ class SoundEngine {
         break;
 
       case 'shotgun':
+      case 'saiga12':
+      case 'm1014':
+      case 'qbs09':
+      case 'l128a1':
         this.scheduleNoiseBurst({ duration: 0.032, gain: 0.68, filterType: 'highpass', freqStart: 900, reverbSend: 0.62 });
         this.scheduleNoiseBurst({ duration: 0.28, gain: 0.56, filterType: 'lowpass', freqStart: 2400, freqEnd: 120, reverbSend: 0.62 });
         this.playTone(118, 28, 0.18, 'triangle', 0.4);
@@ -451,6 +466,8 @@ class SoundEngine {
         break;
 
       case 'awm':
+      case 'svd':
+      case 'qbu88':
         this.scheduleNoiseBurst({ duration: 0.028, gain: 0.74, filterType: 'highpass', freqStart: 1650, reverbSend: 0.78 });
         this.scheduleNoiseBurst({ duration: 0.34, gain: 0.58, filterType: 'lowpass', freqStart: 3800, freqEnd: 150, reverbSend: 0.8 });
         this.playTone(155, 26, 0.22, 'sawtooth', 0.34);
@@ -466,13 +483,31 @@ class SoundEngine {
         break;
 
       case 'rpg':
+      case 'pf89':
+      case 'nlaw':
       case 'aa':
+      case 'igla':
+      case 'qw2':
+      case 'starstreak':
         this.playMissileLaunch();
         break;
 
       case 'mine':
         this.playMechClick(0, 2600, 0.12);
         this.playTone(580, 320, 0.07, 'sine', 0.12, 0.04);
+        break;
+
+      case 'potato':
+        this.scheduleNoiseBurst({
+          duration: 0.16,
+          gain: 0.24,
+          filterType: 'bandpass',
+          freqStart: 920,
+          freqEnd: 310,
+          q: 0.9,
+          reverbSend: 0.16,
+        });
+        this.playTone(340, 145, 0.11, 'sine', 0.14);
         break;
     }
   }
@@ -510,9 +545,121 @@ class SoundEngine {
     this.playTone(isKill ? 1150 : 880, isKill ? 1480 : 640, isKill ? 0.14 : 0.06, 'triangle', 0.18);
   }
 
-  public playExplosion() {
-    this.scheduleNoiseBurst({ duration: 0.78, gain: 0.85, filterType: 'lowpass', freqStart: 1600, freqEnd: 75, reverbSend: 0.9 });
-    this.playTone(95, 22, 0.55, 'sawtooth', 0.42);
+  public playExplosion(scale = 1) {
+    const s = Math.max(0.65, Math.min(2.8, scale));
+    // Shockwave transient crack + deep sub-bass concussive thump + echoing debris tail
+    this.scheduleNoiseBurst({
+      duration: 0.048 * s,
+      gain: Math.min(0.95, 0.72 * s),
+      filterType: 'highpass',
+      freqStart: 1200,
+      reverbSend: 0.75,
+    });
+    this.scheduleNoiseBurst({
+      duration: Math.min(1.85, 0.82 * s),
+      gain: Math.min(0.98, 0.85 * Math.sqrt(s)),
+      filterType: 'lowpass',
+      freqStart: 1950,
+      freqEnd: 58,
+      reverbSend: 0.95,
+    });
+    this.playTone(108, 19, Math.min(1.0, 0.58 * s), 'sawtooth', Math.min(0.55, 0.4 * Math.sqrt(s)));
+    this.playTone(54, 16, Math.min(1.2, 0.7 * s), 'sine', Math.min(0.6, 0.45 * Math.sqrt(s)));
+  }
+
+  public playPotatoImpact() {
+    this.scheduleNoiseBurst({
+      duration: 0.14,
+      gain: 0.34,
+      filterType: 'lowpass',
+      freqStart: 640,
+      freqEnd: 110,
+      reverbSend: 0.22,
+    });
+    this.playTone(160, 48, 0.1, 'triangle', 0.24);
+  }
+
+  public playEvilEyesCast() {
+    // Mystical resonant Algerian Evil Eye chime + sweeping cyan energy pulse
+    this.playTone(220, 740, 0.45, 'sine', 0.26);
+    this.playTone(660, 440, 0.52, 'triangle', 0.16, 0.05);
+    this.scheduleNoiseBurst({
+      duration: 0.42,
+      gain: 0.28,
+      filterType: 'bandpass',
+      freqStart: 1800,
+      freqEnd: 420,
+      q: 1.6,
+      reverbSend: 0.82,
+    });
+  }
+
+  public playEvilEyesFreeze() {
+    // Crystalline petrification shatter + deep sub-freeze lock
+    this.playTone(1320, 290, 0.38, 'triangle', 0.24);
+    this.playTone(110, 42, 0.55, 'sawtooth', 0.22, 0.04);
+    this.scheduleNoiseBurst({
+      duration: 0.35,
+      gain: 0.38,
+      filterType: 'highpass',
+      freqStart: 2400,
+      reverbSend: 0.85,
+    });
+  }
+
+  public playTacTabletOpen() {
+    this.playTone(780, 1180, 0.08, 'sine', 0.14);
+    this.playTone(1180, 1520, 0.11, 'triangle', 0.12, 0.07);
+  }
+
+  public playJetAirstrikeFlyby() {
+    this.scheduleNoiseBurst({
+      duration: 1.35,
+      gain: 0.72,
+      filterType: 'bandpass',
+      freqStart: 420,
+      freqEnd: 2100,
+      q: 0.85,
+      reverbSend: 0.9,
+    });
+    this.playTone(210, 88, 0.95, 'sawtooth', 0.24, 0.05);
+    // Rapid GAU-22 cannon brrrt
+    for (let i = 0; i < 6; i++) {
+      this.scheduleNoiseBurst({
+        delay: 0.42 + i * 0.045,
+        duration: 0.04,
+        gain: 0.28,
+        filterType: 'bandpass',
+        freqStart: 1350,
+        freqEnd: 460,
+        q: 1.2,
+      });
+    }
+  }
+
+  public playCruiseMissileIncoming() {
+    this.playTone(920, 290, 1.35, 'sawtooth', 0.22);
+    this.scheduleNoiseBurst({
+      duration: 1.35,
+      gain: 0.54,
+      filterType: 'lowpass',
+      freqStart: 2200,
+      freqEnd: 380,
+      reverbSend: 0.88,
+    });
+  }
+
+  public playHumanoidDeploy() {
+    this.playTone(240, 480, 0.16, 'triangle', 0.18);
+    this.playTone(480, 720, 0.18, 'sine', 0.16, 0.11);
+    this.playMechClick(0.05, 2200, 0.12);
+    this.playMechClick(0.18, 3100, 0.12);
+  }
+
+  public playFpvDroneArm() {
+    this.playTone(1100, 1100, 0.06, 'square', 0.09);
+    this.playTone(1380, 1380, 0.06, 'square', 0.09, 0.08);
+    this.playTone(1760, 1980, 0.12, 'triangle', 0.14, 0.16);
   }
 
   public playPickup() {

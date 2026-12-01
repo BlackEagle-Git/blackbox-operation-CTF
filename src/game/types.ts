@@ -3,15 +3,32 @@ export type Gender = 'male' | 'female';
 
 export type WeaponId =
   | 'ak47'
+  | 'ak74m'
+  | 'saiga12'
+  | 'svd'
+  | 'igla'
   | 'm4'
   | 'm16'
+  | 'scar'
+  | 'm1014'
   | 'shotgun'
   | 'awm'
   | 'barrett'
-  | 'scar'
+  | 'qbz95'
+  | 'qbz191'
+  | 'qbs09'
+  | 'qbu88'
+  | 'pf89'
+  | 'qw2'
+  | 'l85a3'
+  | 'l119a2'
+  | 'l128a1'
+  | 'nlaw'
+  | 'starstreak'
   | 'rpg'
   | 'aa'
-  | 'mine';
+  | 'mine'
+  | 'potato';
 
 export type VehicleId =
   | 'none'
@@ -53,6 +70,8 @@ export interface WeaponSpec {
   splashRadius: number;
   zoomFov: number;
   color: string;
+  isSniper?: boolean;
+  infiniteAmmo?: boolean;
 }
 
 export interface VehicleSpec {
@@ -102,6 +121,8 @@ export interface NetworkPlayer {
   pitch: number;
   hp: number;
   maxHp: number;
+  armor?: number;
+  maxArmor?: number;
   alive: boolean;
   weaponId: WeaponId;
   score: number;
@@ -109,6 +130,35 @@ export interface NetworkPlayer {
   cardsCollected: number[];
   crouched?: boolean;
   isLoud?: boolean;
+  frozenUntil?: number;
+  evilEyeReadyAt?: number;
+  specialReadyAt?: number;
+  inFpvDrone?: boolean;
+}
+
+export interface NetworkCompanion {
+  id: string;
+  ownerId: string;
+  ownerName: string;
+  country: CountryCode;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  hp: number;
+  maxHp: number;
+  expiresAt: number;
+}
+
+export interface NetworkFpvDrone {
+  id: string;
+  ownerId: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+  expiresAt: number;
 }
 
 export interface NetworkMine {
@@ -121,7 +171,7 @@ export interface NetworkMine {
 
 export interface NetworkPickup {
   id: string;
-  type: 'medkit' | 'ammo' | 'campfire';
+  type: 'medkit' | 'ammo' | 'armor' | 'campfire';
   x: number;
   y: number;
   z: number;

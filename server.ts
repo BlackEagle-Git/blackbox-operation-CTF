@@ -17,15 +17,38 @@ import {
 import { verifyBlackboxSecretKey } from './src/server/cipherSecrets.ts';
 import {
   abbreviatePlayerName,
+  applyArmorDamageSplit,
+  ARMOR_MAX,
   canUnlockWhitebox,
+  CHINA_HUMANOID_DURATION_MS,
+  CHINA_HUMANOID_MAX_HP,
+  CHINA_HUMANOID_RANGE,
   computeWeaponDamage,
+  COUNTRY_SPECIAL_COOLDOWN_MS,
+  EVIL_EYES_COOLDOWN_MS,
+  EVIL_EYES_FREEZE_MS,
+  EVIL_EYES_RANGE,
+  getDefaultWeaponForCountry,
+  isWeaponAllowedForCountry,
+  RUSSIA_CRUISE_DAMAGE,
+  RUSSIA_CRUISE_RADIUS,
+  UK_FPV_BLAST_DAMAGE,
+  UK_FPV_BLAST_RADIUS,
+  UK_FPV_MAX_DURATION_MS,
+  USA_F35_STRIKE_DAMAGE,
+  USA_F35_STRIKE_RADIUS,
+  USA_UAV_RADIUS,
   VEHICLES,
   WEAPONS,
 } from './src/game/rules.ts';
 import { BLACKBOX_CHALLENGES } from './src/game/cipherChallenges.ts';
 import {
+  getStructureColliders,
   groundHeightAt,
+  pickRandomSupplyNode,
+  resolvePlayerWorldCollision,
   SPAWN_POINTS,
+  SUPPLY_DROP_NODES,
   SUPPLY_STATIONS,
   WHITEBOX_POS,
 } from './src/game/worldLayout.ts';
@@ -33,6 +56,8 @@ import type {
   CountryCode,
   Gender,
   KillFeedItem,
+  NetworkCompanion,
+  NetworkFpvDrone,
   NetworkMine,
   NetworkPickup,
   NetworkPlayer,
@@ -64,9 +89,13 @@ function verifyAdminCode(submitted: string | undefined): boolean {
 }
 
 // --- Authoritative Multiplayer Arena State (NO NPCs, Real Players Only) ---
+const SERVER_COLLIDERS = getStructureColliders();
 const clients = new Map<string, { ws: WebSocket; player: NetworkPlayer }>();
 const mines = new Map<string, NetworkMine>();
 const pickups = new Map<string, NetworkPickup>();
+const evilEyeCasts = new Map<string, { at: number; used: boolean }>();
+const companions = new Map<string, NetworkCompanion & { lastShotAt: number }>();
+const fpvDrones = new Map<string, NetworkFpvDrone>();
 const killFeed: KillFeedItem[] = [];
 
 let matchWinner: {
@@ -77,6 +106,16 @@ let matchWinner: {
   kills: number;
   timestamp: number;
 } | null = null;
+
+function getOccupiedSupplyNodes(excludeId?: string): Array<{ x: number; z: number }> {
+  const occupied: Array<{ x: number; z: number }> = [];
+  for (const p of pickups.values()) {
+    if (p.id !== excludeId && p.type !== 'campfire' && p.active) {
+      occupied.push({ x: p.x, z: p.z });
+    }
+  }
+  return occupied;
+}
 
 function resetPickups() {
   pickups.clear();
@@ -91,8 +130,72 @@ function resetPickups() {
       respawnAt: 0,
     });
   }
+  // Shuffle drop nodes and scatter 16 Ammo (Bullets+Mines), Armor, and Medkit packages across the map
+  const shuffled = [...SUPPLY_DROP_NODES].sort(() => Math.random() - 0.5);
+  const packageTypes: Array<NetworkPickup['type']> = [
+    'ammo',
+    'ammo',
+    'ammo',
+    'ammo',
+    'ammo',
+    'ammo',
+    'ammo',
+    'armor',
+    'armor',
+    'armor',
+    'armor',
+    'armor',
+    'armor',
+    'medkit',
+    'medkit',
+    'medkit',
+  ];
+  packageTypes.forEach((pType, idx) => {
+    const node = shuffled[idx % shuffled.length];
+    const pid = `pkg_${idx + 1}`;
+    pickups.set(pid, {
+      id: pid,
+      type: pType,
+      x: node.x,
+      y: groundHeightAt(node.x, node.z),
+      z: node.z,
+      active: true,
+      respawnAt: 0,
+    });
+  });
 }
 resetPickups();
+
+function grantPickupToPlayer(
+  ws: WebSocket,
+  player: NetworkPlayer,
+  pickup: NetworkPickup
+): boolean {
+  if (!pickup.active || player.vehicleId !== 'none') return false;
+  const maxArmor = player.maxArmor || ARMOR_MAX;
+  let refillAll = false;
+  if (pickup.type === 'armor') {
+    player.armor = maxArmor;
+  } else if (pickup.type === 'ammo') {
+    refillAll = true;
+  } else if (pickup.type === 'medkit') {
+    player.hp = Math.min(player.maxHp, player.hp + 50);
+  } else {
+    return false;
+  }
+
+  pickup.active = false;
+  pickup.respawnAt = Date.now() + 12000 + Math.floor(Math.random() * 8000);
+
+  sendTo(ws, {
+    type: 'supply_collected',
+    supplyType: pickup.type,
+    hp: player.hp,
+    armor: player.armor,
+    refillAll,
+  });
+  return true;
+}
 
 function pushFeed(text: string, accent: KillFeedItem['accent']) {
   killFeed.unshift({
@@ -138,14 +241,54 @@ function buildStateSnapshot() {
   for (const { player } of clients.values()) {
     playerList.push(player);
   }
+  const companionList: NetworkCompanion[] = Array.from(companions.values()).map(
+    ({ lastShotAt: _ignored, ...rest }) => rest
+  );
   return {
     type: 'state',
     players: playerList,
     mines: Array.from(mines.values()),
     pickups: Array.from(pickups.values()),
+    companions: companionList,
+    fpvDrones: Array.from(fpvDrones.values()),
     killFeed,
     matchWinner,
   };
+}
+
+function applyAreaBlast(
+  attacker: NetworkPlayer | null,
+  ex: number,
+  ey: number,
+  ez: number,
+  radius: number,
+  baseDamage: number,
+  reasonLabel: string,
+  allowSelfDamage = false
+) {
+  broadcast({ type: 'explosion', x: ex, y: ey, z: ez, radius });
+  for (const { player: other } of clients.values()) {
+    if (!other.alive) continue;
+    if (!allowSelfDamage && attacker && other.id === attacker.id) continue;
+    const dist = Math.hypot(other.x - ex, other.y - ey, other.z - ez);
+    if (dist <= radius) {
+      const falloff = 1 - dist / (radius + 0.5);
+      const dmg = Math.round(baseDamage * Math.max(0.35, falloff));
+      applyDamageToPlayer(attacker, other, dmg, reasonLabel);
+    }
+  }
+  for (const [cid, comp] of companions.entries()) {
+    if (attacker && comp.ownerId === attacker.id) continue;
+    const dist = Math.hypot(comp.x - ex, comp.y - ey, comp.z - ez);
+    if (dist <= radius) {
+      const falloff = 1 - dist / (radius + 0.5);
+      comp.hp = Math.max(0, comp.hp - Math.round(baseDamage * Math.max(0.4, falloff)));
+      if (comp.hp <= 0) {
+        companions.delete(cid);
+        broadcast({ type: 'explosion', x: comp.x, y: comp.y + 0.8, z: comp.z, radius: 3.5 });
+      }
+    }
+  }
 }
 
 function applyDamageToPlayer(
@@ -155,20 +298,36 @@ function applyDamageToPlayer(
   reasonLabel: string
 ) {
   if (!target.alive || amount <= 0) return;
-  target.hp = Math.max(0, target.hp - amount);
+  const split = applyArmorDamageSplit(
+    target.hp,
+    target.armor || 0,
+    amount,
+    target.vehicleId !== 'none'
+  );
+  target.hp = split.nextHp;
+  target.armor = split.nextArmor;
 
   const targetEntry = clients.get(target.id);
   if (targetEntry) {
     sendTo(targetEntry.ws, {
       type: 'damaged',
-      amount,
+      amount: split.hpDamage,
+      armorAbsorbed: split.armorAbsorbed,
       hp: target.hp,
+      armor: target.armor,
       fromId: attacker?.id || null,
     });
   }
 
   if (target.hp <= 0) {
     target.alive = false;
+    if (target.inFpvDrone) {
+      target.inFpvDrone = false;
+      fpvDrones.delete(target.id);
+      if (targetEntry) {
+        sendTo(targetEntry.ws, { type: 'fpv_ended', reason: 'eliminated' });
+      }
+    }
     const isVehicle = target.vehicleId !== 'none';
     const targetName = target.name || (isVehicle ? VEHICLES[target.vehicleId].name : 'Unknown');
     if (attacker && attacker.id !== target.id) {
@@ -203,7 +362,9 @@ function applyDamageToPlayer(
       entry.player.yaw = spawn.yaw;
       entry.player.pitch = 0;
       entry.player.hp = entry.player.maxHp;
+      entry.player.armor = 0;
       entry.player.alive = true;
+      entry.player.frozenUntil = 0;
       sendTo(entry.ws, {
         type: 'respawn',
         x: spawn.x,
@@ -211,6 +372,7 @@ function applyDamageToPlayer(
         z: spawn.z,
         yaw: spawn.yaw,
         hp: entry.player.hp,
+        armor: 0,
       });
     }, 2800);
   }
@@ -379,11 +541,17 @@ async function startServer() {
           pitch: 0,
           hp: vSpec.maxHp,
           maxHp: vSpec.maxHp,
+          armor: 0,
+          maxArmor: ARMOR_MAX,
           alive: true,
-          weaponId: 'ak47',
+          weaponId: getDefaultWeaponForCountry(country),
           score: 0,
           kills: 0,
           cardsCollected: [],
+          frozenUntil: 0,
+          evilEyeReadyAt: 0,
+          specialReadyAt: 0,
+          inFpvDrone: false,
         };
 
         clients.set(id, { ws, player });
@@ -431,7 +599,10 @@ async function startServer() {
         return;
       }
 
+      const isFrozen = Date.now() < (player.frozenUntil || 0);
+
       if (msg.type === 'move' && player.alive) {
+        if (isFrozen) return;
         if (typeof msg.x === 'number' && Number.isFinite(msg.x)) {
           player.x = Math.max(-145, Math.min(145, msg.x));
         }
@@ -444,7 +615,10 @@ async function startServer() {
         if (typeof msg.yaw === 'number' && Number.isFinite(msg.yaw)) player.yaw = msg.yaw;
         if (typeof msg.pitch === 'number' && Number.isFinite(msg.pitch)) player.pitch = msg.pitch;
         if (typeof msg.weaponId === 'string' && msg.weaponId in WEAPONS) {
-          player.weaponId = msg.weaponId as WeaponId;
+          const requestedWeapon = msg.weaponId as WeaponId;
+          player.weaponId = isWeaponAllowedForCountry(player.country, requestedWeapon)
+            ? requestedWeapon
+            : getDefaultWeaponForCountry(player.country);
         }
         player.crouched = Boolean(msg.crouched);
         player.isLoud = Boolean(msg.isLoud);
@@ -466,22 +640,40 @@ async function startServer() {
         for (const pickup of pickups.values()) {
           if (!pickup.active) continue;
           const d = Math.hypot(player.x - pickup.x, player.z - pickup.z);
-          if (pickup.type === 'medkit' && d < 2.4 && player.hp < player.maxHp) {
-            player.hp = Math.min(player.maxHp, player.hp + 45);
-            pickup.active = false;
-            pickup.respawnAt = Date.now() + 18000;
-            sendTo(ws, { type: 'healed', hp: player.hp, source: 'Medkit' });
-          } else if (pickup.type === 'campfire' && d < 3.5 && player.hp < player.maxHp) {
+          if (pickup.type === 'campfire' && d < 3.5 && player.hp < player.maxHp) {
             player.hp = Math.min(player.maxHp, player.hp + 0.6);
+          } else if (
+            pickup.type !== 'campfire' &&
+            d < 2.5 &&
+            player.vehicleId === 'none' &&
+            ((pickup.type === 'armor' && (player.armor || 0) < (player.maxArmor || ARMOR_MAX)) ||
+              (pickup.type === 'medkit' && player.hp < player.maxHp))
+          ) {
+            grantPickupToPlayer(ws, player, pickup);
           }
         }
         return;
       }
 
-      if (msg.type === 'fire' && player.alive) {
-        const weaponId = (typeof msg.weaponId === 'string' && msg.weaponId in WEAPONS
+      if (msg.type === 'collect_supply' && player.alive && !isFrozen && player.vehicleId === 'none') {
+        const pid = typeof msg.pickupId === 'string' ? msg.pickupId : '';
+        const pickup = pickups.get(pid);
+        if (!pickup || !pickup.active || pickup.type === 'campfire') return;
+        const d = Math.hypot(player.x - pickup.x, player.z - pickup.z);
+        if (d < 3.5) {
+          grantPickupToPlayer(ws, player, pickup);
+        }
+        return;
+      }
+
+      if (msg.type === 'fire' && player.alive && !isFrozen) {
+        const reqWeapon = (typeof msg.weaponId === 'string' && msg.weaponId in WEAPONS
           ? msg.weaponId
           : player.weaponId) as WeaponId;
+        const weaponId =
+          player.vehicleId !== 'none' || isWeaponAllowedForCountry(player.country, reqWeapon)
+            ? reqWeapon
+            : getDefaultWeaponForCountry(player.country);
         const isSecondary = Boolean(msg.isSecondary);
         broadcast({
           type: 'player_fired',
@@ -520,10 +712,14 @@ async function startServer() {
         return;
       }
 
-      if (msg.type === 'fire_hit' && player.alive) {
-        const weaponId = (typeof msg.weaponId === 'string' && msg.weaponId in WEAPONS
+      if (msg.type === 'fire_hit' && player.alive && !isFrozen) {
+        const reqWeapon = (typeof msg.weaponId === 'string' && msg.weaponId in WEAPONS
           ? msg.weaponId
           : player.weaponId) as WeaponId;
+        const weaponId =
+          player.vehicleId !== 'none' || isWeaponAllowedForCountry(player.country, reqWeapon)
+            ? reqWeapon
+            : getDefaultWeaponForCountry(player.country);
         const isSecondary = Boolean(msg.isSecondary);
         if (typeof msg.hitPlayerId === 'string') {
           const target = clients.get(msg.hitPlayerId)?.player;
@@ -548,18 +744,36 @@ async function startServer() {
             }
           }
         }
+        if (typeof msg.hitCompanionId === 'string') {
+          const comp = companions.get(msg.hitCompanionId);
+          if (comp && comp.ownerId !== player.id) {
+            const dist = Math.hypot(comp.x - player.x, comp.y - player.y, comp.z - player.z);
+            const dmg = computeWeaponDamage(weaponId, 'none', dist);
+            comp.hp = Math.max(0, comp.hp - dmg);
+            if (comp.hp <= 0) {
+              companions.delete(comp.id);
+              broadcast({ type: 'explosion', x: comp.x, y: comp.y + 0.9, z: comp.z, radius: 3.5 });
+              player.score += 75;
+              pushFeed(`${player.name || 'Operative'} destroyed ${comp.ownerName}'s Humanoid Fighter`, 'kill');
+            }
+          }
+        }
         return;
       }
 
-      if (msg.type === 'explosion_hit' && player.alive) {
+      if (msg.type === 'explosion_hit' && player.alive && !isFrozen) {
         const ex = Number(msg.x) || 0;
         const ey = Number(msg.y) || 0;
         const ez = Number(msg.z) || 0;
-        const radius = Math.min(14, Math.max(2, Number(msg.radius) || 6));
+        const radius = Math.min(34, Math.max(2, Number(msg.radius) || 6));
         const isSecondary = Boolean(msg.isSecondary);
-        const weaponId = (typeof msg.weaponId === 'string' && msg.weaponId in WEAPONS
+        const reqWeapon = (typeof msg.weaponId === 'string' && msg.weaponId in WEAPONS
           ? msg.weaponId
           : 'rpg') as WeaponId;
+        const weaponId =
+          player.vehicleId !== 'none' || isWeaponAllowedForCountry(player.country, reqWeapon)
+            ? reqWeapon
+            : getDefaultWeaponForCountry(player.country);
 
         broadcast({ type: 'explosion', x: ex, y: ey, z: ez, radius });
 
@@ -593,7 +807,251 @@ async function startServer() {
         return;
       }
 
-      if (msg.type === 'place_mine' && player.alive) {
+      if (msg.type === 'cast_evil_eyes' && player.alive && !isFrozen) {
+        if (player.country !== 'algeria' || player.vehicleId !== 'none') return;
+        const now = Date.now();
+        if (now < (player.evilEyeReadyAt || 0)) return;
+        player.evilEyeReadyAt = now + EVIL_EYES_COOLDOWN_MS;
+        evilEyeCasts.set(player.id, { at: now, used: false });
+        broadcast({
+          type: 'evil_eyes_cast',
+          casterId: player.id,
+          ox: Number(msg.ox) || player.x,
+          oy: Number(msg.oy) || player.y + 1.5,
+          oz: Number(msg.oz) || player.z,
+          dx: Number(msg.dx) || 0,
+          dy: Number(msg.dy) || 0,
+          dz: Number(msg.dz) || -1,
+        });
+        broadcast(buildStateSnapshot());
+        return;
+      }
+
+      if (msg.type === 'evil_eyes_hit' && player.alive && !isFrozen) {
+        if (player.country !== 'algeria') return;
+        const now = Date.now();
+        const castRecord = evilEyeCasts.get(player.id);
+        if (!castRecord || castRecord.used || now - castRecord.at > 4000) return;
+        if (typeof msg.targetId !== 'string') return;
+        const target = clients.get(msg.targetId)?.player;
+        if (!target || target.id === player.id || !target.alive) return;
+        const dist = Math.hypot(target.x - player.x, target.y - player.y, target.z - player.z);
+        if (dist > EVIL_EYES_RANGE + 12) return;
+
+        castRecord.used = true;
+        target.frozenUntil = now + EVIL_EYES_FREEZE_MS;
+        pushFeed(
+          `${player.name || 'Operative'} froze ${target.name || 'Operative'} with Evil Eyes (10s)!`,
+          'card'
+        );
+        broadcast({
+          type: 'player_frozen',
+          targetId: target.id,
+          casterId: player.id,
+          frozenUntil: target.frozenUntil,
+        });
+        broadcast(buildStateSnapshot());
+        return;
+      }
+
+      if (msg.type === 'usa_airstrike' && player.alive && !isFrozen) {
+        if (player.country !== 'usa' || player.vehicleId !== 'none') return;
+        const now = Date.now();
+        if (now < (player.specialReadyAt || 0)) return;
+        const rawTx = Number(msg.tx);
+        const rawTz = Number(msg.tz);
+        if (!Number.isFinite(rawTx) || !Number.isFinite(rawTz)) return;
+        // Clamp strike within local UAV scout snapshot radius around player
+        const dx = rawTx - player.x;
+        const dz = rawTz - player.z;
+        const dist = Math.hypot(dx, dz);
+        const maxR = USA_UAV_RADIUS + 14;
+        const tx = Math.max(-136, Math.min(136, dist > maxR ? player.x + (dx / dist) * maxR : rawTx));
+        const tz = Math.max(-136, Math.min(136, dist > maxR ? player.z + (dz / dist) * maxR : rawTz));
+        const ty = groundHeightAt(tx, tz);
+        const approachYaw = Math.atan2(tx - player.x, tz - player.z);
+
+        player.specialReadyAt = now + COUNTRY_SPECIAL_COOLDOWN_MS;
+        pushFeed(`${player.name || 'Operative'} called an F-35 UAV Precision Strike!`, 'vehicle');
+        broadcast({
+          type: 'f35_airstrike',
+          callerId: player.id,
+          tx,
+          ty,
+          tz,
+          approachYaw,
+        });
+        broadcast(buildStateSnapshot());
+
+        setTimeout(() => {
+          applyAreaBlast(
+            player,
+            tx,
+            ty + 0.4,
+            tz,
+            USA_F35_STRIKE_RADIUS,
+            USA_F35_STRIKE_DAMAGE,
+            'F-35 UAV Airstrike'
+          );
+          broadcast(buildStateSnapshot());
+        }, 1150);
+        return;
+      }
+
+      if (msg.type === 'russia_cruise_missile' && player.alive && !isFrozen) {
+        if (player.country !== 'russia' || player.vehicleId !== 'none') return;
+        const now = Date.now();
+        if (now < (player.specialReadyAt || 0)) return;
+        const rawTx = Number(msg.tx);
+        const rawTz = Number(msg.tz);
+        if (!Number.isFinite(rawTx) || !Number.isFinite(rawTz)) return;
+        const tx = Math.max(-136, Math.min(136, rawTx));
+        const tz = Math.max(-136, Math.min(136, rawTz));
+        const ty = groundHeightAt(tx, tz);
+
+        player.specialReadyAt = now + COUNTRY_SPECIAL_COOLDOWN_MS;
+        pushFeed(`${player.name || 'Operative'} launched a Kalibr Satellite Cruise Missile!`, 'vehicle');
+        broadcast({
+          type: 'cruise_missile_strike',
+          callerId: player.id,
+          tx,
+          ty,
+          tz,
+        });
+        broadcast(buildStateSnapshot());
+
+        setTimeout(() => {
+          applyAreaBlast(
+            player,
+            tx,
+            ty + 0.5,
+            tz,
+            RUSSIA_CRUISE_RADIUS,
+            RUSSIA_CRUISE_DAMAGE,
+            'Kalibr Cruise Missile'
+          );
+          broadcast(buildStateSnapshot());
+        }, 1450);
+        return;
+      }
+
+      if (msg.type === 'china_summon_fighter' && player.alive && !isFrozen) {
+        if (player.country !== 'china' || player.vehicleId !== 'none') return;
+        const now = Date.now();
+        if (now < (player.specialReadyAt || 0)) return;
+        player.specialReadyAt = now + COUNTRY_SPECIAL_COOLDOWN_MS;
+
+        // Remove any prior companion owned by this player
+        for (const [cid, c] of companions.entries()) {
+          if (c.ownerId === player.id) companions.delete(cid);
+        }
+
+        const compId = `bot_${player.id}`;
+        const fwdX = -Math.sin(player.yaw);
+        const fwdZ = -Math.cos(player.yaw);
+        const rightX = Math.cos(player.yaw);
+        const rightZ = -Math.sin(player.yaw);
+        const sx = Math.max(-136, Math.min(136, player.x + fwdX * 3.8 + rightX * 2.1));
+        const sz = Math.max(-136, Math.min(136, player.z + fwdZ * 3.8 + rightZ * 2.1));
+        const comp: NetworkCompanion & { lastShotAt: number } = {
+          id: compId,
+          ownerId: player.id,
+          ownerName: player.name || 'Operative',
+          country: 'china',
+          x: sx,
+          y: groundHeightAt(sx, sz),
+          z: sz,
+          yaw: player.yaw,
+          hp: CHINA_HUMANOID_MAX_HP,
+          maxHp: CHINA_HUMANOID_MAX_HP,
+          expiresAt: now + CHINA_HUMANOID_DURATION_MS,
+          lastShotAt: 0,
+        };
+        companions.set(compId, comp);
+        pushFeed(`${player.name || 'Operative'} deployed a PLA Humanoid Combat Fighter!`, 'card');
+        broadcast({
+          type: 'companion_summoned',
+          ownerId: player.id,
+          companionId: compId,
+          x: comp.x,
+          y: comp.y,
+          z: comp.z,
+        });
+        broadcast(buildStateSnapshot());
+        return;
+      }
+
+      if (msg.type === 'uk_launch_fpv' && player.alive && !isFrozen) {
+        if (player.country !== 'uk' || player.vehicleId !== 'none') return;
+        const now = Date.now();
+        if (now < (player.specialReadyAt || 0) || player.inFpvDrone) return;
+        player.specialReadyAt = now + COUNTRY_SPECIAL_COOLDOWN_MS;
+        player.crouched = true;
+        player.inFpvDrone = true;
+
+        const fx = -Math.sin(player.yaw);
+        const fz = -Math.cos(player.yaw);
+        const dx = Math.max(-136, Math.min(136, player.x + fx * 1.6));
+        const dz = Math.max(-136, Math.min(136, player.z + fz * 1.6));
+        const drone: NetworkFpvDrone = {
+          id: `fpv_${player.id}`,
+          ownerId: player.id,
+          x: dx,
+          y: groundHeightAt(dx, dz) + 6.2,
+          z: dz,
+          yaw: player.yaw,
+          pitch: 0.05,
+          expiresAt: now + UK_FPV_MAX_DURATION_MS,
+        };
+        fpvDrones.set(player.id, drone);
+        sendTo(ws, { type: 'fpv_started', drone });
+        broadcast(buildStateSnapshot());
+        return;
+      }
+
+      if (msg.type === 'uk_fpv_move' && player.alive && player.inFpvDrone) {
+        const drone = fpvDrones.get(player.id);
+        if (!drone) return;
+        if (typeof msg.x === 'number' && Number.isFinite(msg.x)) {
+          drone.x = Math.max(-142, Math.min(142, msg.x));
+        }
+        if (typeof msg.y === 'number' && Number.isFinite(msg.y)) {
+          drone.y = Math.max(-2, Math.min(110, msg.y));
+        }
+        if (typeof msg.z === 'number' && Number.isFinite(msg.z)) {
+          drone.z = Math.max(-142, Math.min(142, msg.z));
+        }
+        if (typeof msg.yaw === 'number' && Number.isFinite(msg.yaw)) drone.yaw = msg.yaw;
+        if (typeof msg.pitch === 'number' && Number.isFinite(msg.pitch)) drone.pitch = msg.pitch;
+        return;
+      }
+
+      if (msg.type === 'uk_fpv_detonate' && player.inFpvDrone) {
+        const drone = fpvDrones.get(player.id);
+        fpvDrones.delete(player.id);
+        player.inFpvDrone = false;
+        const aborted = Boolean(msg.aborted);
+        if (!aborted && player.alive) {
+          const ex = Number.isFinite(Number(msg.x)) ? Number(msg.x) : (drone?.x ?? player.x);
+          const ey = Number.isFinite(Number(msg.y)) ? Number(msg.y) : (drone?.y ?? player.y + 1);
+          const ez = Number.isFinite(Number(msg.z)) ? Number(msg.z) : (drone?.z ?? player.z);
+          applyAreaBlast(
+            player,
+            ex,
+            ey,
+            ez,
+            UK_FPV_BLAST_RADIUS,
+            UK_FPV_BLAST_DAMAGE,
+            'UK FPV Kamikaze Drone'
+          );
+        }
+        sendTo(ws, { type: 'fpv_ended', reason: aborted ? 'aborted' : 'detonated' });
+        broadcast(buildStateSnapshot());
+        return;
+      }
+
+      if (msg.type === 'place_mine' && player.alive && !isFrozen) {
+        if (!isWeaponAllowedForCountry(player.country, 'mine')) return;
         const mineId = crypto.randomUUID();
         const mx = Number(msg.x) || player.x;
         const mz = Number(msg.z) || player.z;
@@ -611,7 +1069,7 @@ async function startServer() {
         return;
       }
 
-      if (msg.type === 'unlock_blackbox' && player.alive) {
+      if (msg.type === 'unlock_blackbox' && player.alive && !isFrozen) {
         const boxId = Number(msg.boxId);
         const key = typeof msg.key === 'string' ? msg.key : '';
         const box = BLACKBOX_CHALLENGES.find((b) => b.id === boxId);
@@ -656,7 +1114,7 @@ async function startServer() {
         return;
       }
 
-      if (msg.type === 'unlock_whitebox' && player.alive) {
+      if (msg.type === 'unlock_whitebox' && player.alive && !isFrozen) {
         const dist = Math.hypot(player.x - WHITEBOX_POS.x, player.z - WHITEBOX_POS.z);
         if (dist > 12) {
           sendTo(ws, {
@@ -696,6 +1154,9 @@ async function startServer() {
       if (msg.type === 'reset_match') {
         matchWinner = null;
         mines.clear();
+        evilEyeCasts.clear();
+        companions.clear();
+        fpvDrones.clear();
         resetPickups();
         for (const { ws: cws, player: cp } of clients.values()) {
           const spawn = getSpawnPosition(cp.vehicleId);
@@ -703,10 +1164,15 @@ async function startServer() {
           cp.y = spawn.y;
           cp.z = spawn.z;
           cp.hp = cp.maxHp;
+          cp.armor = 0;
           cp.alive = true;
           cp.cardsCollected = [];
           cp.score = 0;
           cp.kills = 0;
+          cp.frozenUntil = 0;
+          cp.evilEyeReadyAt = 0;
+          cp.specialReadyAt = 0;
+          cp.inFpvDrone = false;
           sendTo(cws, {
             type: 'match_reset',
             x: spawn.x,
@@ -714,6 +1180,7 @@ async function startServer() {
             z: spawn.z,
             yaw: spawn.yaw,
             hp: cp.hp,
+            armor: 0,
           });
         }
         broadcast(buildStateSnapshot());
@@ -721,20 +1188,114 @@ async function startServer() {
     });
 
     ws.on('close', () => {
+      evilEyeCasts.delete(id);
+      fpvDrones.delete(id);
+      for (const [cid, c] of companions.entries()) {
+        if (c.ownerId === id) companions.delete(cid);
+      }
       clients.delete(id);
       broadcast(buildStateSnapshot());
     });
   });
 
-  // Periodic server tick: respawn pickups and broadcast multiplayer state at 20Hz
+  // Periodic server tick: randomly respawn packages, tick companions & FPV timeouts, broadcast at 20Hz
   setInterval(() => {
     const now = Date.now();
     for (const pickup of pickups.values()) {
       if (!pickup.active && pickup.respawnAt > 0 && now >= pickup.respawnAt) {
+        if (pickup.type !== 'campfire') {
+          const nextNode = pickRandomSupplyNode(getOccupiedSupplyNodes(pickup.id));
+          pickup.x = nextNode.x;
+          pickup.z = nextNode.z;
+          pickup.y = groundHeightAt(nextNode.x, nextNode.z);
+        }
         pickup.active = true;
         pickup.respawnAt = 0;
       }
     }
+
+    // Expire UK FPV drones on timeout and return control cleanly to shooter
+    for (const [ownerId, drone] of fpvDrones.entries()) {
+      if (now >= drone.expiresAt) {
+        fpvDrones.delete(ownerId);
+        const ownerEntry = clients.get(ownerId);
+        if (ownerEntry) {
+          ownerEntry.player.inFpvDrone = false;
+          sendTo(ownerEntry.ws, { type: 'fpv_ended', reason: 'timeout' });
+        }
+      }
+    }
+
+    // Step China Humanoid Combat Fighters (follow owner + engage hostile players)
+    const tickDt = 0.05;
+    for (const [cid, comp] of companions.entries()) {
+      const ownerEntry = clients.get(comp.ownerId);
+      if (!ownerEntry || !ownerEntry.player.alive || comp.hp <= 0 || now >= comp.expiresAt) {
+        companions.delete(cid);
+        continue;
+      }
+      const owner = ownerEntry.player;
+
+      // Nearest hostile player within range
+      let bestTarget: NetworkPlayer | null = null;
+      let bestDist = CHINA_HUMANOID_RANGE;
+      for (const { player: other } of clients.values()) {
+        if (!other.alive || other.id === owner.id) continue;
+        const d = Math.hypot(other.x - comp.x, other.y - comp.y, other.z - comp.z);
+        if (d < bestDist) {
+          bestDist = d;
+          bestTarget = other;
+        }
+      }
+
+      // Escort flanking point beside owner
+      const flankX = owner.x + Math.cos(owner.yaw) * 2.5 - Math.sin(owner.yaw) * 1.4;
+      const flankZ = owner.z - Math.sin(owner.yaw) * 2.5 - Math.cos(owner.yaw) * 1.4;
+      const dxOwner = flankX - comp.x;
+      const dzOwner = flankZ - comp.z;
+      const distOwner = Math.hypot(dxOwner, dzOwner);
+      if (distOwner > 2.2) {
+        const step = Math.min(distOwner, (distOwner > 18 ? 10.5 : 7.4) * tickDt);
+        const nextX = comp.x + (dxOwner / distOwner) * step;
+        const nextZ = comp.z + (dzOwner / distOwner) * step;
+        const resolved = resolvePlayerWorldCollision(nextX, nextZ, 0.55, SERVER_COLLIDERS);
+        comp.x = resolved.x;
+        comp.z = resolved.z;
+        comp.y = groundHeightAt(comp.x, comp.z);
+      } else {
+        comp.y = groundHeightAt(comp.x, comp.z);
+      }
+
+      if (bestTarget) {
+        const tx = bestTarget.x - comp.x;
+        const tz = bestTarget.z - comp.z;
+        comp.yaw = Math.atan2(-tx, -tz);
+        if (now - comp.lastShotAt >= 280) {
+          comp.lastShotAt = now;
+          const len = Math.max(0.01, Math.hypot(tx, bestTarget.y + 1.1 - (comp.y + 1.25), tz));
+          broadcast({
+            type: 'player_fired',
+            playerId: comp.id,
+            weaponId: 'qbz191',
+            vehicleId: 'none',
+            isSecondary: false,
+            ox: comp.x,
+            oy: comp.y + 1.25,
+            oz: comp.z,
+            dx: tx / len,
+            dy: (bestTarget.y + 1.1 - (comp.y + 1.25)) / len,
+            dz: tz / len,
+          });
+          if (Math.random() < 0.72) {
+            const dmg = bestTarget.vehicleId !== 'none' ? 14 : 18;
+            applyDamageToPlayer(owner, bestTarget, dmg, 'PLA Humanoid Fighter');
+          }
+        }
+      } else {
+        comp.yaw = owner.yaw;
+      }
+    }
+
     if (clients.size > 0) {
       broadcast(buildStateSnapshot());
     }

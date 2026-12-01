@@ -144,23 +144,52 @@ export const STRUCTURES: StructureSpec[] = [
 
 export const SUPPLY_STATIONS: Array<{
   id: string;
-  type: 'medkit' | 'ammo' | 'campfire';
+  type: 'medkit' | 'ammo' | 'armor' | 'campfire';
   x: number;
   z: number;
 }> = [
-  { id: 'med_1', type: 'medkit', x: 12, z: -18 },
-  { id: 'med_2', type: 'medkit', x: -55, z: -50 },
-  { id: 'med_3', type: 'medkit', x: 60, z: -32 },
-  { id: 'med_4', type: 'medkit', x: -62, z: 48 },
-  { id: 'med_5', type: 'medkit', x: 52, z: 60 },
-  { id: 'ammo_1', type: 'ammo', x: -16, z: 18 },
-  { id: 'ammo_2', type: 'ammo', x: 34, z: 16 },
-  { id: 'ammo_3', type: 'ammo', x: 2, z: -74 },
   { id: 'camp_1', type: 'campfire', x: -8, z: 8 },
   { id: 'camp_2', type: 'campfire', x: -45, z: -26 },
   { id: 'camp_3', type: 'campfire', x: 48, z: -10 },
   { id: 'camp_4', type: 'campfire', x: 8, z: 54 },
 ];
+
+export const SUPPLY_DROP_NODES: Array<{ x: number; z: number }> = [
+  { x: 14, z: -16 },
+  { x: -16, z: 18 },
+  { x: 34, z: 18 },
+  { x: 2, z: -74 },
+  { x: -52, z: -48 },
+  { x: 58, z: -32 },
+  { x: -62, z: 48 },
+  { x: 52, z: 58 },
+  { x: -28, z: -38 },
+  { x: 28, z: -44 },
+  { x: 74, z: -6 },
+  { x: -76, z: -4 },
+  { x: 16, z: 72 },
+  { x: -24, z: 76 },
+  { x: -84, z: -68 },
+  { x: 84, z: -66 },
+  { x: -82, z: 74 },
+  { x: 84, z: 72 },
+  { x: 44, z: -78 },
+  { x: -44, z: 86 },
+  { x: 102, z: 32 },
+  { x: -96, z: 28 },
+  { x: 4, z: -108 },
+  { x: -4, z: 106 },
+];
+
+export function pickRandomSupplyNode(
+  occupied: Array<{ x: number; z: number }>
+): { x: number; z: number } {
+  const candidates = SUPPLY_DROP_NODES.filter(
+    (node) => !occupied.some((o) => Math.hypot(o.x - node.x, o.z - node.z) < 4)
+  );
+  const pool = candidates.length > 0 ? candidates : SUPPLY_DROP_NODES;
+  return pool[Math.floor(Math.random() * pool.length)];
+}
 
 export const SPAWN_POINTS: Array<{ x: number; z: number; yaw: number }> = [
   { x: 0, z: 16, yaw: 0.45 },

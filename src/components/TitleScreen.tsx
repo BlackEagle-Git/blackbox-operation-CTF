@@ -1,6 +1,14 @@
 import { useState } from 'react';
 import { Shield, Trash2, Trophy, UserCheck, Volume2, VolumeX } from 'lucide-react';
-import { abbreviatePlayerName, ADMIN_VEHICLES, SKINS, VEHICLES } from '../game/rules.ts';
+import {
+  abbreviatePlayerName,
+  ADMIN_VEHICLES,
+  getCountrySpecialSpec,
+  getCountryWeapons,
+  SKINS,
+  VEHICLES,
+  WEAPONS,
+} from '../game/rules.ts';
 import type {
   CountryCode,
   Gender,
@@ -372,7 +380,7 @@ export function TitleScreen({
           {/* Nation / Arm Flag Skin Selector */}
           <div className="space-y-1.5">
             <span className="block text-xs font-medium text-slate-300">
-              Military Uniform & Right-Arm Insignia
+              Military Uniform &amp; National Arsenal
             </span>
             <div className="grid grid-cols-5 gap-1.5">
               {COUNTRIES.map((c) => (
@@ -391,6 +399,26 @@ export function TitleScreen({
                   <span>{c.label}</span>
                 </button>
               ))}
+            </div>
+            <div
+              data-testid="country-arsenal-preview"
+              className="bg-[#090c11] border border-white/10 rounded px-2.5 py-1.5 text-[11px] text-slate-300 leading-relaxed"
+            >
+              <span className="text-amber-400 font-semibold">Arsenal: </span>
+              <span>
+                {getCountryWeapons(profile.country)
+                  .map((wId) => WEAPONS[wId].name)
+                  .join(' · ')}
+              </span>
+              {(() => {
+                const sp = getCountrySpecialSpec(profile.country);
+                const mins = Math.round(sp.cooldownMs / 60000);
+                return (
+                  <div className="text-sky-300 font-medium pt-0.5">
+                    Special [G]: {sp.label} ({mins}m CD) · {sp.description}
+                  </div>
+                );
+              })()}
             </div>
           </div>
 
@@ -473,7 +501,7 @@ export function TitleScreen({
 
       {/* Single flat control-hint line in bottom safe margin */}
       <div className="text-center text-xs text-slate-300/90 hud-text-stroke tracking-wide">
-        WASD Move · Mouse Aim &amp; Fire · Right-Click Scope · 1–0 Weapons · E Inspect Box · Esc Pause
+        WASD Move · Mouse Aim &amp; Fire · RMB Scope · 1–8 Weapons · G Country Special · E Inspect Box
       </div>
     </div>
   );

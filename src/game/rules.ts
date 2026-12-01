@@ -52,38 +52,205 @@ export const SKINS: Record<CountryCode, SkinSpec> = {
   },
 };
 
+export const EVIL_EYES_COOLDOWN_MS = 15 * 60 * 1000; // 15 minutes
+export const EVIL_EYES_FREEZE_MS = 10 * 1000; // 10 seconds petrification freeze
+export const EVIL_EYES_RANGE = 62;
+export const EVIL_EYES_SPEED = 32;
+export const COUNTRY_SPECIAL_COOLDOWN_MS = 30 * 60 * 1000; // 30 minutes for USA, Russia, China, UK
+export const USA_UAV_RADIUS = 58;
+export const USA_F35_STRIKE_RADIUS = 20;
+export const USA_F35_STRIKE_DAMAGE = 230;
+export const RUSSIA_CRUISE_RADIUS = 25;
+export const RUSSIA_CRUISE_DAMAGE = 260;
+export const CHINA_HUMANOID_DURATION_MS = 75 * 1000;
+export const CHINA_HUMANOID_MAX_HP = 240;
+export const CHINA_HUMANOID_RANGE = 78;
+export const UK_FPV_MAX_DURATION_MS = 45 * 1000;
+export const UK_FPV_BLAST_RADIUS = 13;
+export const UK_FPV_BLAST_DAMAGE = 225;
+export const UK_FPV_SPEED = 42;
+export const ARMOR_MAX = 100;
+
+export interface CountrySpecialSpec {
+  id: 'uav_f35' | 'sat_cruise' | 'humanoid_fighter' | 'fpv_kamikaze' | 'evil_eyes';
+  label: string;
+  shortTag: string;
+  cooldownMs: number;
+  description: string;
+}
+
+export function getCountrySpecialSpec(country: CountryCode): CountrySpecialSpec {
+  switch (country) {
+    case 'usa':
+      return {
+        id: 'uav_f35',
+        label: 'UAV F-35 Strike',
+        shortTag: 'UAV',
+        cooldownMs: COUNTRY_SPECIAL_COOLDOWN_MS,
+        description: 'Scout local arena around you from UAV sky view and click to summon an F-35 strike',
+      };
+    case 'russia':
+      return {
+        id: 'sat_cruise',
+        label: 'Satellite Cruise Missile',
+        shortTag: 'SAT',
+        cooldownMs: COUNTRY_SPECIAL_COOLDOWN_MS,
+        description: 'Watch entire map from orbital satellite camera and launch a Cruise Missile strike',
+      };
+    case 'china':
+      return {
+        id: 'humanoid_fighter',
+        label: 'Humanoid Fighter',
+        shortTag: 'BOT',
+        cooldownMs: COUNTRY_SPECIAL_COOLDOWN_MS,
+        description: 'Summon an autonomous PLA humanoid combat fighter to shoot beside you',
+      };
+    case 'uk':
+      return {
+        id: 'fpv_kamikaze',
+        label: 'FPV Kamikaze',
+        shortTag: 'FPV',
+        cooldownMs: COUNTRY_SPECIAL_COOLDOWN_MS,
+        description: 'Hide and pilot a remote FPV Kamikaze drone; returns control to shooter on impact',
+      };
+    case 'algeria':
+    default:
+      return {
+        id: 'evil_eyes',
+        label: 'Evil Eyes',
+        shortTag: 'EYE',
+        cooldownMs: EVIL_EYES_COOLDOWN_MS,
+        description: '10s petrification freeze projectile (dodgeable)',
+      };
+  }
+}
+
 export const WEAPONS: Record<WeaponId, WeaponSpec> = {
+  // === RUSSIAN & ALGERIAN ARSENAL ===
   ak47: {
     id: 'ak47',
     name: 'AK-47',
-    role: 'Heavy Assault · 7.62mm',
+    role: 'Russian Assault · 7.62×39mm',
     slot: 1,
-    damage: 28,
-    vehicleMultiplier: 0.7,
-    fireRateMs: 115,
+    damage: 29,
+    vehicleMultiplier: 0.72,
+    fireRateMs: 112,
     magSize: 30,
     reloadMs: 1650,
-    spread: 0.018,
+    spread: 0.017,
     pellets: 1,
-    range: 140,
+    range: 145,
     projectileSpeed: 0,
     splashRadius: 0,
     zoomFov: 56,
     color: '#c2803e',
   },
+  ak74m: {
+    id: 'ak74m',
+    name: 'AK-74M',
+    role: 'Russian Service Rifle · 5.45mm',
+    slot: 2,
+    damage: 25,
+    vehicleMultiplier: 0.68,
+    fireRateMs: 94,
+    magSize: 30,
+    reloadMs: 1500,
+    spread: 0.011,
+    pellets: 1,
+    range: 155,
+    projectileSpeed: 0,
+    splashRadius: 0,
+    zoomFov: 52,
+    color: '#374151',
+  },
+  saiga12: {
+    id: 'saiga12',
+    name: 'Saiga-12K',
+    role: 'Russian Semi-Auto 12-Gauge',
+    slot: 3,
+    damage: 16,
+    vehicleMultiplier: 0.6,
+    fireRateMs: 420,
+    magSize: 8,
+    reloadMs: 1850,
+    spread: 0.064,
+    pellets: 8,
+    range: 46,
+    projectileSpeed: 0,
+    splashRadius: 0,
+    zoomFov: 60,
+    color: '#1f2937',
+  },
+  svd: {
+    id: 'svd',
+    name: 'SVD Dragunov',
+    role: 'Russian Sniper · 7.62×54mmR',
+    slot: 4,
+    damage: 94,
+    vehicleMultiplier: 1.4,
+    fireRateMs: 680,
+    magSize: 10,
+    reloadMs: 2100,
+    spread: 0.0014,
+    pellets: 1,
+    range: 265,
+    projectileSpeed: 0,
+    splashRadius: 0,
+    zoomFov: 22,
+    color: '#855836',
+    isSniper: true,
+  },
+  rpg: {
+    id: 'rpg',
+    name: 'RPG-7',
+    role: 'Russian Anti-Armor Rocket',
+    slot: 5,
+    damage: 145,
+    vehicleMultiplier: 2.5,
+    fireRateMs: 1400,
+    magSize: 3,
+    reloadMs: 2450,
+    spread: 0.004,
+    pellets: 1,
+    range: 205,
+    projectileSpeed: 72,
+    splashRadius: 8.5,
+    zoomFov: 52,
+    color: '#8a613b',
+  },
+  igla: {
+    id: 'igla',
+    name: '9K38 Igla',
+    role: 'Russian Anti-Aircraft SAM',
+    slot: 6,
+    damage: 78,
+    vehicleMultiplier: 3.45,
+    fireRateMs: 1200,
+    magSize: 4,
+    reloadMs: 2250,
+    spread: 0.002,
+    pellets: 1,
+    range: 325,
+    projectileSpeed: 102,
+    splashRadius: 7.5,
+    zoomFov: 40,
+    color: '#3f523a',
+  },
+
+  // === AMERICAN (USA) ARSENAL ===
   m4: {
     id: 'm4',
     name: 'M4A1',
-    role: 'Tactical Carbine · 5.56mm',
-    slot: 2,
-    damage: 24,
-    vehicleMultiplier: 0.65,
-    fireRateMs: 92,
+    role: 'US SOCOM Carbine · 5.56mm',
+    slot: 1,
+    damage: 25,
+    vehicleMultiplier: 0.68,
+    fireRateMs: 90,
     magSize: 30,
     reloadMs: 1450,
     spread: 0.011,
     pellets: 1,
-    range: 145,
+    range: 150,
     projectileSpeed: 0,
     splashRadius: 0,
     zoomFov: 52,
@@ -92,16 +259,16 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
   m16: {
     id: 'm16',
     name: 'M16A4',
-    role: 'Precision Rifle · Long Barrel',
-    slot: 3,
+    role: 'USMC Precision Rifle · 5.56mm',
+    slot: 2,
     damage: 32,
     vehicleMultiplier: 0.75,
-    fireRateMs: 140,
+    fireRateMs: 135,
     magSize: 30,
     reloadMs: 1550,
     spread: 0.007,
     pellets: 1,
-    range: 165,
+    range: 168,
     projectileSpeed: 0,
     splashRadius: 0,
     zoomFov: 48,
@@ -109,27 +276,306 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
   },
   scar: {
     id: 'scar',
-    name: 'SCAR-H',
-    role: 'Battle Rifle · Armor Piercing',
-    slot: 4,
+    name: 'SCAR-H Mk17',
+    role: 'US Heavy Battle Rifle · 7.62mm',
+    slot: 3,
     damage: 36,
-    vehicleMultiplier: 1.0,
-    fireRateMs: 155,
+    vehicleMultiplier: 1.05,
+    fireRateMs: 152,
     magSize: 20,
     reloadMs: 1600,
     spread: 0.008,
     pellets: 1,
-    range: 170,
+    range: 175,
     projectileSpeed: 0,
     splashRadius: 0,
     zoomFov: 46,
     color: '#b4945a',
   },
+  m1014: {
+    id: 'm1014',
+    name: 'M1014',
+    role: 'USMC Tactical Shotgun · 12G',
+    slot: 4,
+    damage: 16,
+    vehicleMultiplier: 0.62,
+    fireRateMs: 430,
+    magSize: 8,
+    reloadMs: 1850,
+    spread: 0.064,
+    pellets: 8,
+    range: 48,
+    projectileSpeed: 0,
+    splashRadius: 0,
+    zoomFov: 60,
+    color: '#374151',
+  },
+  barrett: {
+    id: 'barrett',
+    name: 'Barrett M82A1',
+    role: 'US Anti-Materiel · .50 BMG',
+    slot: 5,
+    damage: 112,
+    vehicleMultiplier: 2.25,
+    fireRateMs: 940,
+    magSize: 10,
+    reloadMs: 2400,
+    spread: 0.0018,
+    pellets: 1,
+    range: 285,
+    projectileSpeed: 0,
+    splashRadius: 0,
+    zoomFov: 22,
+    color: '#334155',
+    isSniper: true,
+  },
+  aa: {
+    id: 'aa',
+    name: 'FIM-92 Stinger',
+    role: 'US Anti-Aircraft Interceptor',
+    slot: 6,
+    damage: 80,
+    vehicleMultiplier: 3.45,
+    fireRateMs: 1200,
+    magSize: 4,
+    reloadMs: 2300,
+    spread: 0.002,
+    pellets: 1,
+    range: 325,
+    projectileSpeed: 104,
+    splashRadius: 8.0,
+    zoomFov: 40,
+    color: '#4f6443',
+  },
+
+  // === CHINESE (PLA) ARSENAL ===
+  qbz95: {
+    id: 'qbz95',
+    name: 'QBZ-95-1',
+    role: 'PLA Bullpup Rifle · 5.8×42mm',
+    slot: 1,
+    damage: 27,
+    vehicleMultiplier: 0.72,
+    fireRateMs: 100,
+    magSize: 30,
+    reloadMs: 1500,
+    spread: 0.011,
+    pellets: 1,
+    range: 155,
+    projectileSpeed: 0,
+    splashRadius: 0,
+    zoomFov: 52,
+    color: '#334155',
+  },
+  qbz191: {
+    id: 'qbz191',
+    name: 'QBZ-191',
+    role: 'Modern PLA Assault · 5.8mm',
+    slot: 2,
+    damage: 31,
+    vehicleMultiplier: 0.8,
+    fireRateMs: 112,
+    magSize: 30,
+    reloadMs: 1480,
+    spread: 0.0085,
+    pellets: 1,
+    range: 168,
+    projectileSpeed: 0,
+    splashRadius: 0,
+    zoomFov: 48,
+    color: '#475569',
+  },
+  qbs09: {
+    id: 'qbs09',
+    name: 'QBS-09',
+    role: 'PLA Semi-Auto 12-Gauge',
+    slot: 3,
+    damage: 16,
+    vehicleMultiplier: 0.62,
+    fireRateMs: 440,
+    magSize: 6,
+    reloadMs: 1800,
+    spread: 0.062,
+    pellets: 8,
+    range: 48,
+    projectileSpeed: 0,
+    splashRadius: 0,
+    zoomFov: 60,
+    color: '#3f3f46',
+  },
+  qbu88: {
+    id: 'qbu88',
+    name: 'QBU-88',
+    role: 'PLA Bullpup Sniper · 5.8mm Heavy',
+    slot: 4,
+    damage: 95,
+    vehicleMultiplier: 1.45,
+    fireRateMs: 690,
+    magSize: 10,
+    reloadMs: 2050,
+    spread: 0.0014,
+    pellets: 1,
+    range: 265,
+    projectileSpeed: 0,
+    splashRadius: 0,
+    zoomFov: 22,
+    color: '#3f4e3c',
+    isSniper: true,
+  },
+  pf89: {
+    id: 'pf89',
+    name: 'PF-89',
+    role: 'Chinese Anti-Armor Rocket',
+    slot: 5,
+    damage: 145,
+    vehicleMultiplier: 2.5,
+    fireRateMs: 1380,
+    magSize: 3,
+    reloadMs: 2400,
+    spread: 0.004,
+    pellets: 1,
+    range: 205,
+    projectileSpeed: 74,
+    splashRadius: 8.5,
+    zoomFov: 52,
+    color: '#4b5b3e',
+  },
+  qw2: {
+    id: 'qw2',
+    name: 'QW-2 Vanguard',
+    role: 'Chinese Anti-Aircraft SAM',
+    slot: 6,
+    damage: 78,
+    vehicleMultiplier: 3.45,
+    fireRateMs: 1200,
+    magSize: 4,
+    reloadMs: 2250,
+    spread: 0.002,
+    pellets: 1,
+    range: 325,
+    projectileSpeed: 102,
+    splashRadius: 7.5,
+    zoomFov: 40,
+    color: '#3e523a',
+  },
+
+  // === UNITED KINGDOM (UK) ARSENAL ===
+  l85a3: {
+    id: 'l85a3',
+    name: 'L85A3 (SA80)',
+    role: 'British Bullpup · 5.56mm',
+    slot: 1,
+    damage: 27,
+    vehicleMultiplier: 0.72,
+    fireRateMs: 102,
+    magSize: 30,
+    reloadMs: 1520,
+    spread: 0.0095,
+    pellets: 1,
+    range: 162,
+    projectileSpeed: 0,
+    splashRadius: 0,
+    zoomFov: 50,
+    color: '#6e644b',
+  },
+  l119a2: {
+    id: 'l119a2',
+    name: 'L119A2',
+    role: 'UK Special Forces Carbine',
+    slot: 2,
+    damage: 26,
+    vehicleMultiplier: 0.7,
+    fireRateMs: 88,
+    magSize: 30,
+    reloadMs: 1420,
+    spread: 0.01,
+    pellets: 1,
+    range: 154,
+    projectileSpeed: 0,
+    splashRadius: 0,
+    zoomFov: 52,
+    color: '#57534e',
+  },
+  l128a1: {
+    id: 'l128a1',
+    name: 'L128A1',
+    role: 'British Forces Combat Shotgun',
+    slot: 3,
+    damage: 16,
+    vehicleMultiplier: 0.62,
+    fireRateMs: 430,
+    magSize: 8,
+    reloadMs: 1820,
+    spread: 0.062,
+    pellets: 8,
+    range: 48,
+    projectileSpeed: 0,
+    splashRadius: 0,
+    zoomFov: 60,
+    color: '#3f3f46',
+  },
+  awm: {
+    id: 'awm',
+    name: 'AWM (L115A3)',
+    role: 'British Bolt Sniper · .338 Lapua',
+    slot: 4,
+    damage: 102,
+    vehicleMultiplier: 1.45,
+    fireRateMs: 1080,
+    magSize: 5,
+    reloadMs: 2150,
+    spread: 0.001,
+    pellets: 1,
+    range: 275,
+    projectileSpeed: 0,
+    splashRadius: 0,
+    zoomFov: 22,
+    color: '#4d6b45',
+    isSniper: true,
+  },
+  nlaw: {
+    id: 'nlaw',
+    name: 'NLAW',
+    role: 'British Anti-Tank Launcher',
+    slot: 5,
+    damage: 155,
+    vehicleMultiplier: 2.65,
+    fireRateMs: 1420,
+    magSize: 3,
+    reloadMs: 2450,
+    spread: 0.003,
+    pellets: 1,
+    range: 215,
+    projectileSpeed: 76,
+    splashRadius: 9.0,
+    zoomFov: 50,
+    color: '#4e5d42',
+  },
+  starstreak: {
+    id: 'starstreak',
+    name: 'Starstreak HVM',
+    role: 'British High-Velocity AA',
+    slot: 6,
+    damage: 82,
+    vehicleMultiplier: 3.55,
+    fireRateMs: 1180,
+    magSize: 4,
+    reloadMs: 2250,
+    spread: 0.0015,
+    pellets: 1,
+    range: 340,
+    projectileSpeed: 118,
+    splashRadius: 7.5,
+    zoomFov: 38,
+    color: '#4b5542',
+  },
+
+  // === SHARED / SPECIAL ===
   shotgun: {
     id: 'shotgun',
     name: 'SPAS-12',
     role: 'Breacher Shotgun · 12-Gauge',
-    slot: 5,
+    slot: 4,
     damage: 16,
     vehicleMultiplier: 0.6,
     fireRateMs: 650,
@@ -143,83 +589,11 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     zoomFov: 60,
     color: '#374151',
   },
-  awm: {
-    id: 'awm',
-    name: 'AWM',
-    role: 'Bolt Sniper · .338 Lapua',
-    slot: 6,
-    damage: 96,
-    vehicleMultiplier: 1.35,
-    fireRateMs: 1150,
-    magSize: 5,
-    reloadMs: 2200,
-    spread: 0.001,
-    pellets: 1,
-    range: 260,
-    projectileSpeed: 0,
-    splashRadius: 0,
-    zoomFov: 22,
-    color: '#4d6b45',
-  },
-  barrett: {
-    id: 'barrett',
-    name: 'Barrett M82',
-    role: 'Anti-Materiel · .50 BMG',
-    slot: 7,
-    damage: 110,
-    vehicleMultiplier: 2.2,
-    fireRateMs: 950,
-    magSize: 10,
-    reloadMs: 2400,
-    spread: 0.002,
-    pellets: 1,
-    range: 280,
-    projectileSpeed: 0,
-    splashRadius: 0,
-    zoomFov: 24,
-    color: '#334155',
-  },
-  rpg: {
-    id: 'rpg',
-    name: 'RPG-7',
-    role: 'Rocket Launcher · High Explosive',
-    slot: 8,
-    damage: 140,
-    vehicleMultiplier: 2.4,
-    fireRateMs: 1400,
-    magSize: 3,
-    reloadMs: 2500,
-    spread: 0.004,
-    pellets: 1,
-    range: 200,
-    projectileSpeed: 68,
-    splashRadius: 7.5,
-    zoomFov: 52,
-    color: '#8a613b',
-  },
-  aa: {
-    id: 'aa',
-    name: 'Stinger AA',
-    role: 'Anti-Aircraft · Air Interceptor',
-    slot: 9,
-    damage: 75,
-    vehicleMultiplier: 3.4,
-    fireRateMs: 1200,
-    magSize: 4,
-    reloadMs: 2300,
-    spread: 0.002,
-    pellets: 1,
-    range: 320,
-    projectileSpeed: 98,
-    splashRadius: 6.5,
-    zoomFov: 40,
-    color: '#4f6443',
-  },
   mine: {
     id: 'mine',
     name: 'Prox Mine',
     role: 'Anti-Vehicle / Trap Charge',
-    slot: 0,
+    slot: 7,
     damage: 185,
     vehicleMultiplier: 2.6,
     fireRateMs: 700,
@@ -229,24 +603,110 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     pellets: 0,
     range: 4,
     projectileSpeed: 0,
-    splashRadius: 5.5,
+    splashRadius: 6.5,
     zoomFov: 68,
     color: '#ef4444',
   },
+  potato: {
+    id: 'potato',
+    name: 'Batata (∞)',
+    role: 'Algerian Unlimited Throwable',
+    slot: 8,
+    damage: 28,
+    vehicleMultiplier: 0.45,
+    fireRateMs: 460,
+    magSize: 999,
+    reloadMs: 400,
+    spread: 0.015,
+    pellets: 1,
+    range: 75,
+    projectileSpeed: 34,
+    splashRadius: 0,
+    zoomFov: 66,
+    color: '#b48342',
+    infiniteAmmo: true,
+  },
 };
 
-export const WEAPON_ORDER: WeaponId[] = [
-  'ak47',
-  'm4',
-  'm16',
-  'scar',
-  'shotgun',
-  'awm',
-  'barrett',
-  'rpg',
-  'aa',
-  'mine',
-];
+export const COUNTRY_ARSENALS: Record<CountryCode, WeaponId[]> = {
+  usa: ['m4', 'm16', 'scar', 'm1014', 'barrett', 'aa', 'mine'],
+  china: ['qbz95', 'qbz191', 'qbs09', 'qbu88', 'pf89', 'qw2', 'mine'],
+  russia: ['ak47', 'ak74m', 'saiga12', 'svd', 'rpg', 'igla', 'mine'],
+  algeria: ['ak47', 'ak74m', 'saiga12', 'svd', 'rpg', 'igla', 'mine', 'potato'],
+  uk: ['l85a3', 'l119a2', 'l128a1', 'awm', 'nlaw', 'starstreak', 'mine'],
+};
+
+export const WEAPON_ORDER: WeaponId[] = Object.keys(WEAPONS) as WeaponId[];
+
+export function getCountryWeapons(country: CountryCode): WeaponId[] {
+  return COUNTRY_ARSENALS[country] || COUNTRY_ARSENALS.usa;
+}
+
+export function getDefaultWeaponForCountry(country: CountryCode): WeaponId {
+  return getCountryWeapons(country)[0];
+}
+
+export function isWeaponAllowedForCountry(country: CountryCode, weaponId: WeaponId): boolean {
+  return getCountryWeapons(country).includes(weaponId);
+}
+
+export function isSniperWeapon(weaponId: WeaponId): boolean {
+  return Boolean(WEAPONS[weaponId]?.isSniper);
+}
+
+export function getWeaponInitialAmmo(weaponId: WeaponId): number {
+  const spec = WEAPONS[weaponId];
+  if (spec.infiniteAmmo) return 999;
+  if (weaponId === 'mine') return 1; // 1 starter mine; find bullet/supply crates for up to 3/3
+  if (spec.splashRadius > 0) return 1; // 1 starter warhead
+  if (spec.isSniper) return Math.min(spec.magSize, 3);
+  if (spec.pellets > 1) return Math.min(spec.magSize, 4);
+  return Math.min(spec.magSize, 15); // Half starter mag (15 / 0) so players must loot bullets
+}
+
+export function getWeaponInitialReserve(weaponId: WeaponId): number {
+  const spec = WEAPONS[weaponId];
+  if (spec.infiniteAmmo) return 999; // Only Algerian Batata (∞) is unlimited
+  return 0; // Players must find bullet & mine packages on the map
+}
+
+export function getWeaponMaxReserve(weaponId: WeaponId): number {
+  const spec = WEAPONS[weaponId];
+  if (spec.infiniteAmmo) return 999;
+  if (weaponId === 'mine') return 3;
+  if (spec.splashRadius > 0) return 6;
+  if (spec.isSniper) return spec.magSize * 4;
+  if (spec.pellets > 1) return 32;
+  return spec.magSize * 5;
+}
+
+export function applyArmorDamageSplit(
+  hp: number,
+  armor: number,
+  rawDamage: number,
+  inVehicle: boolean
+): { nextHp: number; nextArmor: number; hpDamage: number; armorAbsorbed: number } {
+  if (rawDamage <= 0) {
+    return { nextHp: hp, nextArmor: armor, hpDamage: 0, armorAbsorbed: 0 };
+  }
+  if (inVehicle || armor <= 0) {
+    return {
+      nextHp: Math.max(0, hp - rawDamage),
+      nextArmor: armor,
+      hpDamage: rawDamage,
+      armorAbsorbed: 0,
+    };
+  }
+  const desiredAbsorb = Math.round(rawDamage * 0.65);
+  const armorAbsorbed = Math.min(armor, desiredAbsorb);
+  const hpDamage = rawDamage - armorAbsorbed;
+  return {
+    nextHp: Math.max(0, hp - hpDamage),
+    nextArmor: Math.max(0, armor - armorAbsorbed),
+    hpDamage,
+    armorAbsorbed,
+  };
+}
 
 export const ADMIN_VEHICLES: VehicleId[] = [
   'none',
@@ -273,7 +733,7 @@ export const VEHICLES: Record<VehicleId, VehicleSpec> = {
     turnRate: 0,
     minAltitude: 0,
     maxAltitude: 0,
-    weaponName: 'Standard Arsenal',
+    weaponName: 'National Arsenal',
     secondaryWeaponName: 'Scope / Optic',
     damage: 0,
     missileDamage: 0,
@@ -299,13 +759,13 @@ export const VEHICLES: Record<VehicleId, VehicleSpec> = {
     maxAltitude: 105,
     weaponName: '25mm GAU-22/A Cannon',
     secondaryWeaponName: 'AIM-120 / JDAM Salvo',
-    damage: 42,
-    missileDamage: 160,
+    damage: 45,
+    missileDamage: 210,
     fireRateMs: 85,
     missileCooldownMs: 3200,
     missileCapacity: 4,
-    splashRadius: 2.8,
-    missileSplashRadius: 10.0,
+    splashRadius: 4.0,
+    missileSplashRadius: 26.0,
     isKamikaze: false,
     scale: 1.42,
   },
@@ -323,13 +783,13 @@ export const VEHICLES: Record<VehicleId, VehicleSpec> = {
     maxAltitude: 98,
     weaponName: '30mm GSh-30-1 Cannon',
     secondaryWeaponName: 'R-73 / S-8 Rocket',
-    damage: 38,
-    missileDamage: 140,
+    damage: 42,
+    missileDamage: 195,
     fireRateMs: 95,
     missileCooldownMs: 3400,
     missileCapacity: 4,
-    splashRadius: 2.6,
-    missileSplashRadius: 9.0,
+    splashRadius: 3.8,
+    missileSplashRadius: 24.0,
     isKamikaze: false,
     scale: 1.4,
   },
@@ -347,13 +807,13 @@ export const VEHICLES: Record<VehicleId, VehicleSpec> = {
     maxAltitude: 102,
     weaponName: '30mm Twin Autocannon',
     secondaryWeaponName: 'Kh-29 Air-to-Ground',
-    damage: 40,
-    missileDamage: 165,
+    damage: 44,
+    missileDamage: 225,
     fireRateMs: 100,
     missileCooldownMs: 3600,
     missileCapacity: 4,
-    splashRadius: 3.0,
-    missileSplashRadius: 10.5,
+    splashRadius: 4.2,
+    missileSplashRadius: 28.0,
     isKamikaze: false,
     scale: 1.5,
   },
@@ -371,13 +831,13 @@ export const VEHICLES: Record<VehicleId, VehicleSpec> = {
     maxAltitude: 112,
     weaponName: '30mm 9A1-4071K Cannon',
     secondaryWeaponName: 'Kh-59 Stealth Missile',
-    damage: 44,
-    missileDamage: 175,
+    damage: 48,
+    missileDamage: 230,
     fireRateMs: 88,
     missileCooldownMs: 3100,
     missileCapacity: 4,
-    splashRadius: 2.8,
-    missileSplashRadius: 10.5,
+    splashRadius: 4.2,
+    missileSplashRadius: 28.0,
     isKamikaze: false,
     scale: 1.45,
   },
@@ -395,13 +855,13 @@ export const VEHICLES: Record<VehicleId, VehicleSpec> = {
     maxAltitude: 72,
     weaponName: 'Dual M134 Minigun',
     secondaryWeaponName: 'Hydra-70 Rocket Pod',
-    damage: 22,
-    missileDamage: 130,
+    damage: 24,
+    missileDamage: 165,
     fireRateMs: 68,
     missileCooldownMs: 2800,
     missileCapacity: 4,
-    splashRadius: 1.8,
-    missileSplashRadius: 8.5,
+    splashRadius: 2.5,
+    missileSplashRadius: 19.0,
     isKamikaze: false,
     scale: 1.38,
   },
@@ -419,13 +879,13 @@ export const VEHICLES: Record<VehicleId, VehicleSpec> = {
     maxAltitude: 78,
     weaponName: '20mm Turret Cannon',
     secondaryWeaponName: 'AGM-114 Hellfire',
-    damage: 32,
-    missileDamage: 145,
+    damage: 34,
+    missileDamage: 185,
     fireRateMs: 190,
     missileCooldownMs: 3600,
     missileCapacity: 2,
-    splashRadius: 2.4,
-    missileSplashRadius: 8.5,
+    splashRadius: 3.2,
+    missileSplashRadius: 20.0,
     isKamikaze: false,
     scale: 0.96,
   },
@@ -443,13 +903,13 @@ export const VEHICLES: Record<VehicleId, VehicleSpec> = {
     maxAltitude: 65,
     weaponName: 'C4 Warhead Detonation',
     secondaryWeaponName: 'Impact Fuse',
-    damage: 175,
-    missileDamage: 175,
+    damage: 185,
+    missileDamage: 185,
     fireRateMs: 500,
     missileCooldownMs: 0,
     missileCapacity: 0,
-    splashRadius: 9.5,
-    missileSplashRadius: 9.5,
+    splashRadius: 12.0,
+    missileSplashRadius: 12.0,
     isKamikaze: true,
     scale: 0.68,
   },
@@ -467,13 +927,13 @@ export const VEHICLES: Record<VehicleId, VehicleSpec> = {
     maxAltitude: 0,
     weaponName: 'Remote Satchel Detonation',
     secondaryWeaponName: 'Turbo Dash',
-    damage: 180,
-    missileDamage: 180,
+    damage: 190,
+    missileDamage: 190,
     fireRateMs: 500,
     missileCooldownMs: 0,
     missileCapacity: 0,
-    splashRadius: 9.5,
-    missileSplashRadius: 9.5,
+    splashRadius: 12.0,
+    missileSplashRadius: 12.0,
     isKamikaze: true,
     scale: 0.58,
   },
@@ -486,10 +946,15 @@ export function computeWeaponDamage(
 ): number {
   const spec = WEAPONS[weaponId];
   const base = spec.damage;
-  const falloff =
-    weaponId === 'shotgun'
-      ? Math.max(0.25, 1 - distance / spec.range)
-      : Math.max(0.55, 1 - (distance / spec.range) * 0.45);
+  const isShotgun =
+    weaponId === 'shotgun' ||
+    weaponId === 'saiga12' ||
+    weaponId === 'm1014' ||
+    weaponId === 'qbs09' ||
+    weaponId === 'l128a1';
+  const falloff = isShotgun
+    ? Math.max(0.25, 1 - distance / spec.range)
+    : Math.max(0.55, 1 - (distance / spec.range) * 0.45);
   const mult = targetVehicle === 'none' ? 1 : spec.vehicleMultiplier;
   return Math.round(base * falloff * mult);
 }
@@ -534,23 +999,42 @@ export interface BallisticProfile {
 export function getWeaponBallistics(weaponId: WeaponId): BallisticProfile {
   switch (weaponId) {
     case 'ak47':
-      return { muzzleSpeed: 168, gravity: 5.2, tracerColor: 0xfbbf24, tracerLength: 2.0, tracerRadius: 0.032 };
+      return { muzzleSpeed: 168, gravity: 5.2, tracerColor: 0xfbbf24, tracerLength: 2.1, tracerRadius: 0.032 };
+    case 'ak74m':
+    case 'qbz95':
+    case 'l85a3':
+      return { muzzleSpeed: 184, gravity: 4.5, tracerColor: 0xfde047, tracerLength: 2.0, tracerRadius: 0.03 };
     case 'm4':
-      return { muzzleSpeed: 178, gravity: 4.8, tracerColor: 0xfde047, tracerLength: 1.9, tracerRadius: 0.028 };
+    case 'l119a2':
+      return { muzzleSpeed: 180, gravity: 4.7, tracerColor: 0xfde047, tracerLength: 1.95, tracerRadius: 0.028 };
     case 'm16':
-      return { muzzleSpeed: 196, gravity: 4.1, tracerColor: 0xfef08a, tracerLength: 2.1, tracerRadius: 0.028 };
+    case 'qbz191':
+      return { muzzleSpeed: 196, gravity: 4.0, tracerColor: 0xfef08a, tracerLength: 2.15, tracerRadius: 0.029 };
     case 'scar':
-      return { muzzleSpeed: 186, gravity: 4.6, tracerColor: 0xf59e0b, tracerLength: 2.2, tracerRadius: 0.034 };
+      return { muzzleSpeed: 188, gravity: 4.5, tracerColor: 0xf59e0b, tracerLength: 2.25, tracerRadius: 0.034 };
     case 'shotgun':
-      return { muzzleSpeed: 118, gravity: 8.2, tracerColor: 0xfb923c, tracerLength: 1.15, tracerRadius: 0.025 };
+    case 'saiga12':
+    case 'm1014':
+    case 'qbs09':
+    case 'l128a1':
+      return { muzzleSpeed: 122, gravity: 8.0, tracerColor: 0xfb923c, tracerLength: 1.2, tracerRadius: 0.026 };
     case 'awm':
-      return { muzzleSpeed: 265, gravity: 2.5, tracerColor: 0xfffbeb, tracerLength: 3.2, tracerRadius: 0.036 };
+    case 'svd':
+    case 'qbu88':
+      return { muzzleSpeed: 265, gravity: 2.4, tracerColor: 0xfffbeb, tracerLength: 3.3, tracerRadius: 0.036 };
     case 'barrett':
-      return { muzzleSpeed: 290, gravity: 2.1, tracerColor: 0xfef08a, tracerLength: 3.6, tracerRadius: 0.044 };
+      return { muzzleSpeed: 295, gravity: 2.0, tracerColor: 0xfef08a, tracerLength: 3.8, tracerRadius: 0.045 };
     case 'rpg':
-      return { muzzleSpeed: 68, gravity: 3.6, tracerColor: 0xf97316, tracerLength: 1.1, tracerRadius: 0.08 };
+    case 'pf89':
+    case 'nlaw':
+      return { muzzleSpeed: 74, gravity: 3.2, tracerColor: 0xf97316, tracerLength: 1.2, tracerRadius: 0.08 };
     case 'aa':
-      return { muzzleSpeed: 98, gravity: 0.8, tracerColor: 0x38bdf8, tracerLength: 1.4, tracerRadius: 0.075 };
+    case 'igla':
+    case 'qw2':
+    case 'starstreak':
+      return { muzzleSpeed: 104, gravity: 0.7, tracerColor: 0x38bdf8, tracerLength: 1.5, tracerRadius: 0.075 };
+    case 'potato':
+      return { muzzleSpeed: 34, gravity: 16.5, tracerColor: 0xd9a05b, tracerLength: 0.3, tracerRadius: 0.12 };
     default:
       return { muzzleSpeed: 0, gravity: 0, tracerColor: 0xef4444, tracerLength: 0, tracerRadius: 0 };
   }
@@ -566,7 +1050,7 @@ export function getScopeZoomSpec(
   weaponId: WeaponId,
   zoomStep: number
 ): { isSniperOptic: boolean; fov: number; magLabel: string } {
-  if (weaponId === 'awm' || weaponId === 'barrett') {
+  if (isSniperWeapon(weaponId)) {
     const idx = ((zoomStep % SNIPER_ZOOM_LEVELS.length) + SNIPER_ZOOM_LEVELS.length) % SNIPER_ZOOM_LEVELS.length;
     const lvl = SNIPER_ZOOM_LEVELS[idx];
     return { isSniperOptic: true, fov: lvl.fov, magLabel: lvl.label };
