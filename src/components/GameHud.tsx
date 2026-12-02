@@ -897,9 +897,9 @@ export function GameHud({
             )}
           </div>
 
-          {/* Bottom-Center: Compact Country Weapon Bar & Compact [G] Special Icon (desktop) */}
+          {/* Bottom-Center: Compact Country Weapon Bar & Compact [G] Special Icon (tablet & desktop) */}
           {onFoot && hud.tacMode === 'none' && (
-            <div className="hidden lg:flex items-center gap-1.5 pointer-events-auto">
+            <div className="hidden md:flex items-center gap-1.5 pointer-events-auto">
               <div className="flex items-center gap-1" data-testid="weapon-bar">
                 {countryWeapons.map((wId, idx) => {
                   const w = WEAPONS[wId];

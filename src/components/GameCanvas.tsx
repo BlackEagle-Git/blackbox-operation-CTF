@@ -2034,6 +2034,12 @@ export function GameCanvas(props: GameCanvasProps) {
           vehicleState.y = sp.y;
           vehicleState.z = sp.z;
           vehicleState.yaw = sp.yaw;
+          sim.tacMode = 'none';
+          sim.fpvActive = false;
+          sim.crouched = false;
+          sim.ads = false;
+          sim.localFrozenUntil = 0;
+          sim.isFrozen = false;
           resetWeaponInventory();
         }
         snapChaseCamera = true;
@@ -2659,6 +2665,10 @@ export function GameCanvas(props: GameCanvasProps) {
         soundEngine.stopVehicleAudio();
         ensureLocalVehicleMesh('none', false);
         flashlight.intensity = 0;
+        sim.tacMode = 'none';
+        sim.fpvActive = false;
+        sim.localSpecialReadyAt = 0;
+        sim.localEvilEyeReadyAt = 0;
         sim.flyoverAngle += dt * 0.14;
         const r = 42;
         const cx = 12 + Math.sin(sim.flyoverAngle) * r;

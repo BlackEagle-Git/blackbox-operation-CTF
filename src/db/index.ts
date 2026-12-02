@@ -90,6 +90,17 @@ export async function ensureSchema(): Promise<void> {
             is_winner INTEGER NOT NULL DEFAULT 0,
             created_at TIMESTAMP NOT NULL DEFAULT NOW()
           );
+          CREATE TABLE IF NOT EXISTS arena_players (
+            id TEXT PRIMARY KEY,
+            payload_json TEXT NOT NULL,
+            updated_at BIGINT NOT NULL
+          );
+          CREATE TABLE IF NOT EXISTS arena_events (
+            id TEXT PRIMARY KEY,
+            kind TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            created_at BIGINT NOT NULL
+          );
         `);
       } catch (err) {
         global._schemaReadyPromise = undefined;

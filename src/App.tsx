@@ -9,12 +9,31 @@ import { BlackboxModal } from './components/BlackboxModal.tsx';
 import { PauseModal, VictoryModal } from './components/StatusModals.tsx';
 import {
   abbreviatePlayerName,
+  applyArmorDamageSplit,
   ARMOR_MAX,
+  canUnlockWhitebox,
+  computeWeaponDamage,
+  EVIL_EYES_FREEZE_MS,
   getDefaultWeaponForCountry,
   getWeaponInitialAmmo,
   getWeaponInitialReserve,
+  RUSSIA_CRUISE_DAMAGE,
+  RUSSIA_CRUISE_RADIUS,
+  USA_F35_STRIKE_DAMAGE,
+  USA_F35_STRIKE_RADIUS,
+  VEHICLES,
   WEAPONS,
 } from './game/rules.ts';
+import {
+  applyLocalSupplyPickup,
+  createInitialArenaPickups,
+  createLocalCompanion,
+  createLocalOperativePlayer,
+  pickInitialSpawn,
+  respawnDueArenaPickups,
+  stepLocalCompanion,
+} from './game/serverlessArena.ts';
+import { groundHeightAt } from './game/worldLayout.ts';
 import { soundEngine } from './game/audio.ts';
 import type {
   BlackboxChallengePublic,
@@ -156,6 +175,15 @@ export default function App() {
   });
 
   const wsRef = useRef<WebSocket | null>(null);
+  const wsConnectedRef = useRef<boolean>(false);
+  const localPlayerRef = useRef<NetworkPlayer | null>(null);
+  const pendingArenaEventsRef = useRef<
+    Array<{ id: string; kind: string; senderId: string; payload: Record<string, unknown> }>
+  >([]);
+  const seenArenaEventIdsRef = useRef<Set<string>>(new Set());
+  const lastArenaSyncAtRef = useRef<number>(Date.now());
+  const lastCampfireHealRef = useRef<number>(0);
+  const lastCompanionStepRef = useRef<number>(Date.now());
   const remotePlayersRef = useRef<NetworkPlayer[]>([]);
   const minesRef = useRef<NetworkMine[]>([]);
   const pickupsRef = useRef<NetworkPickup[]>([]);
@@ -306,6 +334,16 @@ export default function App() {
     [profile, refreshHighScores]
   );
 
+  const queueArenaEvent = useCallback((kind: string, payload: Record<string, unknown>) => {
+    const senderId = localPlayerRef.current?.id || localPlayerIdRef.current || 'local';
+    const id = crypto.randomUUID();
+    seenArenaEventIdsRef.current.add(id);
+    if (seenArenaEventIdsRef.current.size > 400) {
+      seenArenaEventIdsRef.current.clear();
+    }
+    pendingArenaEventsRef.current.push({ id, kind, senderId, payload });
+  }, []);
+
   const connectAndDeploy = useCallback(
     (overrideProfile?: PlayerProfile) => {
       const p = overrideProfile || profile;
@@ -315,6 +353,9 @@ export default function App() {
       setWinnerInfo(null);
       setActiveBlackbox(null);
       setRespawning(false);
+      setScore(0);
+      setKills(0);
+      setCardsCollected([]);
       setPhase('playing');
       document.body.dataset.state = 'playing';
 
@@ -322,26 +363,86 @@ export default function App() {
         wsRef.current.close();
         wsRef.current = null;
       }
+      wsConnectedRef.current = false;
 
-      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(`${proto}//${window.location.host}/ws`);
-      wsRef.current = ws;
-
-      ws.onopen = () => {
-        ws.send(
-          JSON.stringify({
-            type: 'join',
-            name: p.isAdmin ? p.displayName : p.fullName,
-            gender: p.gender,
-            country: p.country,
-            isAdmin: p.isAdmin,
-            adminCode: p.adminCode,
-            vehicleId: p.vehicleId,
-          })
-        );
+      // Immediately initialize local operative & random ground supply drops so serverless deployments (Vercel)
+      // work with zero delay while WebSocket connects if available.
+      const fallbackId = `op_${crypto.randomUUID()}`;
+      const localOp = createLocalOperativePlayer({
+        id: fallbackId,
+        name: p.isAdmin ? p.displayName : p.fullName,
+        gender: p.gender,
+        country: p.country,
+        isAdmin: p.isAdmin,
+        vehicleId: p.vehicleId,
+      });
+      localPlayerRef.current = localOp;
+      setLocalPlayerId(localOp.id);
+      setLocalWeaponId(localOp.weaponId);
+      setHud((prev) => ({
+        ...prev,
+        hp: localOp.maxHp,
+        maxHp: localOp.maxHp,
+        armor: 0,
+        ammo: getWeaponInitialAmmo(localOp.weaponId),
+        reserve: getWeaponInitialReserve(localOp.weaponId),
+        magSize: WEAPONS[localOp.weaponId].magSize,
+        weaponId: localOp.weaponId,
+        vehicleId: localOp.vehicleId,
+        country: p.country,
+        tacMode: 'none',
+        satX: 0,
+        satZ: 0,
+        satZoom: 1,
+        fpvActive: false,
+        companionActive: false,
+        specialCooldownSec: 0,
+        evilEyeCooldownSec: 0,
+      }));
+      pendingSpawnRef.current = {
+        x: localOp.x,
+        y: localOp.y,
+        z: localOp.z,
+        yaw: localOp.yaw,
+        isRespawn: false,
       };
+      pickupsRef.current = createInitialArenaPickups();
+      remotePlayersRef.current = [localOp];
+      minesRef.current = [];
+      companionsRef.current = [];
+      fpvDronesRef.current = [];
+      pendingArenaEventsRef.current = [];
+      lastArenaSyncAtRef.current = Date.now();
 
-      ws.onmessage = (ev) => {
+      try {
+        const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const ws = new WebSocket(`${proto}//${window.location.host}/ws`);
+        wsRef.current = ws;
+
+        ws.onopen = () => {
+          wsConnectedRef.current = true;
+          ws.send(
+            JSON.stringify({
+              type: 'join',
+              name: p.isAdmin ? p.displayName : p.fullName,
+              gender: p.gender,
+              country: p.country,
+              isAdmin: p.isAdmin,
+              adminCode: p.adminCode,
+              vehicleId: p.vehicleId,
+            })
+          );
+        };
+
+        ws.onerror = () => {
+          wsConnectedRef.current = false;
+        };
+
+        ws.onclose = () => {
+          wsConnectedRef.current = false;
+        };
+
+        ws.onmessage = (ev) => {
         let msg: Record<string, unknown>;
         try {
           msg = JSON.parse(ev.data);
@@ -351,6 +452,7 @@ export default function App() {
 
         if (msg.type === 'joined') {
           const joinedPlayer = msg.player as NetworkPlayer;
+          localPlayerRef.current = joinedPlayer;
           setLocalPlayerId(joinedPlayer.id);
           setLocalWeaponId(joinedPlayer.weaponId || getDefaultWeaponForCountry(joinedPlayer.country));
           pendingSpawnRef.current = {
@@ -624,7 +726,10 @@ export default function App() {
           setPhase('playing');
           document.body.dataset.state = 'playing';
         }
-      };
+        };
+      } catch {
+        wsConnectedRef.current = false;
+      }
     },
     [profile, saveScoreRecord, showToast]
   );
@@ -671,22 +776,212 @@ export default function App() {
   // Touch drag-to-look on right side of screen
   const touchLookRef = useRef<{ id: number; x: number; y: number } | null>(null);
 
-  const sendWs = useCallback((obj: unknown) => {
+  const sendWs = useCallback((obj: unknown): boolean => {
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify(obj));
+      return true;
     }
+    return false;
   }, []);
 
-  const handleSubmitBlackboxKey = useCallback(
-    (boxId: number, key: string) => {
-      return new Promise<{ ok: boolean; error?: string }>((resolve) => {
-        if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-          resolve({ ok: false, error: 'Not connected to match server.' });
-          return;
+  // HTTP-based Supabase arena multiplayer sync whenever WebSocket is unavailable (e.g. Vercel serverless)
+  useEffect(() => {
+    if (phase !== 'playing') return;
+    let cancelled = false;
+    let inFlight = false;
+
+    const applyLocalDamage = (rawDmg: number, sourceLabel: string) => {
+      const me = localPlayerRef.current;
+      if (!me || !me.alive) return;
+      const split = applyArmorDamageSplit(me.hp, me.armor ?? 0, rawDmg, me.vehicleId !== 'none');
+      me.armor = split.nextArmor;
+      me.hp = split.nextHp;
+      soundEngine.playHurt();
+      if (me.hp <= 0) {
+        me.alive = false;
+        setRespawning(true);
+        showToast(`Eliminated by ${sourceLabel}`);
+        setTimeout(() => {
+          const cur = localPlayerRef.current;
+          if (!cur || wsConnectedRef.current) return;
+          const sp = pickInitialSpawn(cur.vehicleId);
+          const vSpec = VEHICLES[cur.vehicleId] || VEHICLES.none;
+          cur.alive = true;
+          cur.hp = vSpec.maxHp;
+          cur.armor = 0;
+          cur.x = sp.x;
+          cur.y = sp.y;
+          cur.z = sp.z;
+          cur.yaw = sp.yaw;
+          setRespawning(false);
+          pendingSpawnRef.current = { ...sp, isRespawn: true };
+        }, 2800);
+      }
+    };
+
+    const timer = window.setInterval(async () => {
+      if (cancelled || inFlight || wsConnectedRef.current) return;
+      const me = localPlayerRef.current;
+      if (!me) return;
+      inFlight = true;
+      try {
+        const eventsOut = pendingArenaEventsRef.current.splice(0, 20);
+        const res = await fetch('/api/arena', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            player: me,
+            since: lastArenaSyncAtRef.current,
+            events: eventsOut,
+          }),
+        });
+        if (!res.ok || cancelled || wsConnectedRef.current) return;
+        const data = (await res.json()) as {
+          serverTime?: number;
+          players?: NetworkPlayer[];
+          events?: Array<{ id: string; kind: string; senderId: string; payload: Record<string, unknown> }>;
+        };
+        if (typeof data.serverTime === 'number') {
+          lastArenaSyncAtRef.current = data.serverTime;
         }
-        blackboxResolverRef.current = resolve;
-        wsRef.current.send(JSON.stringify({ type: 'unlock_blackbox', boxId, key }));
-      });
+        if (Array.isArray(data.players)) {
+          const others = data.players.filter((pl) => pl && pl.id !== me.id);
+          remotePlayersRef.current = [me, ...others];
+        }
+        if (Array.isArray(data.events)) {
+          for (const ev of data.events) {
+            if (!ev || seenArenaEventIdsRef.current.has(ev.id)) continue;
+            seenArenaEventIdsRef.current.add(ev.id);
+            if (ev.senderId === me.id) continue;
+            const p = ev.payload || {};
+            if (ev.kind === 'fire') {
+              netEventsRef.current.push({
+                kind: 'fire',
+                playerId: ev.senderId,
+                weaponId: (p.weaponId as WeaponId) || 'ak47',
+                vehicleId: (p.vehicleId as VehicleId) || 'none',
+                isSecondary: Boolean(p.isSecondary),
+                ox: Number(p.ox) || 0,
+                oy: Number(p.oy) || 0,
+                oz: Number(p.oz) || 0,
+                dx: Number(p.dx) || 0,
+                dy: Number(p.dy) || 0,
+                dz: Number(p.dz) || -1,
+              });
+            } else if (ev.kind === 'explosion') {
+              const ex = Number(p.x) || 0;
+              const ey = Number(p.y) || 0;
+              const ez = Number(p.z) || 0;
+              const er = Number(p.radius) || 6;
+              netEventsRef.current.push({ kind: 'explosion', x: ex, y: ey, z: ez, radius: er });
+              const dist = Math.hypot(me.x - ex, me.y - ey, me.z - ez);
+              if (dist <= er && Number(p.damage) > 0) {
+                const falloff = Math.max(0.25, 1 - dist / Math.max(1, er));
+                applyLocalDamage(Math.round(Number(p.damage) * falloff), String(p.source || 'Explosion'));
+              }
+            } else if (ev.kind === 'f35_airstrike') {
+              netEventsRef.current.push({
+                kind: 'f35_airstrike',
+                callerId: ev.senderId,
+                tx: Number(p.tx) || 0,
+                ty: Number(p.ty) || 0,
+                tz: Number(p.tz) || 0,
+                approachYaw: Number(p.approachYaw) || 0,
+              });
+            } else if (ev.kind === 'cruise_missile_strike') {
+              netEventsRef.current.push({
+                kind: 'cruise_missile_strike',
+                callerId: ev.senderId,
+                tx: Number(p.tx) || 0,
+                ty: Number(p.ty) || 0,
+                tz: Number(p.tz) || 0,
+              });
+            } else if (ev.kind === 'evil_eyes_cast') {
+              netEventsRef.current.push({
+                kind: 'evil_eyes_cast',
+                casterId: ev.senderId,
+                ox: Number(p.ox) || 0,
+                oy: Number(p.oy) || 1.5,
+                oz: Number(p.oz) || 0,
+                dx: Number(p.dx) || 0,
+                dy: Number(p.dy) || 0,
+                dz: Number(p.dz) || -1,
+              });
+            } else if (ev.kind === 'player_frozen' && p.targetId === me.id) {
+              const frozenUntil = Date.now() + EVIL_EYES_FREEZE_MS;
+              me.frozenUntil = frozenUntil;
+              netEventsRef.current.push({
+                kind: 'player_frozen',
+                targetId: me.id,
+                casterId: ev.senderId,
+                frozenUntil,
+              });
+              showToast('FROZEN BY EVIL EYES FOR 10 SECONDS!');
+            } else if (ev.kind === 'fire_hit' && p.targetId === me.id) {
+              const wId = (p.weaponId as WeaponId) || 'ak47';
+              const dmg = computeWeaponDamage(wId, me.vehicleId, 30);
+              applyLocalDamage(dmg, WEAPONS[wId]?.name || 'Hostile Fire');
+            } else if (ev.kind === 'mine_placed') {
+              minesRef.current = [
+                ...minesRef.current.slice(-24),
+                {
+                  id: String(p.id || ev.id),
+                  ownerId: ev.senderId,
+                  x: Number(p.x) || 0,
+                  y: Number(p.y) || 0,
+                  z: Number(p.z) || 0,
+                },
+              ];
+            }
+          }
+        }
+      } catch {
+        // Ignore intermittent HTTP sync errors; local gameplay keeps running
+      } finally {
+        inFlight = false;
+      }
+    }, 450);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [phase, showToast]);
+
+  const handleSubmitBlackboxKey = useCallback(
+    async (boxId: number, key: string): Promise<{ ok: boolean; error?: string }> => {
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        return new Promise<{ ok: boolean; error?: string }>((resolve) => {
+          blackboxResolverRef.current = resolve;
+          wsRef.current!.send(JSON.stringify({ type: 'unlock_blackbox', boxId, key }));
+        });
+      }
+
+      try {
+        const res = await fetch('/api/blackbox/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ boxId, key }),
+        });
+        const data = (await res.json()) as { valid?: boolean; error?: string };
+        if (res.ok && data.valid) {
+          soundEngine.playUnlockSuccess();
+          setCardsCollected((prev) => {
+            if (prev.includes(boxId)) return prev;
+            const next = [...prev, boxId].sort((a, b) => a - b);
+            if (localPlayerRef.current) {
+              localPlayerRef.current.cardsCollected = next;
+              localPlayerRef.current.score += 150;
+            }
+            setScore((s) => s + 150);
+            return next;
+          });
+          return { ok: true };
+        }
+        return { ok: false, error: data.error || 'Incorrect decryption key.' };
+      } catch {
+        return { ok: false, error: 'Unable to verify decryption key right now.' };
+      }
     },
     []
   );
@@ -790,43 +1085,274 @@ export default function App() {
         onHudUpdate={setHud}
         onWeaponChange={setLocalWeaponId}
         onInteractBlackbox={(box) => setActiveBlackbox(box)}
-        onInteractWhitebox={() => sendWs({ type: 'unlock_whitebox' })}
-        onSendMove={(x, y, z, yaw, pitch, weaponId, crouched, isLoud) =>
-          sendWs({ type: 'move', x, y, z, yaw, pitch, weaponId, crouched, isLoud })
-        }
-        onSendFire={(payload) => sendWs({ type: 'fire', ...payload })}
-        onSendFireHit={(weaponId, hitPlayerId, isSecondary, hitCompanionId) =>
-          sendWs({
-            type: 'fire_hit',
-            weaponId,
-            hitPlayerId,
-            hitCompanionId,
-            isSecondary: Boolean(isSecondary),
-          })
-        }
-        onSendExplosion={(x, y, z, radius, weaponId, isSecondary) =>
-          sendWs({
-            type: 'explosion_hit',
+        onInteractWhitebox={() => {
+          if (sendWs({ type: 'unlock_whitebox' })) return;
+          if (!canUnlockWhitebox(cardsRef.current)) {
+            showToast(`Collect all 20 Blackbox secret cards first! (${cardsRef.current.length}/20)`);
+            return;
+          }
+          const me = localPlayerRef.current;
+          const mw = {
+            winnerId: me?.id || localPlayerIdRef.current || 'local',
+            winnerName: me?.name || (profile.isAdmin ? profile.displayName || 'Classified Unit' : abbreviatePlayerName(profile.fullName, false)),
+            country: profile.country,
+            score: scoreRef.current + 1000,
+            kills: killsRef.current,
+          };
+          setScore(mw.score);
+          document.exitPointerLock?.();
+          soundEngine.playVictoryFanfare();
+          setWinnerInfo(mw);
+          setPhase('gameover');
+          document.body.dataset.state = 'gameover';
+          saveScoreRecord(mw.score, mw.kills, cardsRef.current.length, true);
+        }}
+        onSendMove={(x, y, z, yaw, pitch, weaponId, crouched, isLoud) => {
+          if (sendWs({ type: 'move', x, y, z, yaw, pitch, weaponId, crouched, isLoud })) return;
+          const me = localPlayerRef.current;
+          if (!me) return;
+          const now = Date.now();
+          me.x = x;
+          me.y = y;
+          me.z = z;
+          me.yaw = yaw;
+          me.pitch = pitch;
+          me.weaponId = weaponId;
+          me.crouched = crouched;
+          me.isLoud = isLoud;
+          if (me.frozenUntil && now >= me.frozenUntil) {
+            me.frozenUntil = undefined;
+          }
+
+          // Local Campfire healing & supply respawn & PLA Humanoid escort stepping
+          respawnDueArenaPickups(pickupsRef.current, now);
+          if (me.alive && me.hp < me.maxHp && now - lastCampfireHealRef.current >= 1000) {
+            for (const p of pickupsRef.current) {
+              if (p.type === 'campfire' && Math.hypot(x - p.x, z - p.z) < 4.2) {
+                me.hp = Math.min(me.maxHp, me.hp + 14);
+                lastCampfireHealRef.current = now;
+                soundEngine.playPickup();
+                showToast('Restored health (Campfire)');
+                break;
+              }
+            }
+          }
+
+          const stepDt = Math.min(0.15, Math.max(0.016, (now - lastCompanionStepRef.current) / 1000));
+          lastCompanionStepRef.current = now;
+          companionsRef.current = companionsRef.current.filter(
+            (c) => c.hp > 0 && now < c.expiresAt
+          );
+          for (const comp of companionsRef.current) {
+            if (comp.ownerId === me.id) {
+              stepLocalCompanion(comp, me, remotePlayersRef.current, stepDt);
+            }
+          }
+          if (!remotePlayersRef.current.some((pl) => pl.id === me.id)) {
+            remotePlayersRef.current = [me, ...remotePlayersRef.current];
+          }
+        }}
+        onSendFire={(payload) => {
+          if (sendWs({ type: 'fire', ...payload })) return;
+          queueArenaEvent('fire', {
+            ...payload,
+            vehicleId: localPlayerRef.current?.vehicleId || 'none',
+          });
+        }}
+        onSendFireHit={(weaponId, hitPlayerId, isSecondary, hitCompanionId) => {
+          if (
+            sendWs({
+              type: 'fire_hit',
+              weaponId,
+              hitPlayerId,
+              hitCompanionId,
+              isSecondary: Boolean(isSecondary),
+            })
+          ) {
+            return;
+          }
+          if (hitPlayerId) {
+            queueArenaEvent('fire_hit', {
+              targetId: hitPlayerId,
+              weaponId,
+              vehicleId: localPlayerRef.current?.vehicleId || 'none',
+              isSecondary: Boolean(isSecondary),
+            });
+          }
+        }}
+        onSendExplosion={(x, y, z, radius, weaponId, isSecondary) => {
+          if (
+            sendWs({
+              type: 'explosion_hit',
+              x,
+              y,
+              z,
+              radius,
+              weaponId,
+              isSecondary: Boolean(isSecondary),
+            })
+          ) {
+            return;
+          }
+          const dmg = computeWeaponDamage(weaponId, 'none', 8);
+          queueArenaEvent('explosion', {
             x,
             y,
             z,
             radius,
-            weaponId,
-            isSecondary: Boolean(isSecondary),
-          })
-        }
-        onPlaceMine={(x, z) => sendWs({ type: 'place_mine', x, z })}
-        onCastEvilEyes={(ox, oy, oz, dx, dy, dz) =>
-          sendWs({ type: 'cast_evil_eyes', ox, oy, oz, dx, dy, dz })
-        }
-        onSendEvilEyesHit={(targetId) => sendWs({ type: 'evil_eyes_hit', targetId })}
-        onCallUsaAirstrike={(tx, tz) => sendWs({ type: 'usa_airstrike', tx, tz })}
-        onCallRussiaCruiseMissile={(tx, tz) => sendWs({ type: 'russia_cruise_missile', tx, tz })}
-        onSummonChinaFighter={() => sendWs({ type: 'china_summon_fighter' })}
-        onLaunchUkFpv={() => sendWs({ type: 'uk_launch_fpv' })}
-        onMoveUkFpv={(x, y, z, yaw, pitch) => sendWs({ type: 'uk_fpv_move', x, y, z, yaw, pitch })}
-        onDetonateUkFpv={(x, y, z, aborted) => sendWs({ type: 'uk_fpv_detonate', x, y, z, aborted })}
-        onCollectSupply={(pickupId) => sendWs({ type: 'collect_supply', pickupId })}
+            damage: dmg,
+            source: WEAPONS[weaponId]?.name || 'Explosion',
+          });
+        }}
+        onPlaceMine={(x, z) => {
+          if (sendWs({ type: 'place_mine', x, z })) return;
+          const mine: NetworkMine = {
+            id: crypto.randomUUID(),
+            ownerId: localPlayerRef.current?.id || 'local',
+            x,
+            y: groundHeightAt(x, z),
+            z,
+          };
+          minesRef.current = [...minesRef.current.slice(-24), mine];
+          queueArenaEvent('mine_placed', { ...mine });
+        }}
+        onCastEvilEyes={(ox, oy, oz, dx, dy, dz) => {
+          if (sendWs({ type: 'cast_evil_eyes', ox, oy, oz, dx, dy, dz })) return;
+          queueArenaEvent('evil_eyes_cast', { ox, oy, oz, dx, dy, dz });
+        }}
+        onSendEvilEyesHit={(targetId) => {
+          if (sendWs({ type: 'evil_eyes_hit', targetId })) return;
+          queueArenaEvent('player_frozen', { targetId });
+        }}
+        onCallUsaAirstrike={(tx, tz) => {
+          if (sendWs({ type: 'usa_airstrike', tx, tz })) return;
+          const me = localPlayerRef.current;
+          const ty = groundHeightAt(tx, tz);
+          const approachYaw = Math.atan2(tx - (me?.x || 0), tz - (me?.z || 0));
+          const callerId = me?.id || localPlayerIdRef.current || 'local';
+          netEventsRef.current.push({
+            kind: 'f35_airstrike',
+            callerId,
+            tx,
+            ty,
+            tz,
+            approachYaw,
+          });
+          queueArenaEvent('f35_airstrike', { tx, ty, tz, approachYaw });
+          showToast('F-35 Lightning II Inbound on Target!');
+          setTimeout(() => {
+            netEventsRef.current.push({
+              kind: 'explosion',
+              x: tx,
+              y: ty + 0.6,
+              z: tz,
+              radius: USA_F35_STRIKE_RADIUS,
+            });
+            queueArenaEvent('explosion', {
+              x: tx,
+              y: ty + 0.6,
+              z: tz,
+              radius: USA_F35_STRIKE_RADIUS,
+              damage: USA_F35_STRIKE_DAMAGE,
+              source: 'USA F-35 Strike',
+            });
+          }, 650);
+        }}
+        onCallRussiaCruiseMissile={(tx, tz) => {
+          if (sendWs({ type: 'russia_cruise_missile', tx, tz })) return;
+          const ty = groundHeightAt(tx, tz);
+          const callerId = localPlayerRef.current?.id || localPlayerIdRef.current || 'local';
+          netEventsRef.current.push({
+            kind: 'cruise_missile_strike',
+            callerId,
+            tx,
+            ty,
+            tz,
+          });
+          queueArenaEvent('cruise_missile_strike', { tx, ty, tz });
+          showToast('Kalibr Cruise Missile Inbound!');
+          setTimeout(() => {
+            netEventsRef.current.push({
+              kind: 'explosion',
+              x: tx,
+              y: ty + 0.8,
+              z: tz,
+              radius: RUSSIA_CRUISE_RADIUS,
+            });
+            queueArenaEvent('explosion', {
+              x: tx,
+              y: ty + 0.8,
+              z: tz,
+              radius: RUSSIA_CRUISE_RADIUS,
+              damage: RUSSIA_CRUISE_DAMAGE,
+              source: 'Kalibr Cruise Missile',
+            });
+          }, 1550);
+        }}
+        onSummonChinaFighter={() => {
+          if (sendWs({ type: 'china_summon_fighter' })) return;
+          const me = localPlayerRef.current;
+          if (!me) return;
+          const comp = createLocalCompanion(me);
+          companionsRef.current = [
+            ...companionsRef.current.filter((c) => c.ownerId !== me.id),
+            comp,
+          ];
+          netEventsRef.current.push({ kind: 'companion_summoned', ownerId: me.id });
+          showToast('PLA Humanoid Fighter Deployed!');
+        }}
+        onLaunchUkFpv={() => {
+          if (sendWs({ type: 'uk_launch_fpv' })) return;
+          if (localPlayerRef.current) {
+            localPlayerRef.current.inFpvDrone = true;
+            localPlayerRef.current.crouched = true;
+          }
+          showToast('FPV Kamikaze Link Active — Body Hidden!');
+        }}
+        onMoveUkFpv={(x, y, z, yaw, pitch) => {
+          sendWs({ type: 'uk_fpv_move', x, y, z, yaw, pitch });
+        }}
+        onDetonateUkFpv={(x, y, z, aborted) => {
+          if (sendWs({ type: 'uk_fpv_detonate', x, y, z, aborted })) return;
+          if (localPlayerRef.current) {
+            localPlayerRef.current.inFpvDrone = false;
+          }
+          if (!aborted) {
+            const ty = Math.max(groundHeightAt(x, z) + 0.4, y);
+            queueArenaEvent('explosion', {
+              x,
+              y: ty,
+              z,
+              radius: 13,
+              damage: 115,
+              source: 'UK FPV Kamikaze',
+            });
+            showToast('FPV Kamikaze Detonated — Control Returned!');
+          } else {
+            showToast('FPV Kamikaze Aborted — Control Returned!');
+          }
+        }}
+        onCollectSupply={(pickupId) => {
+          if (sendWs({ type: 'collect_supply', pickupId })) return;
+          const me = localPlayerRef.current;
+          const pickup = pickupsRef.current.find((p) => p.id === pickupId);
+          if (!me || !pickup) return;
+          const res = applyLocalSupplyPickup(pickup, me);
+          if (!res.collected) return;
+          netEventsRef.current.push({
+            kind: 'supply_collected',
+            supplyType: pickup.type,
+            refillAll: res.refillAll,
+          });
+          soundEngine.playPickup();
+          if (pickup.type === 'armor') {
+            showToast('Tactical Armor Restored (+100)!');
+          } else if (pickup.type === 'ammo') {
+            showToast('Bullet & Mine Crate: Full Ammo Refilled!');
+          } else {
+            showToast('Medkit Package: Health Restored!');
+          }
+        }}
         onPauseRequest={() => setPhase('paused')}
       />
 
@@ -884,7 +1410,16 @@ export default function App() {
           onAdminReconfigure={(alias, vid) => {
             const next = { ...profile, displayName: alias, vehicleId: vid };
             updateProfile(next);
-            sendWs({ type: 'admin_reconfigure', name: alias, vehicleId: vid });
+            if (!sendWs({ type: 'admin_reconfigure', name: alias, vehicleId: vid })) {
+              if (localPlayerRef.current) {
+                const effVid = profile.isAdmin ? vid : 'none';
+                const vSpec = VEHICLES[effVid] || VEHICLES.none;
+                localPlayerRef.current.name = alias;
+                localPlayerRef.current.vehicleId = effVid;
+                localPlayerRef.current.maxHp = vSpec.maxHp;
+                localPlayerRef.current.hp = vSpec.maxHp;
+              }
+            }
             setPhase('playing');
           }}
           onResetHighScores={handleResetHighScores}
@@ -905,7 +1440,11 @@ export default function App() {
           kills={kills}
           cardsCollected={cardsCollected.length}
           highScores={highScores}
-          onPlayAgain={() => sendWs({ type: 'reset_match' })}
+          onPlayAgain={() => {
+            if (!sendWs({ type: 'reset_match' })) {
+              connectAndDeploy();
+            }
+          }}
           onReturnTitle={() => {
             wsRef.current?.close();
             wsRef.current = null;

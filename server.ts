@@ -15,6 +15,8 @@ import {
   getTopHighScores,
   recordMatchScore,
 } from './src/db/users.ts';
+import { verifyAdminCode } from './src/server/adminAuth.ts';
+import { syncArenaState } from './src/server/arenaStore.ts';
 import { verifyBlackboxSecretKey } from './src/server/cipherSecrets.ts';
 import {
   abbreviatePlayerName,
@@ -70,24 +72,6 @@ dotenv.config();
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
-
-// SHA-256 digest of the configured default Admin access passcode when process.env.ADMIN_ACCESS_CODE is unset
-const ADMIN_PASSCODE_SHA256 = 'c37d8244dfdbb9fdf240bc29f664c26ec98c0f2d7f239f7014d1843151f78369';
-
-function verifyAdminCode(submitted: string | undefined): boolean {
-  if (!submitted || typeof submitted !== 'string') return false;
-  const envCode = process.env.ADMIN_ACCESS_CODE;
-  if (envCode && envCode.length > 0 && !envCode.startsWith('MY_')) {
-    const a = Buffer.from(submitted, 'utf8');
-    const b = Buffer.from(envCode, 'utf8');
-    if (a.length === b.length && crypto.timingSafeEqual(a, b)) return true;
-  }
-  const hash = crypto.createHash('sha256').update(submitted).digest('hex');
-  return crypto.timingSafeEqual(
-    Buffer.from(hash, 'utf8'),
-    Buffer.from(ADMIN_PASSCODE_SHA256, 'utf8')
-  );
-}
 
 // --- Authoritative Multiplayer Arena State (NO NPCs, Real Players Only) ---
 const SERVER_COLLIDERS = getStructureColliders();
@@ -487,6 +471,20 @@ async function startServer() {
     } catch (error) {
       console.error('Failed to save match score:', error);
       res.status(500).json({ error: 'Failed to save score.' });
+    }
+  });
+
+  app.post('/api/arena', async (req, res) => {
+    try {
+      const result = await syncArenaState({
+        player: req.body?.player ?? null,
+        since: typeof req.body?.since === 'number' ? req.body.since : undefined,
+        events: Array.isArray(req.body?.events) ? req.body.events : undefined,
+      });
+      res.json({ ok: true, ...result });
+    } catch (error) {
+      console.warn('Arena sync error:', error);
+      res.json({ ok: true, serverTime: Date.now(), players: [], events: [] });
     }
   });
 
