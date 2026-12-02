@@ -1,6 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { DecodedIdToken } from 'firebase-admin/auth';
-import { adminAuth } from '../lib/firebase-admin.ts';
 
 export interface ApiRequest extends IncomingMessage {
   body?: unknown;
@@ -55,6 +54,7 @@ export async function verifyRequestFirebaseUser(req: ApiRequest): Promise<Decode
   const token = authHeader.slice('Bearer '.length).trim();
   if (!token) return null;
   try {
+    const { adminAuth } = await import('../lib/firebase-admin.ts');
     return await adminAuth.verifyIdToken(token);
   } catch {
     return null;
