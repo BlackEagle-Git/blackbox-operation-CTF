@@ -33,7 +33,7 @@ export function PauseModal({
         <div className="border-b border-white/10 pb-3">
           <h2 className="font-display text-2xl font-bold text-white">Operation Paused</h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            The forest battle continues in real time until the Whitebox opens.
+            The forest &amp; UDL campus battle continues in real time until the Whitebox Laptop opens.
           </p>
         </div>
 
@@ -159,7 +159,7 @@ export function VictoryModal({
             <Flag className="w-6 h-6" />
           </div>
           <div className="text-xs font-mono-tabular uppercase tracking-widest text-amber-400">
-            Whitebox Vault Opened · Flag Raised
+            Whitebox Laptop Unlocked · EEDIS Lab Flag Raised
           </div>
           <h2 className="font-display text-3xl font-bold text-white">
             THE PRINCE OF THE GAME

@@ -344,11 +344,19 @@ interface ActiveProjectile {
 }
 
 interface ActiveExplosion {
+  poolIdx: number;
+  lightIdx: number;
   group: THREE.Group;
   core: THREE.Mesh;
   fireball: THREE.Mesh;
   ring: THREE.Mesh;
-  light: THREE.PointLight;
+  coreMat: THREE.MeshBasicMaterial;
+  fireballMat: THREE.MeshBasicMaterial;
+  ringMat: THREE.MeshBasicMaterial;
+  baseCoreR: number;
+  baseFbR: number;
+  baseRingR: number;
+  peakLightIntensity: number;
   life: number;
   maxLife: number;
   radius: number;
@@ -396,7 +404,7 @@ export function GameCanvas(props: GameCanvasProps) {
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.12;
+    renderer.toneMappingExposure = 0.94;
     renderer.setPixelRatio(isSoftwareGl ? 0.75 : Math.min(window.devicePixelRatio, 2));
     renderer.setSize(initW, initH);
     renderer.shadowMap.enabled = !isSoftwareGl;
@@ -407,9 +415,9 @@ export function GameCanvas(props: GameCanvasProps) {
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    const fogColor = new THREE.Color(0x233443);
+    const fogColor = new THREE.Color(0x9ab8cf);
     scene.background = fogColor;
-    scene.fog = new THREE.FogExp2(0x233443, 0.0082);
+    scene.fog = new THREE.FogExp2(0x9ab8cf, 0.0052);
 
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -418,9 +426,9 @@ export function GameCanvas(props: GameCanvasProps) {
     const camera = new THREE.PerspectiveCamera(72, initW / initH, 0.1, 460);
     camera.rotation.order = 'YXZ';
 
-    // 3-Point Outdoor Lighting Rig (Warm Sun Key + Cool Sky/Forest Fill + Rim Backlight)
-    const sunLight = new THREE.DirectionalLight(0xffe1b8, 2.15);
-    sunLight.position.set(65, 82, 48);
+    // Crisp Farlight-84 Style Outdoor Lighting Rig (Warm Sun Key + Sky Fill + Cool Rim)
+    const sunLight = new THREE.DirectionalLight(0xfff1d6, 1.58);
+    sunLight.position.set(55, 78, -62);
     sunLight.castShadow = !isSoftwareGl;
     sunLight.shadow.mapSize.set(isSoftwareGl ? 512 : 2048, isSoftwareGl ? 512 : 2048);
     sunLight.shadow.camera.left = -85;
@@ -433,11 +441,11 @@ export function GameCanvas(props: GameCanvasProps) {
     sunLight.shadow.normalBias = 0.02;
     scene.add(sunLight);
 
-    const hemi = new THREE.HemisphereLight(0x9ac6ed, 0x1e2c1a, 0.92);
+    const hemi = new THREE.HemisphereLight(0xaad5f7, 0x2c3b24, 0.68);
     scene.add(hemi);
 
-    const rimLight = new THREE.DirectionalLight(0x7dd3fc, 0.48);
-    rimLight.position.set(-70, 50, -80);
+    const rimLight = new THREE.DirectionalLight(0x93c5fd, 0.36);
+    rimLight.position.set(-70, 50, 80);
     scene.add(rimLight);
 
     // Optional GPU Post-Processing Bloom (skipped on software WebGL)
@@ -458,7 +466,7 @@ export function GameCanvas(props: GameCanvasProps) {
     // Build Upgraded World + Landmarks + Collidable Meshes for Real Ballistics
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
     const { worldCollidableMeshes, skyDome } = buildForestWorld(scene, maxAniso, isSoftwareGl);
-    const { group: whiteboxGroup, flagMesh, ringMesh } = createWhiteboxSanctuaryMesh();
+    const { group: whiteboxGroup, flagMesh, ringMesh } = createWhiteboxSanctuaryMesh(maxAniso);
     scene.add(whiteboxGroup);
     worldCollidableMeshes.push(whiteboxGroup);
 
@@ -592,33 +600,36 @@ export function GameCanvas(props: GameCanvasProps) {
       }
     }
 
-    const activeExplosions: ActiveExplosion[] = [];
-    const evilEyeOrbs: EvilEyeOrb[] = [];
+    // Pre-allocated Zero-Lag Multi-Stage Explosion Pool + Permanent PointLights (zero shader recompilation mid-combat)
+    const EXPLOSION_POOL_SIZE = 8;
+    const EXPLOSION_LIGHT_COUNT = 2;
+    const expCoreGeo = new THREE.SphereGeometry(1, 14, 10);
+    const expFireballGeo = new THREE.DodecahedronGeometry(1, 1);
+    const expRingGeo = new THREE.TorusGeometry(1, 0.08, 8, 28);
+    const explosionLights = Array.from({ length: EXPLOSION_LIGHT_COUNT }, () => {
+      const l = new THREE.PointLight(0xff9e2c, 0, 48, 1.6);
+      scene.add(l);
+      return l;
+    });
+    let expLightCursor = 0;
 
-    function spawnMultiStageExplosion(x: number, y: number, z: number, radius: number) {
-      const blastScale = Math.max(0.75, radius / 7);
+    const explosionPool = Array.from({ length: EXPLOSION_POOL_SIZE }, () => {
       const group = new THREE.Group();
-      group.position.set(x, y, z);
-
+      group.visible = false;
       const coreMat = new THREE.MeshBasicMaterial({
         color: 0xfffbeb,
         transparent: true,
         opacity: 0.98,
         depthWrite: false,
       });
-      const core = new THREE.Mesh(new THREE.SphereGeometry(Math.max(1.2, radius * 0.2), 14, 10), coreMat);
-
+      const core = new THREE.Mesh(expCoreGeo, coreMat);
       const fireballMat = new THREE.MeshBasicMaterial({
         color: 0xf97316,
         transparent: true,
         opacity: 0.86,
         depthWrite: false,
       });
-      const fireball = new THREE.Mesh(
-        new THREE.DodecahedronGeometry(Math.max(1.8, radius * 0.28), 1),
-        fireballMat
-      );
-
+      const fireball = new THREE.Mesh(expFireballGeo, fireballMat);
       const ringMat = new THREE.MeshBasicMaterial({
         color: 0xfef08a,
         transparent: true,
@@ -626,30 +637,81 @@ export function GameCanvas(props: GameCanvasProps) {
         side: THREE.DoubleSide,
         depthWrite: false,
       });
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(Math.max(1.4, radius * 0.22), 0.14 * blastScale, 8, 28), ringMat);
+      const ring = new THREE.Mesh(expRingGeo, ringMat);
       ring.rotation.x = Math.PI / 2;
-
-      const light = new THREE.PointLight(0xff9e2c, Math.min(28, 7 * blastScale), Math.max(24, radius * 3.5), 1.6);
-      group.add(core, fireball, ring, light);
+      group.add(core, fireball, ring);
       scene.add(group);
-
-      activeExplosions.push({
+      return {
+        inUse: false,
         group,
         core,
         fireball,
         ring,
-        light,
+        coreMat,
+        fireballMat,
+        ringMat,
+      };
+    });
+
+    const activeExplosions: ActiveExplosion[] = [];
+    const evilEyeOrbs: EvilEyeOrb[] = [];
+
+    function spawnMultiStageExplosion(x: number, y: number, z: number, radius: number) {
+      const blastScale = Math.max(0.75, radius / 7);
+      let poolIdx = explosionPool.findIndex((slot) => !slot.inUse);
+      if (poolIdx === -1) {
+        const recycled = activeExplosions.shift();
+        poolIdx = recycled ? recycled.poolIdx : 0;
+      }
+      const slot = explosionPool[poolIdx];
+      slot.inUse = true;
+      slot.group.position.set(x, y, z);
+      slot.group.visible = true;
+
+      const baseCoreR = Math.max(1.2, radius * 0.2);
+      const baseFbR = Math.max(1.8, radius * 0.28);
+      const baseRingR = Math.max(1.4, radius * 0.22);
+
+      slot.core.scale.setScalar(baseCoreR * 1.4);
+      slot.coreMat.opacity = 0.98;
+      slot.fireball.scale.setScalar(baseFbR * 0.7);
+      slot.fireballMat.opacity = 0.86;
+      slot.ring.scale.set(baseRingR * 0.6, baseRingR * 0.6, Math.max(0.6, blastScale));
+      slot.ringMat.opacity = 0.78;
+
+      const lightIdx = expLightCursor % EXPLOSION_LIGHT_COUNT;
+      expLightCursor = (expLightCursor + 1) % EXPLOSION_LIGHT_COUNT;
+      const peakLightIntensity = Math.min(26, 7 * blastScale);
+      const light = explosionLights[lightIdx];
+      light.position.set(x, y + 0.5, z);
+      light.distance = Math.max(24, radius * 3.5);
+      light.intensity = peakLightIntensity;
+
+      activeExplosions.push({
+        poolIdx,
+        lightIdx,
+        group: slot.group,
+        core: slot.core,
+        fireball: slot.fireball,
+        ring: slot.ring,
+        coreMat: slot.coreMat,
+        fireballMat: slot.fireballMat,
+        ringMat: slot.ringMat,
+        baseCoreR,
+        baseFbR,
+        baseRingR,
+        peakLightIntensity,
         life: 0,
         maxLife: Math.min(1.45, 0.58 + blastScale * 0.2),
         radius,
       });
 
       // Layered fireball embers + billowing dark smoke clouds + ground shrapnel dust
-      const emberCount = Math.min(48, Math.round(16 * blastScale));
-      const smokeCount = Math.min(34, Math.round(12 * blastScale));
+      const emberCount = Math.min(40, Math.round(14 * blastScale));
+      const smokeCount = Math.min(28, Math.round(10 * blastScale));
       spawnParticles(x, y + 0.4, z, emberCount, 14 * Math.min(2.2, blastScale), 0xf97316, 1.3 * Math.min(2.4, blastScale), 1.35);
       spawnParticles(x, y + 0.8, z, smokeCount, 8 * Math.min(2.0, blastScale), 0x334155, 2.2 * Math.min(2.6, blastScale), 2.1);
-      spawnParticles(x, y + 0.25, z, Math.round(emberCount * 0.5), 18 * Math.min(2.2, blastScale), 0xfef08a, 0.75 * Math.min(1.8, blastScale), 0.9);
+      spawnParticles(x, y + 0.25, z, Math.round(emberCount * 0.45), 18 * Math.min(2.2, blastScale), 0xfef08a, 0.75 * Math.min(1.8, blastScale), 0.9);
     }
 
     // Pooled Ejected Brass Shell Casings (Zero-GC InstancedMesh)
@@ -722,9 +784,28 @@ export function GameCanvas(props: GameCanvasProps) {
     const pickupMeshes = new Map<string, THREE.Group>();
     const activeProjectiles: ActiveProjectile[] = [];
 
-    // Shared Tracer Geometries per color cache
+    // Shared Tracer & Missile Geometries + Cached Materials (Zero GPU allocations per shot)
     const tracerUnitGeo = new THREE.CylinderGeometry(1, 1, 1, 6);
     tracerUnitGeo.rotateX(Math.PI / 2);
+    const tracerMatCache = new Map<number, THREE.MeshBasicMaterial>();
+    const getTracerMat = (colorHex: number) => {
+      let m = tracerMatCache.get(colorHex);
+      if (!m) {
+        m = new THREE.MeshBasicMaterial({ color: colorHex });
+        tracerMatCache.set(colorHex, m);
+      }
+      return m;
+    };
+
+    const missileBodyGeo = new THREE.CylinderGeometry(0.11, 0.11, 1.55, 8);
+    missileBodyGeo.rotateX(Math.PI / 2);
+    const missileNoseGeo = new THREE.ConeGeometry(0.11, 0.42, 8);
+    missileNoseGeo.rotateX(Math.PI / 2);
+    const missileFlameGeo = new THREE.ConeGeometry(0.14, 0.9, 8);
+    missileFlameGeo.rotateX(-Math.PI / 2);
+    const missileBodyMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.35, metalness: 0.55 });
+    const missileNoseMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.3, metalness: 0.4 });
+    const missileFlameMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
 
     function spawnBallisticProjectile(params: {
       ox: number;
@@ -788,30 +869,15 @@ export function GameCanvas(props: GameCanvasProps) {
         mesh = createPotatoProjectileMesh();
       } else if (isMissile) {
         const mGroup = new THREE.Group();
-        const body = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.11, 0.11, 1.55, 8),
-          new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.35, metalness: 0.55 })
-        );
-        body.rotation.x = Math.PI / 2;
-        const nose = new THREE.Mesh(
-          new THREE.ConeGeometry(0.11, 0.42, 8),
-          new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.3, metalness: 0.4 })
-        );
-        nose.rotation.x = Math.PI / 2;
+        const body = new THREE.Mesh(missileBodyGeo, missileBodyMat);
+        const nose = new THREE.Mesh(missileNoseGeo, missileNoseMat);
         nose.position.z = 0.96;
-        const flame = new THREE.Mesh(
-          new THREE.ConeGeometry(0.14, 0.9, 8),
-          new THREE.MeshBasicMaterial({ color: 0xf59e0b })
-        );
-        flame.rotation.x = -Math.PI / 2;
+        const flame = new THREE.Mesh(missileFlameGeo, missileFlameMat);
         flame.position.z = -1.18;
         mGroup.add(body, nose, flame);
         mesh = mGroup;
       } else {
-        const tracerMesh = new THREE.Mesh(
-          tracerUnitGeo,
-          new THREE.MeshBasicMaterial({ color: tracerColor })
-        );
+        const tracerMesh = new THREE.Mesh(tracerUnitGeo, getTracerMat(tracerColor));
         tracerMesh.scale.set(tracerRad, tracerRad, tracerLen);
         mesh = tracerMesh;
       }
@@ -1346,7 +1412,7 @@ export function GameCanvas(props: GameCanvasProps) {
     }
 
     function handleInteract() {
-      const nearWb = Math.hypot(sim.x - WHITEBOX_POS.x, sim.z - WHITEBOX_POS.z) < 7.5;
+      const nearWb = Math.hypot(sim.x - WHITEBOX_POS.x, sim.z - WHITEBOX_POS.z) < 5.5;
       if (nearWb) {
         propsRef.current.onInteractWhitebox();
         return;
@@ -2566,30 +2632,35 @@ export function GameCanvas(props: GameCanvasProps) {
         }
       }
 
-      // Step Active Multi-Stage 3D Explosions
+      // Step Pooled Multi-Stage 3D Explosions (Zero runtime mesh/light allocations)
       for (let i = activeExplosions.length - 1; i >= 0; i--) {
         const ex = activeExplosions[i];
         ex.life += dt;
         const p = Math.min(1, ex.life / ex.maxLife);
         if (p >= 1) {
-          scene.remove(ex.group);
+          ex.group.visible = false;
+          explosionPool[ex.poolIdx].inUse = false;
           activeExplosions.splice(i, 1);
+          const lightStillUsed = activeExplosions.some((other) => other.lightIdx === ex.lightIdx);
+          if (!lightStillUsed) {
+            explosionLights[ex.lightIdx].intensity = 0;
+          }
           continue;
         }
         const easeOut = 1 - Math.pow(1 - p, 2.2);
-        const coreScale = Math.max(0.01, (1 - p * 1.4) * 1.4);
+        const coreScale = Math.max(0.01, (1 - p * 1.4) * 1.4) * ex.baseCoreR;
         ex.core.scale.setScalar(coreScale);
-        (ex.core.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 1 - p * 1.6);
+        ex.coreMat.opacity = Math.max(0, 1 - p * 1.6);
 
-        const fbScale = 0.7 + easeOut * 2.5;
+        const fbScale = (0.7 + easeOut * 2.5) * ex.baseFbR;
         ex.fireball.scale.setScalar(fbScale);
         ex.fireball.rotation.y += dt * 2.5;
-        (ex.fireball.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.88 * (1 - p));
+        ex.fireballMat.opacity = Math.max(0, 0.88 * (1 - p));
 
-        const ringScale = 0.6 + easeOut * 4.4;
-        ex.ring.scale.set(ringScale, ringScale, 1);
-        (ex.ring.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.82 * (1 - p));
-        ex.light.intensity = Math.max(0, 18 * (1 - p * 1.35));
+        const ringScale = (0.6 + easeOut * 4.4) * ex.baseRingR;
+        ex.ring.scale.set(ringScale, ringScale, ex.ring.scale.z);
+        ex.ringMat.opacity = Math.max(0, 0.82 * (1 - p));
+        explosionLights[ex.lightIdx].intensity = Math.max(0, ex.peakLightIntensity * (1 - p * 1.35));
       }
 
       // Step Dodgeable Evil Eyes Projectiles
@@ -2669,13 +2740,14 @@ export function GameCanvas(props: GameCanvasProps) {
         sim.fpvActive = false;
         sim.localSpecialReadyAt = 0;
         sim.localEvilEyeReadyAt = 0;
-        sim.flyoverAngle += dt * 0.14;
-        const r = 42;
-        const cx = 12 + Math.sin(sim.flyoverAngle) * r;
-        const cz = -16 + Math.cos(sim.flyoverAngle) * r;
-        camera.position.set(cx, groundHeightAt(cx, cz) + 17, cz);
-        // Pan across misty eastern forest & cabins — never spoil the hidden Whitebox cave!
-        camera.lookAt(18, groundHeightAt(18, -24) + 3.5, -24);
+        sim.flyoverAngle += dt * 0.11;
+        const a = sim.flyoverAngle + Math.PI * 0.92;
+        const r = 34;
+        const cx = 48 + Math.sin(a) * r;
+        const cz = -42 + Math.cos(a) * r;
+        camera.position.set(cx, groundHeightAt(cx, cz) + 12.5, cz);
+        // Frame Boulevard Abou Bakr Essedik & iconic Département d'Informatique / EEDIS / PAIISE facades
+        camera.lookAt(46, groundHeightAt(46, -40) + 2.6, -40);
         if (currentWeaponVm) currentWeaponVm.visible = false;
       } else if (phase === 'playing') {
         const selfPlayer = remotePlayersRef.current.find((p) => p.id === localPlayerId);
@@ -3254,7 +3326,7 @@ export function GameCanvas(props: GameCanvasProps) {
             z: Math.round(sim.z),
             yaw: sim.yaw,
             nearbyBlackbox: getNearbyBlackbox(),
-            nearWhitebox: Math.hypot(sim.x - WHITEBOX_POS.x, sim.z - WHITEBOX_POS.z) < 7.5,
+            nearWhitebox: Math.hypot(sim.x - WHITEBOX_POS.x, sim.z - WHITEBOX_POS.z) < 5.5,
             hitmarkerAt: sim.hitmarkerAt,
             adsZoom: sim.ads,
             scopeZoomStep: sim.scopeZoomStep,

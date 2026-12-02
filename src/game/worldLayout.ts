@@ -1,6 +1,6 @@
 export interface StructureSpec {
   id: string;
-  kind: 'house' | 'cave' | 'bunker' | 'ruin' | 'whitebox';
+  kind: 'house' | 'cave' | 'bunker' | 'ruin' | 'whitebox' | 'university';
   name: string;
   x: number;
   z: number;
@@ -30,14 +30,29 @@ export interface CoverPropSpec {
 }
 
 export const WORLD_PLAY_RADIUS = 138;
-// Concealed deep inside the Western Abyssal Cavern — hidden from spawn & open fields
-export const WHITEBOX_POS = { x: -112, z: -28 };
+
+// Djillali Liabès University — Computer Science & Mathematics Faculty (Sidi Bel Abbès) in NE forest clearing
+export const UNIVERSITY_POS = { x: 48, z: -35 };
+export const UNIVERSITY_BOUNDS = { minX: 12, maxX: 84, minZ: -58, maxZ: -12 };
+export const UNIVERSITY_BASE_Y = 0.85;
+
+// Whitebox Laptop Workstation hidden inside Laboratoire de Recherche EEDIS (East Research Bay)
+export const WHITEBOX_POS = { x: 70.2, z: -38.0 };
+
+export function isInsideUniversityClearZone(x: number, z: number, margin = 2): boolean {
+  return (
+    x >= UNIVERSITY_BOUNDS.minX - margin &&
+    x <= UNIVERSITY_BOUNDS.maxX + margin &&
+    z >= UNIVERSITY_BOUNDS.minZ - margin &&
+    z <= UNIVERSITY_BOUNDS.maxZ + margin
+  );
+}
 
 const FLATTENED_POCKETS: Array<{ x: number; z: number; innerR: number; outerR: number }> = [
-  { x: WHITEBOX_POS.x + 3, z: WHITEBOX_POS.z + 2, innerR: 13, outerR: 25 },
+  { x: -112 + 3, z: -28 + 2, innerR: 11, outerR: 22 },
   { x: 0, z: 16, innerR: 6, outerR: 15 },
   { x: -58, z: -56, innerR: 7.5, outerR: 16 },
-  { x: 64, z: -38, innerR: 8, outerR: 16.5 },
+  { x: 102, z: -34, innerR: 8, outerR: 16.5 },
   { x: -68, z: 46, innerR: 8, outerR: 16.5 },
   { x: 56, z: 62, innerR: 7.5, outerR: 16 },
   { x: -34, z: -12, innerR: 7, outerR: 15 },
@@ -76,11 +91,11 @@ export function groundHeightAt(x: number, z: number): number {
   const distFromCreek = Math.abs(x - creekCenterX);
   const ravineCut = -3.4 * Math.exp(-(distFromCreek * distFromCreek) / (2 * 11 * 11));
 
-  // Elevated mountain massif around the Western Secret Whitebox Cave (excluding entry canyon)
-  const dxWb = x - (WHITEBOX_POS.x - 4);
-  const dzWb = z - (WHITEBOX_POS.z - 2);
+  // Elevated mountain massif around the Western Gorge Cavern
+  const dxWb = x - (-112 - 4);
+  const dzWb = z - (-28 - 2);
   const distWbCore = Math.hypot(dxWb, dzWb);
-  const canyonOpening = Math.exp(-Math.pow((x - (WHITEBOX_POS.x + 7)) / 7, 2) - Math.pow((z - (WHITEBOX_POS.z + 11)) / 7, 2));
+  const canyonOpening = Math.exp(-Math.pow((x - (-112 + 7)) / 7, 2) - Math.pow((z - (-28 + 11)) / 7, 2));
   const mountainRing =
     Math.max(0, 1 - Math.abs(distWbCore - 22) / 14) * 6.4 * (1 - canyonOpening * 0.95);
 
@@ -99,6 +114,15 @@ export function groundHeightAt(x: number, z: number): number {
   const anchorHeight = broadWaves * 0.45 + ravineCut * 0.25;
   let h = anchorHeight + (rawH - anchorHeight) * flattenWeight;
 
+  // Flat landscaped campus plateau for Djillali Liabès University (with 14m transition skirt)
+  const dxUdl = Math.max(0, UNIVERSITY_BOUNDS.minX - x, x - UNIVERSITY_BOUNDS.maxX);
+  const dzUdl = Math.max(0, UNIVERSITY_BOUNDS.minZ - z, z - UNIVERSITY_BOUNDS.maxZ);
+  const dUdl = Math.hypot(dxUdl, dzUdl);
+  if (dUdl < 14) {
+    const udlBlend = 1 - smoothstep(0, 14, dUdl);
+    h = h * (1 - udlBlend) + UNIVERSITY_BASE_Y * udlBlend;
+  }
+
   // Perimeter ridge beyond play boundary, capped cleanly so terrain never domes overhead
   if (distFromCenter > WORLD_PLAY_RADIUS + 2) {
     const t = (distFromCenter - (WORLD_PLAY_RADIUS + 2)) / 24;
@@ -110,31 +134,43 @@ export function groundHeightAt(x: number, z: number): number {
 
 export const STRUCTURES: StructureSpec[] = [
   {
+    id: 'udl_cs_math_campus',
+    kind: 'university',
+    name: 'Djillali Liabes University — CS & Math Faculty',
+    x: UNIVERSITY_POS.x,
+    z: UNIVERSITY_POS.z,
+    yaw: 0,
+    width: 72,
+    depth: 46,
+    height: 6.2,
+  },
+  {
     id: 'whitebox_vault',
     kind: 'whitebox',
-    name: 'Abyssal Sanctuary Cave',
+    name: 'Laboratoire de Recherche EEDIS — Whitebox Laptop',
     x: WHITEBOX_POS.x,
     z: WHITEBOX_POS.z,
     yaw: 0,
-    width: 18,
-    depth: 18,
-    height: 7.5,
+    width: 17,
+    depth: 14,
+    height: 4.9,
   },
 
-  // 5 Old Forest Houses (hiding Blackboxes)
+  // 5 Forest Structures (4 houses + western gorge cave)
   { id: 'house_north_west', kind: 'house', name: 'Old Ranger Cabin', x: -58, z: -56, yaw: 0.4, width: 9, depth: 8, height: 4.8 },
-  { id: 'house_east_mill', kind: 'house', name: 'Abandoned Sawmill', x: 64, z: -38, yaw: -0.6, width: 10, depth: 8.5, height: 5.0 },
+  { id: 'house_east_mill', kind: 'house', name: 'Abandoned Sawmill', x: 102, z: -34, yaw: -0.6, width: 10, depth: 8.5, height: 5.0 },
   { id: 'house_south_west', kind: 'house', name: 'Forester Farmhouse', x: -68, z: 46, yaw: 0.9, width: 9.5, depth: 8, height: 4.8 },
   { id: 'house_south_east', kind: 'house', name: 'Timber Outpost', x: 56, z: 62, yaw: -0.35, width: 9, depth: 7.5, height: 4.6 },
   { id: 'house_central_west', kind: 'house', name: 'Broken Watchhouse', x: -34, z: -12, yaw: 0.15, width: 8, depth: 7, height: 4.5 },
 
-  // 4 Rock Caves
+  // 5 Rock Caves
+  { id: 'cave_abyssal', kind: 'cave', name: 'Abyssal Gorge Cave', x: -112, z: -28, yaw: 0.4, width: 12, depth: 12, height: 5.8 },
   { id: 'cave_nw', kind: 'cave', name: 'Basalt Cavern', x: -98, z: -82, yaw: 0.7, width: 11, depth: 11, height: 5.6 },
   { id: 'cave_ne', kind: 'cave', name: 'Echo Grotto', x: 96, z: -78, yaw: -0.8, width: 11, depth: 11, height: 5.6 },
   { id: 'cave_sw', kind: 'cave', name: 'Moss Hollow Cave', x: -94, z: 88, yaw: 2.3, width: 11, depth: 11, height: 5.5 },
   { id: 'cave_se', kind: 'cave', name: 'Ironstone Cave', x: 98, z: 84, yaw: -2.4, width: 11, depth: 11, height: 5.5 },
 
-  // 5 Concrete Bunkers & Stone Ruins
+  // Concrete Bunkers & Stone Ruins
   { id: 'bunker_mid_east', kind: 'bunker', name: 'Relay Bunker Alpha', x: 38, z: 12, yaw: -0.5, width: 8, depth: 8, height: 3.6 },
   { id: 'bunker_south', kind: 'bunker', name: 'Signal Bunker Bravo', x: 4, z: 78, yaw: 0.0, width: 8.5, depth: 7.5, height: 3.6 },
   { id: 'ruin_north', kind: 'ruin', name: 'Stone Watchtower', x: -30, z: -78, yaw: 0.25, width: 7, depth: 7, height: 9.5 },
@@ -150,22 +186,24 @@ export const SUPPLY_STATIONS: Array<{
 }> = [
   { id: 'camp_1', type: 'campfire', x: -8, z: 8 },
   { id: 'camp_2', type: 'campfire', x: -45, z: -26 },
-  { id: 'camp_3', type: 'campfire', x: 48, z: -10 },
+  { id: 'camp_3', type: 'campfire', x: 48, z: -4 },
   { id: 'camp_4', type: 'campfire', x: 8, z: 54 },
 ];
 
 export const SUPPLY_DROP_NODES: Array<{ x: number; z: number }> = [
-  { x: 14, z: -16 },
+  { x: 4, z: -12 },
   { x: -16, z: 18 },
   { x: 34, z: 18 },
   { x: 2, z: -74 },
   { x: -52, z: -48 },
-  { x: 58, z: -32 },
+  { x: 94, z: -30 },
   { x: -62, z: 48 },
   { x: 52, z: 58 },
   { x: -28, z: -38 },
-  { x: 28, z: -44 },
-  { x: 74, z: -6 },
+  { x: 44, z: -53 }, // UDL Boulevard Abou Bakr Essedik
+  { x: 38, z: -24 }, // UDL Landscaped Courtyard
+  { x: 78, z: -36 }, // UDL Rue Hayane Ibn Qais
+  { x: 74, z: -4 },
   { x: -76, z: -4 },
   { x: 16, z: 72 },
   { x: -24, z: 76 },
@@ -185,7 +223,7 @@ export function pickRandomSupplyNode(
   occupied: Array<{ x: number; z: number }>
 ): { x: number; z: number } {
   const candidates = SUPPLY_DROP_NODES.filter(
-    (node) => !occupied.some((o) => Math.hypot(o.x - node.x, o.z - node.z) < 4)
+    (node) => !occupied.some((o) => Math.hypot(o.x - node.x, o.z - node.z) < 6)
   );
   const pool = candidates.length > 0 ? candidates : SUPPLY_DROP_NODES;
   return pool[Math.floor(Math.random() * pool.length)];
@@ -195,7 +233,7 @@ export const SPAWN_POINTS: Array<{ x: number; z: number; yaw: number }> = [
   { x: 0, z: 16, yaw: 0.45 },
   { x: 22, z: 32, yaw: -0.6 },
   { x: -18, z: 34, yaw: 0.5 },
-  { x: 28, z: -22, yaw: -0.8 },
+  { x: 2, z: -24, yaw: -1.1 },
   { x: -12, z: -34, yaw: 1.2 },
   { x: 18, z: 52, yaw: -0.25 },
   { x: -20, z: 56, yaw: 0.3 },
@@ -213,18 +251,20 @@ export function getEnvironmentCoverSpecs(): CoverPropSpec[] {
     const x = Math.cos(a) * r;
     const z = Math.sin(a) * r;
 
-    // Keep clear of spawn clearings, supply stations, and all structure interiors/entries
-    let blocked = false;
-    for (const sp of SPAWN_POINTS) {
-      if (Math.hypot(x - sp.x, z - sp.z) < 8) {
-        blocked = true;
-        break;
+    // Keep clear of Djillali Liabès University plateau, spawn clearings, supply stations, and structures
+    let blocked = isInsideUniversityClearZone(x, z, 3);
+    if (!blocked) {
+      for (const sp of SPAWN_POINTS) {
+        if (Math.hypot(x - sp.x, z - sp.z) < 8) {
+          blocked = true;
+          break;
+        }
       }
     }
     if (!blocked) {
       for (const s of STRUCTURES) {
-        const safeR = s.kind === 'whitebox' ? 16 : 11;
-        if (Math.hypot(x - s.x, z - s.z) < safeR) {
+        if (s.kind === 'university' || s.kind === 'whitebox') continue;
+        if (Math.hypot(x - s.x, z - s.z) < 11) {
           blocked = true;
           break;
         }
@@ -271,30 +311,72 @@ export function getEnvironmentCoverSpecs(): CoverPropSpec[] {
   return props;
 }
 
-// Generate wall colliders for structures, secret Whitebox cavern walls, and tactical boulders
+// Generate wall colliders for Djillali Liabès University, EEDIS Lab, houses, caves, and tactical boulders
 export function getStructureColliders(): ColliderBox[] {
   const boxes: ColliderBox[] = [];
   for (const s of STRUCTURES) {
     const h = groundHeightAt(s.x, s.z);
-    if (s.kind === 'whitebox') {
-      // Inner Whitebox monolith plinth
+    if (s.kind === 'university') {
+      const uY = UNIVERSITY_BASE_Y;
+      // 1. North Boulevard Perimeter Fence (z = -57) with 3 wide pedestrian/vehicle gates
+      boxes.push({ minX: 14, maxX: 23.5, minZ: -57.35, maxZ: -56.65, maxY: uY + 2.4 });
+      boxes.push({ minX: 28.5, maxX: 41.5, minZ: -57.35, maxZ: -56.65, maxY: uY + 2.4 });
+      boxes.push({ minX: 48.5, maxX: 63.0, minZ: -57.35, maxZ: -56.65, maxY: uY + 2.4 });
+      boxes.push({ minX: 69.0, maxX: 82.0, minZ: -57.35, maxZ: -56.65, maxY: uY + 2.4 });
+
+      // 2. Département d'Informatique (x: [34, 54], z: [-45, -31])
+      // North wall with wide 3.6m central marble portico doorway [43.2, 46.8]
+      boxes.push({ minX: 34.0, maxX: 43.2, minZ: -45.4, maxZ: -44.7, maxY: uY + 5.6 });
+      boxes.push({ minX: 46.8, maxX: 54.0, minZ: -45.4, maxZ: -44.7, maxY: uY + 5.6 });
+      // South wall with 3.5m courtyard exit doorway [42.5, 46.0]
+      boxes.push({ minX: 34.0, maxX: 42.5, minZ: -31.3, maxZ: -30.7, maxY: uY + 5.6 });
+      boxes.push({ minX: 46.0, maxX: 54.0, minZ: -31.3, maxZ: -30.7, maxY: uY + 5.6 });
+      // West wall with 3.5m passage to Courtyard/PAIISE [-40.0, -36.5]
+      boxes.push({ minX: 34.0, maxX: 34.6, minZ: -45.0, maxZ: -40.0, maxY: uY + 5.6 });
+      boxes.push({ minX: 34.0, maxX: 34.6, minZ: -36.5, maxZ: -31.0, maxY: uY + 5.6 });
+      // East wall with 3.5m covered corridor passage toward EEDIS Lab [-40.0, -36.5]
+      boxes.push({ minX: 53.4, maxX: 54.0, minZ: -45.0, maxZ: -40.0, maxY: uY + 5.6 });
+      boxes.push({ minX: 53.4, maxX: 54.0, minZ: -36.5, maxZ: -31.0, maxY: uY + 5.6 });
+      // Portico blue front pillar (x=45, z=-47.6)
+      boxes.push({ minX: 44.65, maxX: 45.35, minZ: -47.95, maxZ: -47.25, maxY: uY + 4.4 });
+
+      // 3. West Pavilion & PAIISE Café (x: [19, 31], z: [-44, -27])
+      // North & South café walls
+      boxes.push({ minX: 19.0, maxX: 31.0, minZ: -44.3, maxZ: -43.7, maxY: uY + 4.8 });
+      boxes.push({ minX: 19.0, maxX: 23.2, minZ: -27.3, maxZ: -26.7, maxY: uY + 4.8 });
+      boxes.push({ minX: 26.8, maxX: 31.0, minZ: -27.3, maxZ: -26.7, maxY: uY + 4.8 });
+      // West wall with open access gate [-38.0, -34.5]
+      boxes.push({ minX: 19.0, maxX: 19.6, minZ: -44.0, maxZ: -38.0, maxY: uY + 4.8 });
+      boxes.push({ minX: 19.0, maxX: 19.6, minZ: -34.5, maxZ: -27.0, maxY: uY + 4.8 });
+      // East wall facing courtyard with wide double doorway [-37.5, -34.0]
+      boxes.push({ minX: 30.4, maxX: 31.0, minZ: -44.0, maxZ: -37.5, maxY: uY + 4.8 });
+      boxes.push({ minX: 30.4, maxX: 31.0, minZ: -34.0, maxZ: -27.0, maxY: uY + 4.8 });
+
+      // 4. South 2-Story Classroom Backdrop Wing (x: [20, 48], z: [-18, -14])
+      boxes.push({ minX: 20.0, maxX: 32.0, minZ: -17.8, maxZ: -14.2, maxY: uY + 6.8 });
+      boxes.push({ minX: 36.0, maxX: 48.0, minZ: -17.8, maxZ: -14.2, maxY: uY + 6.8 });
+
+      // 5. Laboratoire de Recherche EEDIS (x: [57, 74], z: [-45, -31])
+      // North wall with 4m Boulevard entrance [63.5, 67.5]
+      boxes.push({ minX: 57.0, maxX: 63.5, minZ: -45.4, maxZ: -44.7, maxY: uY + 4.9 });
+      boxes.push({ minX: 67.5, maxX: 74.0, minZ: -45.4, maxZ: -44.7, maxY: uY + 4.9 });
+      // South wall with 4m Amphitheater doorway [63.5, 67.5]
+      boxes.push({ minX: 57.0, maxX: 63.5, minZ: -31.3, maxZ: -30.7, maxY: uY + 4.9 });
+      boxes.push({ minX: 67.5, maxX: 74.0, minZ: -31.3, maxZ: -30.7, maxY: uY + 4.9 });
+      // West wall with 3.5m CS-to-EEDIS bridge doorway [-40.0, -36.5]
+      boxes.push({ minX: 57.0, maxX: 57.6, minZ: -45.0, maxZ: -40.0, maxY: uY + 4.9 });
+      boxes.push({ minX: 57.0, maxX: 57.6, minZ: -36.5, maxZ: -31.0, maxY: uY + 4.9 });
+      // East wall facing Rue Hayane Ibn Qais
+      boxes.push({ minX: 73.4, maxX: 74.0, minZ: -45.0, maxZ: -31.0, maxY: uY + 4.9 });
+    } else if (s.kind === 'whitebox') {
+      // Compact Research Workstation Desk holding the Whitebox Laptop inside EEDIS Lab
       boxes.push({
-        minX: s.x - 2.3,
-        maxX: s.x + 2.3,
-        minZ: s.z - 2.3,
-        maxZ: s.z + 2.3,
-        maxY: h + 6.5,
+        minX: WHITEBOX_POS.x - 0.75,
+        maxX: WHITEBOX_POS.x + 0.75,
+        minZ: WHITEBOX_POS.z - 0.9,
+        maxZ: WHITEBOX_POS.z + 0.9,
+        maxY: h + 1.4,
       });
-      // L-shaped rocky cave walls concealing WHITEBOX_POS (-112, -28)
-      // Entry is strictly through a 4.0m south-east cleft at x: [-107.5, -103.5], z: -20.5
-      // North wall
-      boxes.push({ minX: s.x - 9.0, maxX: s.x + 11.5, minZ: s.z - 9.5, maxZ: s.z - 6.2, maxY: h + 8.5 });
-      // West wall
-      boxes.push({ minX: s.x - 9.0, maxX: s.x - 5.8, minZ: s.z - 6.2, maxZ: s.z + 8.8, maxY: h + 8.5 });
-      // South wall (stops at x = -107.5 to leave the 4m SE canyon gap!)
-      boxes.push({ minX: s.x - 9.0, maxX: s.x + 4.5, minZ: s.z + 5.8, maxZ: s.z + 9.0, maxY: h + 8.5 });
-      // East wall screen (blocks straight-on view from eastern forest; terminates at z + 3.2)
-      boxes.push({ minX: s.x + 8.5, maxX: s.x + 11.5, minZ: s.z - 6.2, maxZ: s.z + 3.2, maxY: h + 8.5 });
     } else if (s.kind === 'house' || s.kind === 'bunker') {
       const hw = s.width * 0.5;
       const hd = s.depth * 0.5;

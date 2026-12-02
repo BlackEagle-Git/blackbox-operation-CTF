@@ -43,12 +43,12 @@ export const BLACKBOX_CHALLENGES: BlackboxChallengePublic[] = [
   boxAt(
     2,
     'BLACKBOX-02',
-    'Abandoned Sawmill (Rear Storage)',
+    'Abandoned Sawmill (East Mill Storage)',
     'Stream Cipher // Bad LCG PRG',
     'A flawed 16-bit LCG generates the XOR keystream. Use the known prefix "BBX02{" to recover the internal state and decrypt the rest.',
     `rule: s_{n+1} = (25173 * s_n + 13849) % 65536; keystream[n] = (s_{n+1} >> 8) & 0xff\nknown_prefix = "BBX02{"\nct_hex = "7986c9f0f1f84f3f1121a5f6f1750362815c4ed7af15f171b388"`,
-    67.4,
-    -41.0,
+    105.4,
+    -37.0,
     0.45,
     'house'
   ),
@@ -103,14 +103,14 @@ export const BLACKBOX_CHALLENGES: BlackboxChallengePublic[] = [
   boxAt(
     7,
     'BLACKBOX-07',
-    'Broken Watchhouse (Shadowed Nook)',
+    'UDL Dept. of Informatics Hall (Djillali Liabes Univ.)',
     'XOR // Single-Byte Key',
     'Every byte of the secret key was XORed with a constant single byte. Brute-force all 256 byte values.',
     `ct_hex = "1818026a6d210913141d161f0518030e1f05021508056f1b27"`,
-    -36.8,
-    -14.2,
-    0.45,
-    'house'
+    40.5,
+    -36.5,
+    0.55,
+    'university'
   ),
   boxAt(
     8,
@@ -139,14 +139,14 @@ export const BLACKBOX_CHALLENGES: BlackboxChallengePublic[] = [
   boxAt(
     10,
     'BLACKBOX-10',
-    'Relay Bunker Alpha (Interior Wall)',
+    'UDL Landscaped Courtyard Garden',
     'RSA // Prime Square Modulus',
     'Keygen malfunction reused p = q so n = p^2. Compute p = isqrt(n) and phi(n) = p*(p-1) to decrypt.',
     `n = 1942668892225729070919461906823518906859680211928273566191902220904533190318862554961  (note: n = p^2)\ne = 65537\nc = 36426560705586453923392335654991091314085408037672307396282900561494712269382469408`,
-    40.8,
-    9.5,
+    42.0,
+    -23.5,
     0.45,
-    'bunker'
+    'university'
   ),
   boxAt(
     11,
@@ -175,14 +175,14 @@ export const BLACKBOX_CHALLENGES: BlackboxChallengePublic[] = [
   boxAt(
     13,
     'BLACKBOX-13',
-    'Granite Archway (East Pillar)',
+    'UDL PAIISE Cafe Pavilion (West Wing)',
     'Block Cipher // ECB Block Oracle',
     'Deterministic 4-byte ECB blocks leak plaintext blocks directly via the captured oracle table.',
     `4-byte ECB blocks:\nct_blocks = [9207c6da, f9f57072, e69e7af1, 36dcea8e, 95ba7f82, 565b9663]\nknown_block_table:\n3{EC -> f9f57072\nATS} -> 565b9663\nBBX1 -> 9207c6da\nB_BL -> e69e7af1\nOCK_ -> 36dcea8e\nREPE -> 95ba7f82`,
-    87.8,
-    9.2,
-    0.45,
-    'ruin'
+    24.5,
+    -35.5,
+    0.55,
+    'university'
   ),
   boxAt(
     14,
@@ -199,14 +199,14 @@ export const BLACKBOX_CHALLENGES: BlackboxChallengePublic[] = [
   boxAt(
     15,
     'BLACKBOX-15',
-    'North Pine Hollow (Hidden Rocks)',
+    'UDL Radial Fan Amphitheater',
     'RSA // Shared Prime Batch GCD',
     'Moduli n1 and n2 accidentally share a prime factor p. Compute gcd(n1, n2) to break n1.',
     `n1 = 115792089237316195423570985008688090084005377101974025653534352727927079871399\nn2 = 115792089237316195423570985008688354714115919443556414923772311050896168551881\ne = 65537\nc1 = 62137946306407496453199714235220172973936582318224415265739222352468035203123`,
-    28.5,
-    -64.0,
+    65.5,
+    -22.5,
     0.45,
-    'rock'
+    'university'
   ),
   boxAt(
     16,
@@ -235,14 +235,14 @@ export const BLACKBOX_CHALLENGES: BlackboxChallengePublic[] = [
   boxAt(
     18,
     'BLACKBOX-18',
-    'West Ravine Boulder (Crevice)',
+    'UDL EEDIS Research Lab (West Workstation)',
     'Stream Cipher // CTR Nonce Reuse',
     'AES-CTR style stream reused the same nonce/counter for two messages. XOR c1, c2, and known_msg1 to reveal the key.',
     `known_msg1 = "BLACKBOX_CTR_DUMMY_MSG_1"\nc1_hex = "1f36c3b380b1efae5c8c44bde48d5c71834e987c0f8f7a6c"\nc2_hex = "1f38dac1f388e3a251905ea0f58a4c639c529262198c58"`,
-    -112.0,
-    36.0,
-    0.45,
-    'rock'
+    60.5,
+    -38.0,
+    0.55,
+    'university'
   ),
   boxAt(
     19,

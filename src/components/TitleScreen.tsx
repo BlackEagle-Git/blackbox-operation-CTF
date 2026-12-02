@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Shield, Trash2, Trophy, UserCheck, Volume2, VolumeX } from 'lucide-react';
+import { Download, Shield, Smartphone, Trash2, Trophy, UserCheck, Volume2, VolumeX, X } from 'lucide-react';
+import { usePWAInstall } from '../hooks/usePWAInstall.ts';
 import {
   abbreviatePlayerName,
   ADMIN_VEHICLES,
@@ -106,6 +107,8 @@ export function TitleScreen({
   const [verifyingAdmin, setVerifyingAdmin] = useState(false);
   const [confirmingReset, setConfirmingReset] = useState(false);
   const [resettingHall, setResettingHall] = useState(false);
+  const [pwaDismissed, setPwaDismissed] = useState(false);
+  const { canPromptInstall, isInstalled, isIOS, promptInstall } = usePWAInstall();
 
   const isTypingAdmin = profile.fullName.trim().toLowerCase() === 'admin';
   const abbreviatedPreview = profile.isAdmin
@@ -163,10 +166,10 @@ export function TitleScreen({
     <div className="fixed inset-0 z-20 flex flex-col justify-between p-3.5 sm:p-5 md:p-8 pointer-events-none overflow-y-auto">
       {/* Top Row: Bespoke SVG Emblem Lockup + Sound & Account */}
       <div className="flex items-center justify-between gap-2 sm:gap-4">
-        <div className="pointer-events-auto shrink-0">
+        <div className="pointer-events-auto shrink-0 flex items-center gap-2.5 bg-[#0b1018]/80 border border-white/10 px-2.5 py-1.5 rounded">
           <svg
-            viewBox="0 0 420 74"
-            className="w-[180px] sm:w-[280px] md:w-[400px] h-auto drop-shadow-[0_4px_16px_rgba(0,0,0,0.8)]"
+            viewBox="0 0 285 74"
+            className="w-[155px] sm:w-[215px] md:w-[255px] h-auto"
             aria-label="Blackbox Operation"
           >
             <rect x="2" y="8" width="52" height="52" rx="4" fill="#111827" stroke="#f59e0b" strokeWidth="2.5" />
@@ -196,6 +199,12 @@ export function TitleScreen({
               OPERATION
             </text>
           </svg>
+          <span
+            data-testid="version-badge"
+            className="hidden sm:inline-flex items-center px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/60 font-mono-tabular text-[11px] font-bold tracking-wider text-amber-300"
+          >
+            v1.1.0
+          </span>
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto shrink-0">
@@ -235,13 +244,58 @@ export function TitleScreen({
         {/* Deployment Card (Cryzen.io sharp tactical style) */}
         <div className="cryzen-panel pointer-events-auto w-full max-w-[410px] rounded p-5 space-y-4">
           <div className="flex items-center justify-between border-b border-white/10 pb-3">
-            <h2 className="font-display text-lg font-bold tracking-wide text-white">
-              Operative Deployment
-            </h2>
+            <div className="flex items-center gap-2">
+              <h2 className="font-display text-lg font-bold tracking-wide text-white">
+                Operative Deployment
+              </h2>
+              <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-400/40 font-mono-tabular text-[10px] font-bold text-amber-300">
+                v1.1.0
+              </span>
+            </div>
             <span className="font-mono-tabular text-xs text-amber-400">
               {abbreviatedPreview}
             </span>
           </div>
+
+          {!isInstalled && !pwaDismissed && (
+            <div
+              data-testid="pwa-install-banner"
+              className="bg-[#090c11] border border-sky-500/45 rounded p-2.5 flex items-start justify-between gap-2.5"
+            >
+              <div className="flex items-start gap-2 min-w-0">
+                <Smartphone className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
+                <div className="text-[11px] leading-snug text-slate-200">
+                  <div className="font-semibold text-sky-300">
+                    Install App (Smooth Standalone Mode)
+                  </div>
+                  <p className="text-slate-400 mt-0.5">
+                    {isIOS
+                      ? 'Tap Share → "Add to Home Screen" before deploying to avoid browser & extension lag.'
+                      : 'Install Blackbox Operation before deploying for dedicated standalone WebGL performance without browser extension lag.'}
+                  </p>
+                  {canPromptInstall && (
+                    <button
+                      type="button"
+                      data-testid="pwa-install-btn"
+                      onClick={() => { void promptInstall(); }}
+                      className="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-[11px] transition-colors"
+                    >
+                      <Download className="w-3 h-3" />
+                      <span>Install App</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Dismiss install tip"
+                onClick={() => setPwaDismissed(true)}
+                className="text-slate-500 hover:text-slate-200 p-0.5 shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
 
           <div className="space-y-1.5">
             <label htmlFor="full-name-input" className="block text-xs font-medium text-slate-300">
@@ -475,7 +529,7 @@ export function TitleScreen({
           </div>
           {highScores.length === 0 ? (
             <p className="text-xs text-slate-400 py-4 text-center">
-              No Whitebox victories recorded yet. Be the first Prince of the Game.
+              No Whitebox Laptop victories recorded yet. Be the first Prince of the Game.
             </p>
           ) : (
             <div className="space-y-1.5 max-h-[210px] overflow-y-auto">
@@ -500,8 +554,10 @@ export function TitleScreen({
       </div>
 
       {/* Single flat control-hint line in bottom safe margin */}
-      <div className="text-center text-xs text-slate-300/90 hud-text-stroke tracking-wide">
-        WASD Move · Mouse Aim &amp; Fire · RMB Scope · 1–8 Weapons · G Country Special · E Inspect Box
+      <div className="flex justify-center">
+        <div className="bg-[#0b1018]/80 border border-white/10 px-3.5 py-1 rounded text-center text-xs text-slate-200 tracking-wide">
+          WASD Move · Mouse Aim &amp; Fire · RMB Scope · 1–8 Weapons · G Country Special · E Inspect Box
+        </div>
       </div>
     </div>
   );

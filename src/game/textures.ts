@@ -70,35 +70,37 @@ function smoothNoise2d(x: number, y: number, period: number, seed: number): numb
 
 export function createSkyDomeTexture(): THREE.CanvasTexture {
   const [canvas, ctx] = createCanvas(1024, 512);
-  // Smooth alpine dusk sky matched cleanly to horizon fog (#233443) at equator (y=256)
+  // Crisp Mediterranean daylight sky matched cleanly to horizon fog (#9ab8cf) at equator (y=256)
   const grad = ctx.createLinearGradient(0, 0, 0, 512);
-  grad.addColorStop(0.0, '#0a121d');
-  grad.addColorStop(0.26, '#132131');
-  grad.addColorStop(0.44, '#1e3244');
-  grad.addColorStop(0.5, '#273c4d');
-  grad.addColorStop(0.56, '#233443');
-  grad.addColorStop(1.0, '#16222c');
+  grad.addColorStop(0.0, '#1e5aa3');
+  grad.addColorStop(0.24, '#367ec9');
+  grad.addColorStop(0.42, '#62a8e5');
+  grad.addColorStop(0.49, '#8cbce0');
+  grad.addColorStop(0.55, '#9ab8cf');
+  grad.addColorStop(1.0, '#6e8ea8');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 1024, 512);
 
-  // Subtle low-angle golden sun bloom near horizon (y=236)
-  const sunGrad = ctx.createRadialGradient(735, 236, 4, 735, 236, 210);
-  sunGrad.addColorStop(0.0, 'rgba(255, 238, 198, 0.55)');
-  sunGrad.addColorStop(0.18, 'rgba(240, 182, 106, 0.24)');
-  sunGrad.addColorStop(0.55, 'rgba(180, 128, 82, 0.08)');
-  sunGrad.addColorStop(1.0, 'rgba(35, 52, 67, 0)');
+  // Bright warm afternoon sun & atmospheric halo
+  const sunGrad = ctx.createRadialGradient(735, 198, 6, 735, 198, 220);
+  sunGrad.addColorStop(0.0, 'rgba(255, 252, 232, 0.96)');
+  sunGrad.addColorStop(0.08, 'rgba(255, 240, 196, 0.72)');
+  sunGrad.addColorStop(0.28, 'rgba(253, 218, 152, 0.28)');
+  sunGrad.addColorStop(0.65, 'rgba(186, 215, 240, 0.08)');
+  sunGrad.addColorStop(1.0, 'rgba(154, 184, 207, 0)');
   ctx.fillStyle = sunGrad;
   ctx.fillRect(0, 0, 1024, 512);
 
-  // Soft high-altitude wispy cloud layers
-  for (let i = 0; i < 36; i++) {
+  // Soft sunlit cumulus / cirrus cloud wisps
+  for (let i = 0; i < 40; i++) {
     const cx = hash2d(i, 3) * 1024;
-    const cy = 95 + hash2d(i, 9) * 125;
-    const rw = 95 + hash2d(i, 14) * 170;
-    const rh = 10 + hash2d(i, 21) * 18;
+    const cy = 78 + hash2d(i, 9) * 135;
+    const rw = 85 + hash2d(i, 14) * 165;
+    const rh = 12 + hash2d(i, 21) * 20;
     const cg = ctx.createRadialGradient(cx, cy, 4, cx, cy, rw);
-    cg.addColorStop(0, 'rgba(195, 210, 228, 0.08)');
-    cg.addColorStop(1, 'rgba(195, 210, 228, 0)');
+    cg.addColorStop(0, 'rgba(255, 255, 255, 0.24)');
+    cg.addColorStop(0.55, 'rgba(242, 248, 255, 0.1)');
+    cg.addColorStop(1, 'rgba(242, 248, 255, 0)');
     ctx.save();
     ctx.translate(cx, cy);
     ctx.scale(1, rh / rw);
@@ -108,13 +110,13 @@ export function createSkyDomeTexture(): THREE.CanvasTexture {
     ctx.restore();
   }
 
-  // Gentle distant horizon mountain silhouette right at equator (y=252..262)
-  ctx.fillStyle = '#20313f';
+  // Distant atmospheric blue-green Atlas ridge silhouette along horizon
+  ctx.fillStyle = '#7d9db8';
   ctx.beginPath();
-  ctx.moveTo(0, 266);
+  ctx.moveTo(0, 268);
   for (let x = 0; x <= 1024; x += 16) {
-    const ridge = Math.sin(x * 0.018) * 5 + Math.cos(x * 0.043) * 4;
-    ctx.lineTo(x, 255 - Math.abs(ridge));
+    const ridge = Math.sin(x * 0.018) * 6 + Math.cos(x * 0.043) * 4;
+    ctx.lineTo(x, 254 - Math.abs(ridge));
   }
   ctx.lineTo(1024, 300);
   ctx.lineTo(0, 300);
@@ -147,11 +149,11 @@ export function createForestGroundTextures(maxAnisotropy: number) {
 
       heights[y * size + x] = val * 0.8 + micro * 0.2;
 
-      // Natural organic forest moss, pine duff & damp earth blend
-      const earthMix = Math.max(0, Math.min(1, (0.44 - val) * 3.2));
-      const r = 28 + val * 22 + earthMix * 16 + micro * 7;
-      const g = 46 + val * 30 - earthMix * 14 + micro * 8;
-      const b = 22 + val * 14 + micro * 5;
+      // Sunlit organic forest moss, warm soil & Mediterranean pine needle blend
+      const earthMix = Math.max(0, Math.min(1, (0.44 - val) * 3.0));
+      const r = 46 + val * 34 + earthMix * 26 + micro * 8;
+      const g = 74 + val * 44 - earthMix * 16 + micro * 10;
+      const b = 32 + val * 20 + micro * 6;
 
       const idx = (y * size + x) * 4;
       albedoImg.data[idx] = Math.min(255, Math.round(r));
@@ -159,7 +161,7 @@ export function createForestGroundTextures(maxAnisotropy: number) {
       albedoImg.data[idx + 2] = Math.min(255, Math.round(b));
       albedoImg.data[idx + 3] = 255;
 
-      const rough = Math.round(200 + micro * 50);
+      const rough = Math.round(196 + micro * 50);
       roughImg.data[idx] = rough;
       roughImg.data[idx + 1] = rough;
       roughImg.data[idx + 2] = rough;
@@ -175,7 +177,7 @@ export function createForestGroundTextures(maxAnisotropy: number) {
     const px = hash2d(i, 11) * size;
     const py = hash2d(i, 29) * size;
     const ang = hash2d(i, 47) * Math.PI * 2;
-    ctx.strokeStyle = i % 3 === 0 ? 'rgba(62, 46, 28, 0.38)' : 'rgba(24, 48, 22, 0.36)';
+    ctx.strokeStyle = i % 3 === 0 ? 'rgba(92, 68, 42, 0.36)' : 'rgba(34, 68, 28, 0.34)';
     ctx.beginPath();
     ctx.moveTo(px, py);
     ctx.lineTo(px + Math.cos(ang) * 5, py + Math.sin(ang) * 5);
@@ -626,4 +628,291 @@ export function getWeaponSurfaceTextures(maxAnisotropy = 4) {
 
   weaponTexBundle = { gunmetalMap, walnutMap, railBump };
   return weaponTexBundle;
+}
+
+export interface UniversityTexturePack {
+  ochreWallMap: THREE.CanvasTexture;
+  creamWallMap: THREE.CanvasTexture;
+  stuccoBump: THREE.CanvasTexture;
+  breezeBlockMap: THREE.CanvasTexture;
+  courtyardTileMap: THREE.CanvasTexture;
+  labTileMap: THREE.CanvasTexture;
+  asphaltRoadMap: THREE.CanvasTexture;
+  curbStripMap: THREE.CanvasTexture;
+  signInformaticsMap: THREE.CanvasTexture;
+  signEedisMap: THREE.CanvasTexture;
+  signPaiiseMap: THREE.CanvasTexture;
+  whiteboardMap: THREE.CanvasTexture;
+  laptopScreenMap: THREE.CanvasTexture;
+}
+
+let cachedUdlPack: UniversityTexturePack | null = null;
+
+export function createUniversityTexturePack(maxAnisotropy = 4): UniversityTexturePack {
+  if (cachedUdlPack) return cachedUdlPack;
+
+  // 1. Mustard-ochre exterior stucco (Département d'Informatique) + subtle bump
+  const [ochreCanvas, oCtx] = createCanvas(256, 256);
+  const [bumpCanvas, bCtx] = createCanvas(256, 256);
+  oCtx.fillStyle = '#d6b265';
+  oCtx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 900; i++) {
+    const px = hash2d(i, 7) * 256;
+    const py = hash2d(i, 19) * 256;
+    const sz = 2 + (i % 5);
+    oCtx.fillStyle = i % 2 === 0 ? 'rgba(229, 198, 126, 0.25)' : 'rgba(176, 138, 66, 0.2)';
+    oCtx.fillRect(px, py, sz, sz);
+    const bv = i % 2 === 0 ? 175 : 95;
+    bCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
+    bCtx.fillRect(px, py, sz, sz);
+  }
+  const ochreWallMap = new THREE.CanvasTexture(ochreCanvas);
+  ochreWallMap.colorSpace = THREE.SRGBColorSpace;
+  ochreWallMap.wrapS = ochreWallMap.wrapT = THREE.RepeatWrapping;
+  ochreWallMap.repeat.set(3, 1.5);
+  ochreWallMap.anisotropy = maxAnisotropy;
+
+  const stuccoBump = new THREE.CanvasTexture(bumpCanvas);
+  stuccoBump.wrapS = stuccoBump.wrapT = THREE.RepeatWrapping;
+  stuccoBump.repeat.set(4, 2);
+  stuccoBump.anisotropy = maxAnisotropy;
+
+  // 2. Cream pebble-dash stucco (PAIISE Café & South 2-story classroom wing)
+  const [creamCanvas, cCtx] = createCanvas(256, 256);
+  cCtx.fillStyle = '#dfd3b8';
+  cCtx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 1100; i++) {
+    const px = hash2d(i, 41) * 256;
+    const py = hash2d(i, 83) * 256;
+    cCtx.fillStyle = i % 2 === 0 ? 'rgba(247, 240, 224, 0.35)' : 'rgba(172, 158, 132, 0.28)';
+    cCtx.fillRect(px, py, 2 + (i % 3), 2 + (i % 3));
+  }
+  const creamWallMap = new THREE.CanvasTexture(creamCanvas);
+  creamWallMap.colorSpace = THREE.SRGBColorSpace;
+  creamWallMap.wrapS = creamWallMap.wrapT = THREE.RepeatWrapping;
+  creamWallMap.repeat.set(3, 2);
+  creamWallMap.anisotropy = maxAnisotropy;
+
+  // 3. Perforated Moucharabieh Concrete Breeze-Block Wall
+  const [bzCanvas, bzCtx] = createCanvas(256, 256);
+  bzCtx.fillStyle = '#d8cfb9';
+  bzCtx.fillRect(0, 0, 256, 256);
+  for (let row = 0; row < 8; row++) {
+    for (let col = 0; col < 8; col++) {
+      const bx = col * 32;
+      const by = row * 32;
+      bzCtx.strokeStyle = '#b4a98f';
+      bzCtx.lineWidth = 2;
+      bzCtx.strokeRect(bx + 1, by + 1, 30, 30);
+      bzCtx.fillStyle = '#31373d';
+      bzCtx.fillRect(bx + 7, by + 7, 18, 18);
+      bzCtx.fillStyle = '#d8cfb9';
+      bzCtx.fillRect(bx + 13, by + 13, 6, 6);
+    }
+  }
+  const breezeBlockMap = new THREE.CanvasTexture(bzCanvas);
+  breezeBlockMap.colorSpace = THREE.SRGBColorSpace;
+  breezeBlockMap.wrapS = breezeBlockMap.wrapT = THREE.RepeatWrapping;
+  breezeBlockMap.repeat.set(5, 2);
+  breezeBlockMap.anisotropy = maxAnisotropy;
+
+  // 4. Sandstone / Terracotta Courtyard Walkway Paving Tiles
+  const [ctCanvas, ctCtx] = createCanvas(256, 256);
+  ctCtx.fillStyle = '#d2c2a3';
+  ctCtx.fillRect(0, 0, 256, 256);
+  ctCtx.strokeStyle = '#9c8b6e';
+  ctCtx.lineWidth = 3;
+  for (let g = 0; g <= 256; g += 32) {
+    ctCtx.beginPath();
+    ctCtx.moveTo(g, 0);
+    ctCtx.lineTo(g, 256);
+    ctCtx.moveTo(0, g);
+    ctCtx.lineTo(256, g);
+    ctCtx.stroke();
+  }
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      ctCtx.strokeStyle = 'rgba(138, 120, 92, 0.35)';
+      ctCtx.lineWidth = 1.5;
+      ctCtx.strokeRect(c * 32 + 6, r * 32 + 6, 20, 20);
+    }
+  }
+  const courtyardTileMap = new THREE.CanvasTexture(ctCanvas);
+  courtyardTileMap.colorSpace = THREE.SRGBColorSpace;
+  courtyardTileMap.wrapS = courtyardTileMap.wrapT = THREE.RepeatWrapping;
+  courtyardTileMap.repeat.set(6, 4);
+  courtyardTileMap.anisotropy = maxAnisotropy;
+
+  // 5. Bright Glossy White EEDIS Lab Ceramic Tile Floor
+  const [ltCanvas, ltCtx] = createCanvas(256, 256);
+  ltCtx.fillStyle = '#eef2f6';
+  ltCtx.fillRect(0, 0, 256, 256);
+  ltCtx.strokeStyle = '#cbd5e1';
+  ltCtx.lineWidth = 2;
+  for (let g = 0; g <= 256; g += 32) {
+    ltCtx.beginPath();
+    ltCtx.moveTo(g, 0);
+    ltCtx.lineTo(g, 256);
+    ltCtx.moveTo(0, g);
+    ltCtx.lineTo(256, g);
+    ltCtx.stroke();
+  }
+  const labTileMap = new THREE.CanvasTexture(ltCanvas);
+  labTileMap.colorSpace = THREE.SRGBColorSpace;
+  labTileMap.wrapS = labTileMap.wrapT = THREE.RepeatWrapping;
+  labTileMap.repeat.set(5, 4);
+  labTileMap.anisotropy = maxAnisotropy;
+
+  // 6. Sunlit Campus Asphalt Roadway + Dashed Markings
+  const [rdCanvas, rdCtx] = createCanvas(256, 256);
+  rdCtx.fillStyle = '#5f646b';
+  rdCtx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 1600; i++) {
+    const px = hash2d(i, 15) * 256;
+    const py = hash2d(i, 27) * 256;
+    rdCtx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.08)' : 'rgba(25,28,32,0.14)';
+    rdCtx.fillRect(px, py, 2, 2);
+  }
+  rdCtx.fillStyle = 'rgba(241, 245, 249, 0.72)';
+  for (let x = 8; x < 256; x += 48) {
+    rdCtx.fillRect(x, 124, 24, 7);
+  }
+  const asphaltRoadMap = new THREE.CanvasTexture(rdCanvas);
+  asphaltRoadMap.colorSpace = THREE.SRGBColorSpace;
+  asphaltRoadMap.wrapS = asphaltRoadMap.wrapT = THREE.RepeatWrapping;
+  asphaltRoadMap.repeat.set(8, 1);
+  asphaltRoadMap.anisotropy = maxAnisotropy;
+
+  // 7. Algerian Campus Red & White Painted Curb Blocks
+  const [cbCanvas, cbCtx] = createCanvas(256, 64);
+  for (let i = 0; i < 8; i++) {
+    cbCtx.fillStyle = i % 2 === 0 ? '#c81e1e' : '#f8fafc';
+    cbCtx.fillRect(i * 32, 0, 32, 64);
+  }
+  const curbStripMap = new THREE.CanvasTexture(cbCanvas);
+  curbStripMap.colorSpace = THREE.SRGBColorSpace;
+  curbStripMap.wrapS = curbStripMap.wrapT = THREE.RepeatWrapping;
+  curbStripMap.repeat.set(14, 1);
+  curbStripMap.anisotropy = maxAnisotropy;
+
+  // 8. Facade Signboard: قسم الإعلام الآلي / DÉPARTEMENT D'INFORMATIQUE
+  const [siCanvas, siCtx] = createCanvas(512, 160);
+  siCtx.fillStyle = '#11161d';
+  siCtx.fillRect(0, 0, 512, 160);
+  siCtx.strokeStyle = '#f8fafc';
+  siCtx.lineWidth = 6;
+  siCtx.strokeRect(8, 8, 496, 144);
+  siCtx.fillStyle = '#f8fafc';
+  siCtx.textAlign = 'center';
+  siCtx.font = 'bold 54px sans-serif';
+  siCtx.fillText('قسم الإعلام الآلي', 256, 82);
+  siCtx.fillStyle = '#93c5fd';
+  siCtx.font = 'bold 21px sans-serif';
+  siCtx.fillText("DÉPARTEMENT D'INFORMATIQUE · UDL SBA", 256, 126);
+  const signInformaticsMap = new THREE.CanvasTexture(siCanvas);
+  signInformaticsMap.colorSpace = THREE.SRGBColorSpace;
+  signInformaticsMap.anisotropy = maxAnisotropy;
+
+  // 9. EEDIS Lab Exterior Sign
+  const [seCanvas, seCtx] = createCanvas(512, 128);
+  seCtx.fillStyle = '#0f2342';
+  seCtx.fillRect(0, 0, 512, 128);
+  seCtx.strokeStyle = '#e2e8f0';
+  seCtx.lineWidth = 5;
+  seCtx.strokeRect(6, 6, 500, 116);
+  seCtx.fillStyle = '#ffffff';
+  seCtx.textAlign = 'center';
+  seCtx.font = 'bold 27px sans-serif';
+  seCtx.fillText('LABORATOIRE DE RECHERCHE EEDIS', 256, 58);
+  seCtx.fillStyle = '#fbbf24';
+  seCtx.font = '600 18px sans-serif';
+  seCtx.fillText('FACULTÉ DES SCIENCES EXACTES · UDL', 256, 94);
+  const signEedisMap = new THREE.CanvasTexture(seCanvas);
+  signEedisMap.colorSpace = THREE.SRGBColorSpace;
+  signEedisMap.anisotropy = maxAnisotropy;
+
+  // 10. PAIISE Café Wall Mural Sign
+  const [spCanvas, spCtx] = createCanvas(256, 160);
+  spCtx.fillStyle = '#e4dac4';
+  spCtx.fillRect(0, 0, 256, 160);
+  spCtx.fillStyle = '#1e293b';
+  spCtx.font = 'bold 34px sans-serif';
+  spCtx.fillText('PAIISE', 38, 68);
+  spCtx.font = 'italic 30px serif';
+  spCtx.fillText('Café', 68, 112);
+  spCtx.fillStyle = '#0f4c81';
+  spCtx.font = 'bold 32px sans-serif';
+  spCtx.fillText('>>', 158, 92);
+  const signPaiiseMap = new THREE.CanvasTexture(spCanvas);
+  signPaiiseMap.colorSpace = THREE.SRGBColorSpace;
+  signPaiiseMap.anisotropy = maxAnisotropy;
+
+  // 11. 3-Panel Blue-Framed Whiteboard inside EEDIS Research Lab
+  const [wbCanvas, wbCtx] = createCanvas(512, 192);
+  wbCtx.fillStyle = '#f8fafc';
+  wbCtx.fillRect(0, 0, 512, 192);
+  wbCtx.strokeStyle = '#1d4ed8';
+  wbCtx.lineWidth = 8;
+  wbCtx.strokeRect(4, 4, 504, 184);
+  wbCtx.lineWidth = 4;
+  wbCtx.beginPath();
+  wbCtx.moveTo(128, 4);
+  wbCtx.lineTo(128, 188);
+  wbCtx.moveTo(384, 4);
+  wbCtx.lineTo(384, 188);
+  wbCtx.stroke();
+  wbCtx.fillStyle = '#1e3a8a';
+  wbCtx.font = 'bold 17px monospace';
+  wbCtx.fillText('EEDIS // WHITEBOX CIPHER LAB', 148, 38);
+  wbCtx.strokeStyle = '#2563eb';
+  wbCtx.lineWidth = 2;
+  wbCtx.strokeRect(156, 58, 86, 44);
+  wbCtx.strokeRect(272, 58, 86, 44);
+  wbCtx.beginPath();
+  wbCtx.moveTo(242, 80);
+  wbCtx.lineTo(272, 80);
+  wbCtx.stroke();
+  wbCtx.fillStyle = '#dc2626';
+  wbCtx.font = '14px monospace';
+  wbCtx.fillText('20 KEYS -> [E] UNLOCK', 164, 144);
+  const whiteboardMap = new THREE.CanvasTexture(wbCanvas);
+  whiteboardMap.colorSpace = THREE.SRGBColorSpace;
+  whiteboardMap.anisotropy = maxAnisotropy;
+
+  // 12. Whitebox Laptop Glowing Terminal Screen
+  const [lsCanvas, lsCtx] = createCanvas(256, 160);
+  lsCtx.fillStyle = '#07111e';
+  lsCtx.fillRect(0, 0, 256, 160);
+  lsCtx.strokeStyle = '#38bdf8';
+  lsCtx.lineWidth = 4;
+  lsCtx.strokeRect(6, 6, 244, 148);
+  lsCtx.fillStyle = '#38bdf8';
+  lsCtx.font = 'bold 18px monospace';
+  lsCtx.fillText('WHITEBOX TERMINAL', 28, 42);
+  lsCtx.fillStyle = '#fbbf24';
+  lsCtx.font = 'bold 14px monospace';
+  lsCtx.fillText('EEDIS LAB // UDL', 28, 70);
+  lsCtx.fillStyle = '#34d399';
+  lsCtx.font = '13px monospace';
+  lsCtx.fillText('STATUS: READY [20 CARDS]', 28, 102);
+  lsCtx.fillText('> PRESS [E] TO ACCESS', 28, 128);
+  const laptopScreenMap = new THREE.CanvasTexture(lsCanvas);
+  laptopScreenMap.colorSpace = THREE.SRGBColorSpace;
+
+  cachedUdlPack = {
+    ochreWallMap,
+    creamWallMap,
+    stuccoBump,
+    breezeBlockMap,
+    courtyardTileMap,
+    labTileMap,
+    asphaltRoadMap,
+    curbStripMap,
+    signInformaticsMap,
+    signEedisMap,
+    signPaiiseMap,
+    whiteboardMap,
+    laptopScreenMap,
+  };
+  return cachedUdlPack;
 }

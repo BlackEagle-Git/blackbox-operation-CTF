@@ -558,6 +558,10 @@ export function GameHud({
               <circle cx="0" cy="0" r="136" fill="#0d141b" stroke="rgba(255,255,255,0.16)" strokeWidth="3" />
               <line x1="-140" y1="0" x2="140" y2="0" stroke="rgba(255,255,255,0.06)" strokeWidth="2" />
               <line x1="0" y1="-140" x2="0" y2="140" stroke="rgba(255,255,255,0.06)" strokeWidth="2" />
+              {/* Djillali Liabes University CS & Math Campus + EEDIS Lab Radar Footprint */}
+              <rect x="12" y="-58" width="72" height="46" fill="rgba(217,119,6,0.16)" stroke="rgba(251,191,36,0.45)" strokeWidth="2" rx="2" />
+              <rect x="57" y="-45" width="17" height="14" fill="rgba(56,189,248,0.28)" stroke="rgba(56,189,248,0.65)" strokeWidth="1.5" rx="1" />
+              <text x="48" y="-17" textAnchor="middle" fill="rgba(251,191,36,0.8)" fontSize="11" fontWeight="700" fontFamily="monospace">UDL</text>
               {players.map((p) => {
                 if (p.id === localPlayerId || !p.alive) return null;
                 if (p.vehicleId === 'none' && !p.isLoud) return null;
@@ -706,7 +710,7 @@ export function GameHud({
 
         {!respawning && hud.tacMode === 'none' && !hud.fpvActive && hud.nearWhitebox && (
           <div className="mt-8 bg-[#0d1117]/95 border border-white/70 px-3.5 py-1.5 rounded text-xs font-semibold text-white">
-            Press [E] to Open Whitebox Sanctuary ({cardsCollected.length}/20 Cards)
+            Press [E] to Open Whitebox Laptop in EEDIS Lab ({cardsCollected.length}/20 Cards)
           </div>
         )}
       </div>

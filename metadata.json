@@ -1,6 +1,6 @@
 {
-  "name": "Blackbox Operation",
-  "description": "Multiplayer 3D tactical forest FPS where operatives hunt 20 encrypted blackboxes, crack real cryptographic ciphers, and unlock the Whitebox.",
+  "name": "Blackbox Operation v1.1.0",
+  "description": "v1.1.0 Multiplayer 3D tactical FPS across the forest and Djillali Liabes University CS & Math Faculty: crack 20 cipher Blackboxes, infiltrate EEDIS Lab, and unlock the Whitebox Laptop.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

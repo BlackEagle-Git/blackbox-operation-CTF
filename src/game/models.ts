@@ -10,6 +10,7 @@ import {
   createPrinceFlagTexture,
   createSkyDomeTexture,
   createStoneTexture,
+  createUniversityTexturePack,
   createWoodPlankTexture,
   getCountryFlagTexture,
   getWeaponSurfaceTextures,
@@ -18,8 +19,10 @@ import { BLACKBOX_CHALLENGES } from './cipherChallenges.ts';
 import {
   getEnvironmentCoverSpecs,
   groundHeightAt,
+  isInsideUniversityClearZone,
   SPAWN_POINTS,
   STRUCTURES,
+  UNIVERSITY_BASE_Y,
   WHITEBOX_POS,
 } from './worldLayout.ts';
 
@@ -1923,7 +1926,7 @@ export function createBlackboxMesh(): THREE.Group {
   return g;
 }
 
-export function createWhiteboxSanctuaryMesh(): {
+export function createWhiteboxSanctuaryMesh(maxAnisotropy = 4): {
   group: THREE.Group;
   flagMesh: THREE.Mesh;
   ringMesh: THREE.Mesh;
@@ -1932,63 +1935,96 @@ export function createWhiteboxSanctuaryMesh(): {
   const baseY = groundHeightAt(WHITEBOX_POS.x, WHITEBOX_POS.z);
   group.position.set(WHITEBOX_POS.x, baseY, WHITEBOX_POS.z);
 
-  const marble = new THREE.MeshPhysicalMaterial({
+  const udlTex = createUniversityTexturePack(maxAnisotropy);
+  const deskWood = new THREE.MeshStandardMaterial({ color: 0xc28e54, roughness: 0.62, metalness: 0.05 });
+  const frameSteel = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.35, metalness: 0.25 });
+  const laptopChassis = new THREE.MeshPhysicalMaterial({
     color: 0xf8fafc,
-    roughness: 0.18,
-    metalness: 0.12,
-    clearcoat: 0.65,
+    roughness: 0.16,
+    metalness: 0.24,
+    clearcoat: 0.7,
   });
-  const platinum = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.24, metalness: 0.84 });
-  const obsidian = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.35, metalness: 0.65 });
+  const keyboardMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.55, metalness: 0.15 });
+  const screenMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: udlTex.laptopScreenMap,
+    emissive: 0x38bdf8,
+    emissiveMap: udlTex.laptopScreenMap,
+    emissiveIntensity: 0.95,
+    roughness: 0.18,
+  });
   const gold = new THREE.MeshStandardMaterial({
     color: 0xf59e0b,
     emissive: 0xd97706,
-    emissiveIntensity: 0.65,
-    roughness: 0.2,
-    metalness: 0.9,
+    emissiveIntensity: 0.75,
+    roughness: 0.22,
+    metalness: 0.25,
   });
-  const cavernRock = new THREE.MeshStandardMaterial({
-    color: 0x2c3438,
-    roughness: 0.92,
-    metalness: 0.08,
-  });
-  const mossRock = new THREE.MeshStandardMaterial({
-    color: 0x243328,
-    roughness: 0.94,
-    metalness: 0.04,
-  });
+  const platinum = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.24, metalness: 0.25 });
 
-  // Inner Whitebox Pedestal (hidden deep inside cavern)
-  const daisLower = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.36, 6.8), obsidian);
-  daisLower.position.y = 0.18;
-  daisLower.receiveShadow = true;
+  // Two-tier EEDIS Research Workstation Desk
+  const deskTop = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.06, 0.88), deskWood);
+  deskTop.position.set(0, 0.78, 0);
+  deskTop.castShadow = true;
+  deskTop.receiveShadow = true;
 
-  const daisUpper = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.36, 4.8), platinum);
-  daisUpper.position.y = 0.54;
-  daisUpper.receiveShadow = true;
+  const upperShelf = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.05, 0.32), deskWood);
+  upperShelf.position.set(0, 1.18, -0.28);
+  for (const lx of [-0.62, 0.62]) {
+    for (const lz of [-0.38, 0.38]) {
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.78, 8), frameSteel);
+      leg.position.set(lx, 0.39, lz);
+      group.add(leg);
+    }
+    const riser = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.4, 8), frameSteel);
+    riser.position.set(lx, 0.98, -0.28);
+    group.add(riser);
+  }
 
-  const vault = new THREE.Mesh(new THREE.BoxGeometry(3.6, 3.6, 3.6), marble);
-  vault.position.y = 2.52;
-  vault.castShadow = true;
-  vault.receiveShadow = true;
+  // Ergonomic Lab Chair pushed slightly left so player approaches cleanly from front
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.07, 0.46), keyboardMat);
+  seat.position.set(-0.32, 0.48, 0.72);
+  const backRest = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.44, 0.06), keyboardMat);
+  backRest.position.set(-0.32, 0.76, 0.92);
+  const chairStem = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.45, 8), frameSteel);
+  chairStem.position.set(-0.32, 0.24, 0.72);
 
-  const emblem = new THREE.Mesh(new THREE.OctahedronGeometry(0.68, 0), gold);
-  emblem.position.set(0, 2.55, 1.9);
+  // Gleaming Whitebox Laptop sitting centered atop the EEDIS Desk
+  const laptopGroup = new THREE.Group();
+  laptopGroup.position.set(0, 0.82, 0.08);
+  const base = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.028, 0.4), laptopChassis);
+  const keysDeck = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.008, 0.22), keyboardMat);
+  keysDeck.position.set(0, 0.016, -0.04);
+  const trackpad = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.006, 0.1), platinum);
+  trackpad.position.set(0, 0.016, 0.12);
 
-  const ringMesh = new THREE.Mesh(new THREE.TorusGeometry(1.05, 0.07, 10, 32), gold);
-  ringMesh.position.set(0, 5.1, 0);
+  const lidPivot = new THREE.Group();
+  lidPivot.position.set(0, 0.014, -0.19);
+  lidPivot.rotation.x = -0.32;
+  const lidBack = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.38, 0.022), laptopChassis);
+  lidBack.position.set(0, 0.19, 0);
+  const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.32), screenMat);
+  screen.position.set(0, 0.19, 0.014);
+  const goldTrim = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.022, 0.032), gold);
+  goldTrim.position.set(0, 0.005, 0);
+  lidPivot.add(lidBack, screen, goldTrim);
+  laptopGroup.add(base, keysDeck, trackpad, lidPivot);
 
-  // Flagpole stays tucked below rock ridge until unlocked, then Victory Banner rises through summit shaft
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.15, 17.5, 14), platinum);
-  pole.position.set(0, 8.75, -2.5);
+  // Floating Golden Decryption Ring above Whitebox Laptop
+  const ringMesh = new THREE.Mesh(new THREE.TorusGeometry(0.48, 0.035, 10, 28), gold);
+  ringMesh.position.set(0, 1.56, 0.06);
+
+  // Victory Flagpole mounted right behind EEDIS East exterior corner so banner rises visibly above campus roof
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 16.5, 12), platinum);
+  pole.position.set(1.6, 8.25, -2.1);
   pole.castShadow = true;
 
-  const finial = new THREE.Mesh(new THREE.SphereGeometry(0.28, 14, 12), gold);
-  finial.position.set(0, 17.6, -2.5);
+  const finial = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10), gold);
+  finial.position.set(1.6, 16.6, -2.1);
 
   const flagTex = createPrinceFlagTexture();
   const flagMesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(4.1, 2.05),
+    new THREE.PlaneGeometry(4.0, 2.0),
     new THREE.MeshStandardMaterial({
       map: flagTex,
       side: THREE.DoubleSide,
@@ -1996,76 +2032,487 @@ export function createWhiteboxSanctuaryMesh(): {
       metalness: 0.12,
     })
   );
-  flagMesh.position.set(2.05, 2.4, -2.5);
-
-  // Secret Cave Mountain Enclosure (North wall, West wall, South wall with SE chasm cleft, East screen wall)
-  const northCliff = new THREE.Mesh(new THREE.BoxGeometry(20.5, 8.2, 3.4), cavernRock);
-  northCliff.position.set(1.25, 4.1, -7.8);
-  northCliff.receiveShadow = true;
-
-  const westCliff = new THREE.Mesh(new THREE.BoxGeometry(3.4, 8.2, 15.2), cavernRock);
-  westCliff.position.set(-7.4, 4.1, 1.3);
-  westCliff.receiveShadow = true;
-
-  const southCliff = new THREE.Mesh(new THREE.BoxGeometry(13.6, 8.2, 3.4), cavernRock);
-  southCliff.position.set(-2.3, 4.1, 7.4);
-  southCliff.receiveShadow = true;
-
-  const eastScreen = new THREE.Mesh(new THREE.BoxGeometry(3.2, 8.2, 9.5), cavernRock);
-  eastScreen.position.set(10.0, 4.1, -1.5);
-  eastScreen.receiveShadow = true;
-
-  // Rugged Craggy Roof Slabs overhanging the chamber (dark shadowy interior)
-  const roofWest = new THREE.Mesh(new THREE.DodecahedronGeometry(6.8, 1), mossRock);
-  roofWest.scale.set(1.3, 0.42, 1.45);
-  roofWest.position.set(-2.6, 7.6, 0.8);
-
-  const roofEast = new THREE.Mesh(new THREE.DodecahedronGeometry(6.2, 1), mossRock);
-  roofEast.scale.set(1.3, 0.42, 1.35);
-  roofEast.position.set(5.2, 7.4, -0.8);
-
-  // Flanking crag boulders framing the concealed South-East chasm mouth
-  const cragOffsets: Array<[number, number, number, number]> = [
-    [-7.8, 1.8, -7.5, 4.2],
-    [1.8, 2.2, -8.5, 4.4],
-    [10.2, 2.0, -7.2, 4.0],
-    [-8.2, 2.2, 6.2, 4.1],
-    [1.6, 1.8, 8.2, 3.8],
-    [10.8, 2.0, 4.2, 3.2],
-  ];
-  for (const [cx, cy, cz, cr] of cragOffsets) {
-    const c = new THREE.Mesh(new THREE.DodecahedronGeometry(cr, 1), mossRock);
-    c.scale.set(1.15, 0.9, 1.15);
-    c.position.set(cx, cy, cz);
-    c.rotation.set(cx * 0.12, cz * 0.2, 0);
-    group.add(c);
-  }
-
-  // Subtle amber lantern inside cave chamber (visible only once inside)
-  const caveLantern = new THREE.Mesh(
-    new THREE.SphereGeometry(0.22, 10, 10),
-    new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xf59e0b, emissiveIntensity: 1.5 })
-  );
-  caveLantern.position.set(3.8, 3.6, 1.8);
+  flagMesh.position.set(3.6, 2.4, -2.1);
 
   group.add(
-    daisLower,
-    daisUpper,
-    vault,
-    emblem,
+    deskTop,
+    upperShelf,
+    seat,
+    backRest,
+    chairStem,
+    laptopGroup,
     ringMesh,
     pole,
     finial,
-    flagMesh,
-    northCliff,
-    westCliff,
-    southCliff,
-    eastScreen,
-    roofWest,
-    roofEast,
-    caveLantern
+    flagMesh
   );
   return { group, flagMesh, ringMesh };
+}
+
+export function createUniversityCampusMesh(
+  maxAnisotropy: number,
+  isSoftwareGl: boolean
+): THREE.Group {
+  const campus = new THREE.Group();
+  campus.position.set(0, UNIVERSITY_BASE_Y, 0);
+
+  const tex = createUniversityTexturePack(maxAnisotropy);
+
+  const ochreMat = new THREE.MeshStandardMaterial({
+    color: 0xf2e4c9,
+    map: tex.ochreWallMap,
+    ...(!isSoftwareGl ? { bumpMap: tex.stuccoBump, bumpScale: 0.03 } : {}),
+    roughness: 0.88,
+    metalness: 0.04,
+  });
+  const creamMat = new THREE.MeshStandardMaterial({
+    color: 0xe6dccb,
+    map: tex.creamWallMap,
+    ...(!isSoftwareGl ? { bumpMap: tex.stuccoBump, bumpScale: 0.025 } : {}),
+    roughness: 0.87,
+    metalness: 0.03,
+  });
+  const breezeMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: tex.breezeBlockMap,
+    roughness: 0.88,
+    metalness: 0.04,
+  });
+  const courtyardTileMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: tex.courtyardTileMap,
+    roughness: 0.82,
+    metalness: 0.04,
+  });
+  const labFloorMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: tex.labTileMap,
+    roughness: 0.32,
+    metalness: 0.08,
+  });
+  const roadMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: tex.asphaltRoadMap,
+    roughness: 0.9,
+    metalness: 0.04,
+  });
+  const curbMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: tex.curbStripMap,
+    roughness: 0.72,
+    metalness: 0.05,
+  });
+  const sidewalkMat = new THREE.MeshStandardMaterial({
+    color: 0xb7b0a2,
+    roughness: 0.9,
+    metalness: 0.03,
+  });
+  const marbleMat = new THREE.MeshPhysicalMaterial({
+    color: 0xdce2e8,
+    roughness: 0.24,
+    metalness: 0.08,
+    clearcoat: 0.45,
+  });
+  const royalBlueMat = new THREE.MeshStandardMaterial({
+    color: 0x1646a8,
+    roughness: 0.34,
+    metalness: 0.22,
+  });
+  const darkMetalMat = new THREE.MeshStandardMaterial({
+    color: 0x1e252e,
+    roughness: 0.44,
+    metalness: 0.25,
+  });
+  const windowGlassMat = new THREE.MeshPhysicalMaterial({
+    color: 0x16293a,
+    roughness: 0.14,
+    metalness: 0.24,
+    clearcoat: 0.85,
+  });
+  const clerestoryMat = new THREE.MeshStandardMaterial({
+    color: 0xdbeafe,
+    emissive: 0x93c5fd,
+    emissiveIntensity: 0.45,
+    roughness: 0.2,
+  });
+  const labWallMat = new THREE.MeshStandardMaterial({
+    color: 0xdde3ea,
+    roughness: 0.82,
+    metalness: 0.02,
+  });
+  const roofConcreteMat = new THREE.MeshStandardMaterial({
+    color: 0x8f887b,
+    roughness: 0.9,
+    metalness: 0.05,
+  });
+  const greenLawnMat = new THREE.MeshStandardMaterial({
+    color: 0x4b8338,
+    roughness: 0.92,
+    metalness: 0.02,
+  });
+  const woodDeskMat = new THREE.MeshStandardMaterial({
+    color: 0xc68e53,
+    roughness: 0.64,
+    metalness: 0.05,
+  });
+
+  const addBox = (
+    w: number,
+    h: number,
+    d: number,
+    x: number,
+    y: number,
+    z: number,
+    mat: THREE.Material,
+    castShadow = false,
+    receiveShadow = true
+  ) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    m.position.set(x, y, z);
+    if (!isSoftwareGl) {
+      m.castShadow = castShadow;
+      m.receiveShadow = receiveShadow;
+    }
+    campus.add(m);
+    return m;
+  };
+
+  // =========================================================================
+  // 1. CAMPUS APRON, BOULEVARD ABOU BAKR ESSEDIK & RUE HAYANE IBN QAIS
+  // =========================================================================
+  addBox(72, 0.06, 46, 48, -0.02, -35, sidewalkMat, false, true);
+  // North Boulevard Abou Bakr Essedik (x: 14..82, z: -56..-50)
+  addBox(68, 0.05, 6.2, 48, 0.015, -53, roadMat, false, true);
+  // East Rue Hayane Ibn Qais (x: 76..82, z: -56..-16)
+  addBox(6.2, 0.05, 40, 79, 0.015, -36, roadMat, false, true);
+  // West Access Lane beside PAIISE Café
+  addBox(5.0, 0.05, 34, 15.8, 0.015, -33, roadMat, false, true);
+
+  // Red & White Painted Algerian Curbs along Boulevard & East Street
+  addBox(64, 0.16, 0.32, 46, 0.08, -49.85, curbMat);
+  addBox(64, 0.16, 0.32, 46, 0.08, -56.15, curbMat);
+  addBox(0.32, 0.16, 36, 75.85, 0.08, -32, curbMat);
+
+  // Perimeter Fence (z = -57) with 3 wide open gates matching colliders
+  const fenceSegments: Array<[number, number]> = [
+    [14, 23.5],
+    [28.5, 41.5],
+    [48.5, 63.0],
+    [69.0, 82.0],
+  ];
+  for (const [x1, x2] of fenceSegments) {
+    const len = x2 - x1;
+    const cx = (x1 + x2) * 0.5;
+    addBox(len, 0.65, 0.28, cx, 0.32, -57, creamMat, true, true);
+    addBox(len, 1.35, 0.08, cx, 1.32, -57, darkMetalMat, false, false);
+    for (let px = x1; px <= x2 + 0.01; px += Math.max(3, len / 3)) {
+      addBox(0.36, 2.25, 0.36, px, 1.12, -57, creamMat, true, true);
+    }
+  }
+
+  // Whitewashed Boulevard Trees + Pink-Blooming Ornamental Tree (from unnamed__8)
+  const whiteTrunkMat = new THREE.MeshStandardMaterial({ color: 0xedeae4, roughness: 0.88 });
+  const upperBarkMat = new THREE.MeshStandardMaterial({ color: 0x4e3726, roughness: 0.9 });
+  const greenLeafMat = new THREE.MeshStandardMaterial({ color: 0x3b7a36, roughness: 0.84 });
+  const pinkBlossomMat = new THREE.MeshStandardMaterial({ color: 0xd9468f, roughness: 0.78 });
+  const boulevardTreeCoords: Array<[number, number, boolean]> = [
+    [22, -49.2, false],
+    [31, -49.2, false],
+    [56, -49.2, true], // Pink flowering boulevard tree right outside Informatics/EEDIS!
+    [71, -49.2, false],
+    [75.0, -42.0, true],
+    [75.0, -26.0, false],
+  ];
+  for (const [tx, tz, isPink] of boulevardTreeCoords) {
+    const baseTrunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 1.4, 8), whiteTrunkMat);
+    baseTrunk.position.set(tx, 0.7, tz);
+    const topTrunk = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 1.3, 8), upperBarkMat);
+    topTrunk.position.set(tx, 2.0, tz);
+    const canopy = new THREE.Mesh(
+      new THREE.DodecahedronGeometry(1.75, 1),
+      isPink ? pinkBlossomMat : greenLeafMat
+    );
+    canopy.scale.set(1.15, 0.85, 1.15);
+    canopy.position.set(tx, 3.6, tz);
+    campus.add(baseTrunk, topTrunk, canopy);
+  }
+
+  // =========================================================================
+  // 2. DÉPARTEMENT D'INFORMATIQUE (x: [34, 54], z: [-45, -31], h = 5.6)
+  // =========================================================================
+  addBox(20, 0.08, 14, 44, 0.04, -38, courtyardTileMat, false, true);
+  // Roof parapet slab + crisp dark roof trim
+  addBox(20.4, 0.35, 14.4, 44, 5.55, -38, ochreMat, !isSoftwareGl, true);
+  addBox(20.55, 0.14, 14.55, 44, 5.75, -38, darkMetalMat, false, true);
+
+  // North Wall (split around 3.6m portico doorway [43.2..46.8])
+  addBox(9.2, 5.6, 0.45, 38.6, 2.8, -45.0, ochreMat, !isSoftwareGl, true);
+  addBox(7.2, 5.6, 0.45, 50.4, 2.8, -45.0, ochreMat, !isSoftwareGl, true);
+  addBox(3.6, 2.2, 0.45, 45.0, 4.5, -45.0, ochreMat, false, true);
+
+  // South Wall (split around doorway [42.5..46.0])
+  addBox(8.5, 5.6, 0.45, 38.25, 2.8, -31.0, ochreMat, !isSoftwareGl, true);
+  addBox(8.0, 5.6, 0.45, 50.0, 2.8, -31.0, ochreMat, !isSoftwareGl, true);
+  addBox(3.5, 2.2, 0.45, 44.25, 4.5, -31.0, ochreMat, false, true);
+
+  // West Wall (doorway [-40..-36.5]) & East Wall (doorway [-40..-36.5])
+  addBox(0.45, 5.6, 5.0, 34.22, 2.8, -42.5, ochreMat, !isSoftwareGl, true);
+  addBox(0.45, 5.6, 5.5, 34.22, 2.8, -33.75, ochreMat, !isSoftwareGl, true);
+  addBox(0.45, 2.2, 3.5, 34.22, 4.5, -38.25, ochreMat, false, true);
+
+  addBox(0.45, 5.6, 5.0, 53.78, 2.8, -42.5, ochreMat, !isSoftwareGl, true);
+  addBox(0.45, 5.6, 5.5, 53.78, 2.8, -33.75, ochreMat, !isSoftwareGl, true);
+  addBox(0.45, 2.2, 3.5, 53.78, 4.5, -38.25, ochreMat, false, true);
+
+  // Covered Skybridge Walkway linking CS Dept <-> EEDIS Lab (x: 53.8..57.2, z: -40.5..-36)
+  addBox(3.6, 0.25, 4.6, 55.5, 3.45, -38.25, roofConcreteMat, false, true);
+  addBox(3.6, 0.06, 4.2, 55.5, 0.03, -38.25, courtyardTileMat, false, true);
+
+  // North Facade Windows (Upper multi-pane windows + low basement slit windows) & Split AC Unit
+  for (const wx of [35.9, 38.7, 41.3, 49.0, 52.1]) {
+    addBox(2.15, 1.35, 0.12, wx, 3.0, -45.26, darkMetalMat);
+    addBox(1.95, 1.15, 0.15, wx, 3.0, -45.27, windowGlassMat);
+  }
+  for (const bx of [36.0, 39.2]) {
+    addBox(2.3, 0.45, 0.12, bx, 0.85, -45.26, darkMetalMat);
+    addBox(2.1, 0.32, 0.15, bx, 0.85, -45.27, windowGlassMat);
+  }
+  // External split AC condenser unit left of stairs
+  addBox(0.75, 0.55, 0.34, 37.3, 3.25, -45.4, labWallMat);
+
+  // Signboard: قسم الإعلام الآلي (North Upper Facade Left)
+  const signInformatics = new THREE.Mesh(
+    new THREE.PlaneGeometry(4.6, 1.35),
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: tex.signInformaticsMap,
+      roughness: 0.38,
+    })
+  );
+  signInformatics.position.set(38.0, 4.55, -45.26);
+  signInformatics.rotation.y = Math.PI;
+  campus.add(signInformatics);
+
+  // Grand White Marble Portico Steps + Blue Fascia Canopy + Iconic Royal Blue Column
+  for (let s = 0; s < 5; s++) {
+    const stepW = 8.0 - s * 0.22;
+    const stepD = 3.2 - s * 0.54;
+    addBox(stepW, 0.14, stepD, 45.0, 0.07 + s * 0.14, -46.6 + s * 0.27, marbleMat, false, true);
+  }
+  // Portico Canopy + Royal Blue Edge Fascia
+  addBox(6.8, 0.38, 3.4, 45.0, 4.35, -46.7, creamMat, !isSoftwareGl, true);
+  addBox(6.95, 0.16, 3.55, 45.0, 4.46, -46.7, royalBlueMat);
+  // Iconic Royal-Blue Cylindrical Column at x=45, z=-47.6
+  const bluePillar = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.34, 3.65, 16), royalBlueMat);
+  bluePillar.position.set(45.0, 2.52, -47.6);
+  bluePillar.castShadow = !isSoftwareGl;
+  campus.add(bluePillar);
+  // Royal Blue Sloped Tubular Handrails flanking the marble stairs
+  for (const rx of [41.2, 48.8]) {
+    const railTop = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 3.1), royalBlueMat);
+    railTop.position.set(rx, 1.15, -46.6);
+    railTop.rotation.x = 0.22;
+    const postF = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.85, 0.07), royalBlueMat);
+    postF.position.set(rx, 0.55, -48.0);
+    const postB = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.9, 0.07), royalBlueMat);
+    postB.position.set(rx, 1.15, -45.3);
+    campus.add(railTop, postF, postB);
+  }
+
+  // =========================================================================
+  // 3. WEST PAVILION — PAIISE CAFÉ (x: [19, 31], z: [-44, -27], h = 4.6)
+  // =========================================================================
+  addBox(12, 0.08, 17, 25, 0.04, -35.5, courtyardTileMat, false, true);
+  addBox(12.4, 0.35, 17.4, 25, 4.55, -35.5, creamMat, !isSoftwareGl, true);
+  addBox(12.55, 0.14, 17.55, 25, 4.74, -35.5, darkMetalMat, false, true);
+  addBox(12, 4.6, 0.45, 25, 2.3, -44.0, creamMat, !isSoftwareGl, true);
+  addBox(4.2, 4.6, 0.45, 21.1, 2.3, -27.0, creamMat);
+  addBox(4.2, 4.6, 0.45, 28.9, 2.3, -27.0, creamMat);
+  addBox(3.6, 1.6, 0.45, 25.0, 3.8, -27.0, creamMat);
+  // West wall doorway [-38..-34.5]
+  addBox(0.45, 4.6, 6.0, 19.22, 2.3, -41.0, creamMat);
+  addBox(0.45, 4.6, 7.5, 19.22, 2.3, -30.75, creamMat);
+  addBox(0.45, 1.6, 3.5, 19.22, 3.8, -36.25, creamMat);
+  // East wall doorway [-37.5..-34]
+  addBox(0.45, 4.6, 6.5, 30.78, 2.3, -40.75, creamMat);
+  addBox(0.45, 4.6, 7.0, 30.78, 2.3, -30.5, creamMat);
+  addBox(0.45, 1.6, 3.5, 30.78, 3.8, -35.75, creamMat);
+
+  // PAIISE Café Corner Sign + Café Counter & Glass Windows
+  const paiiseSign = new THREE.Mesh(
+    new THREE.PlaneGeometry(3.4, 1.85),
+    new THREE.MeshStandardMaterial({ color: 0xffffff, map: tex.signPaiiseMap, roughness: 0.6 })
+  );
+  paiiseSign.position.set(29.0, 2.75, -44.26);
+  paiiseSign.rotation.y = Math.PI;
+  campus.add(paiiseSign);
+  for (const wz of [-41.2, -31.0]) {
+    addBox(0.12, 1.9, 3.8, 31.04, 2.3, wz, darkMetalMat);
+    addBox(0.14, 1.7, 3.6, 31.05, 2.3, wz, windowGlassMat);
+  }
+  // Café Espresso Counter inside PAIISE
+  addBox(1.1, 1.05, 4.2, 21.8, 0.52, -40.6, woodDeskMat);
+
+  // =========================================================================
+  // 4. LANDSCAPED COURTYARD & 2-STORY SOUTH CLASSROOM WING
+  // =========================================================================
+  // Tiled Courtyard Plaza + Lush Lawn Strips
+  addBox(24, 0.04, 13, 44, 0.02, -24.5, courtyardTileMat, false, true);
+  addBox(9.2, 0.14, 6.2, 37.5, 0.07, -23.5, greenLawnMat, false, true);
+  addBox(9.2, 0.14, 6.2, 49.5, 0.07, -23.5, greenLawnMat, false, true);
+
+  // Moucharabieh Perforated Breeze-Block Partition along West Courtyard
+  addBox(0.32, 3.4, 8.5, 31.3, 1.7, -22.5, breezeMat, !isSoftwareGl, true);
+
+  // Wrought-Iron Courtyard Benches + Painted Tire Planters + White Arched Garden Trellises (unnamed__3)
+  for (const [bx, bz] of [
+    [35.2, -26.8],
+    [40.4, -26.8],
+    [47.5, -20.2],
+  ]) {
+    addBox(1.85, 0.1, 0.56, bx, 0.45, bz, darkMetalMat);
+    addBox(1.85, 0.48, 0.08, bx, 0.72, bz - 0.25, darkMetalMat);
+    addBox(0.1, 0.45, 0.5, bx - 0.8, 0.22, bz, darkMetalMat);
+    addBox(0.1, 0.45, 0.5, bx + 0.8, 0.22, bz, darkMetalMat);
+  }
+  const archMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.48, metalness: 0.2 });
+  for (const ax of [34.5, 38.0, 41.5]) {
+    const arch = new THREE.Mesh(new THREE.TorusGeometry(1.55, 0.055, 8, 18, Math.PI), archMat);
+    arch.position.set(ax, 2.35, -23.5);
+    arch.rotation.y = Math.PI / 2;
+    const postL = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.35, 6), archMat);
+    postL.position.set(ax, 1.18, -25.05);
+    const postR = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.35, 6), archMat);
+    postR.position.set(ax, 1.18, -21.95);
+    campus.add(arch, postL, postR);
+  }
+  // Tire Planters & Purple Café Pots
+  const tireMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.86 });
+  const potMat = new THREE.MeshStandardMaterial({ color: 0x9d4edd, roughness: 0.6 });
+  for (const [px, pz, isPot] of [
+    [35.8, -22.2, false],
+    [48.2, -24.4, false],
+    [31.8, -43.5, true],
+    [31.8, -30.2, true],
+  ] as Array<[number, number, boolean]>) {
+    const vessel = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.45, 0.4, 0.44, 12),
+      isPot ? potMat : tireMat
+    );
+    vessel.position.set(px, 0.22, pz);
+    const shrub = new THREE.Mesh(new THREE.DodecahedronGeometry(0.44, 0), greenLeafMat);
+    shrub.position.set(px, 0.62, pz);
+    campus.add(vessel, shrub);
+  }
+
+  // 2-Story South Classroom Wing Backdrop (x: [20, 48], z: [-18, -14], h = 6.8)
+  addBox(12.0, 6.8, 3.6, 26.0, 3.4, -16.0, creamMat, !isSoftwareGl, true);
+  addBox(12.0, 6.8, 3.6, 42.0, 3.4, -16.0, creamMat, !isSoftwareGl, true);
+  addBox(4.0, 3.4, 3.6, 34.0, 5.1, -16.0, creamMat, !isSoftwareGl, true);
+  for (const wx of [22.5, 26.5, 29.5, 38.5, 42.0, 45.5]) {
+    addBox(2.2, 1.35, 0.12, wx, 2.0, -17.85, windowGlassMat);
+    addBox(2.2, 1.35, 0.12, wx, 4.9, -17.85, windowGlassMat);
+  }
+
+  // =========================================================================
+  // 5. LABORATOIRE DE RECHERCHE EEDIS (x: [57, 74], z: [-45, -31], h = 4.9)
+  // =========================================================================
+  addBox(17, 0.08, 14, 65.5, 0.04, -38, labFloorMat, false, true);
+  addBox(17.4, 0.35, 14.4, 65.5, 4.85, -38, roofConcreteMat, !isSoftwareGl, true);
+  addBox(17.55, 0.14, 14.55, 65.5, 5.05, -38, darkMetalMat, false, true);
+  // Crisp White Interior Ceiling Light Fixtures
+  for (const lx of [61.5, 69.5]) {
+    for (const lz of [-41.0, -35.0]) {
+      addBox(2.2, 0.06, 0.45, lx, 4.62, lz, clerestoryMat, false, false);
+    }
+  }
+
+  // North Wall (doorway [63.5..67.5])
+  addBox(6.5, 4.9, 0.45, 60.25, 2.45, -45.0, labWallMat, !isSoftwareGl, true);
+  addBox(6.5, 4.9, 0.45, 70.75, 2.45, -45.0, labWallMat, !isSoftwareGl, true);
+  addBox(4.0, 1.7, 0.45, 65.5, 4.05, -45.0, labWallMat);
+
+  // South Wall (doorway [63.5..67.5] opening to Radial Fan Amphitheater)
+  addBox(6.5, 4.9, 0.45, 60.25, 2.45, -31.0, labWallMat, !isSoftwareGl, true);
+  addBox(6.5, 4.9, 0.45, 70.75, 2.45, -31.0, labWallMat, !isSoftwareGl, true);
+  addBox(4.0, 1.7, 0.45, 65.5, 4.05, -31.0, labWallMat);
+
+  // West Wall (bridge doorway [-40..-36.5]) & East Wall (solid facing Rue Hayane Ibn Qais)
+  addBox(0.45, 4.9, 5.0, 57.22, 2.45, -42.5, labWallMat, !isSoftwareGl, true);
+  addBox(0.45, 4.9, 5.5, 57.22, 2.45, -33.75, labWallMat, !isSoftwareGl, true);
+  addBox(0.45, 1.7, 3.5, 57.22, 4.05, -38.25, labWallMat);
+  addBox(0.45, 4.9, 14.0, 73.78, 2.45, -38.0, labWallMat, !isSoftwareGl, true);
+
+  // Exterior EEDIS Laboratory Signboard on North Wall
+  const signEedis = new THREE.Mesh(
+    new THREE.PlaneGeometry(5.2, 1.25),
+    new THREE.MeshStandardMaterial({ color: 0xffffff, map: tex.signEedisMap, roughness: 0.35 })
+  );
+  signEedis.position.set(70.5, 3.9, -45.26);
+  signEedis.rotation.y = Math.PI;
+  campus.add(signEedis);
+
+  // High Blue-Framed Ribbon Clerestory Windows (signature look from unnamed__6)
+  for (const rz of [-41.8, -34.2]) {
+    addBox(0.52, 0.92, 4.6, 73.78, 3.95, rz, royalBlueMat);
+    addBox(0.56, 0.74, 4.4, 73.78, 3.95, rz, clerestoryMat);
+  }
+  addBox(4.8, 0.92, 0.52, 70.4, 3.95, -45.0, royalBlueMat);
+  addBox(4.6, 0.74, 0.56, 70.4, 3.95, -45.0, clerestoryMat);
+
+  // Interior 3-Panel Blue-Framed Whiteboard + Wooden Lectern (North-West EEDIS wall)
+  const whiteboard = new THREE.Mesh(
+    new THREE.PlaneGeometry(4.4, 1.55),
+    new THREE.MeshStandardMaterial({ color: 0xffffff, map: tex.whiteboardMap, roughness: 0.25 })
+  );
+  whiteboard.position.set(60.4, 2.15, -44.72);
+  campus.add(whiteboard);
+  addBox(1.1, 0.85, 0.65, 60.4, 0.42, -43.4, woodDeskMat);
+
+  // Rows of 2-Tier Wooden Computer Desks with Monitors & PCs inside EEDIS Lab (wide central aisles preserved)
+  const deskPositions: Array<[number, number, number]> = [
+    [68.0, -43.6, 0],
+    [70.2, -43.6, 0],
+    [72.2, -43.6, 0],
+    [60.0, -32.6, Math.PI],
+    [62.2, -32.6, Math.PI],
+    [71.8, -32.6, Math.PI],
+  ];
+  for (const [dx, dz, rotY] of deskPositions) {
+    const dg = new THREE.Group();
+    dg.position.set(dx, 0, dz);
+    dg.rotation.y = rotY;
+    const top = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.05, 0.68), woodDeskMat);
+    top.position.set(0, 0.75, 0);
+    const tower = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.44, 0.42), darkMetalMat);
+    tower.position.set(0.36, 0.24, 0);
+    const monitor = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.34, 0.04), darkMetalMat);
+    monitor.position.set(-0.08, 0.98, -0.15);
+    const monGlow = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.42, 0.26),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+    );
+    monGlow.position.set(-0.08, 0.98, -0.125);
+    dg.add(top, tower, monitor, monGlow);
+    campus.add(dg);
+  }
+
+  // =========================================================================
+  // 6. RADIAL FAN AMPHITHEATER SOUTH OF EEDIS LAB (x: [57, 74], z: [-30.5, -16])
+  // =========================================================================
+  const fanRibAngles = [-0.52, -0.35, -0.17, 0, 0.17, 0.35, 0.52];
+  for (const ang of fanRibAngles) {
+    const rib = new THREE.Mesh(new THREE.BoxGeometry(1.45, 2.2, 11.2), roofConcreteMat);
+    const cx = 65.5 + Math.sin(ang) * 7.2;
+    const cz = -29.2 + Math.cos(ang) * 6.5;
+    rib.position.set(cx, 1.1, cz);
+    rib.rotation.y = ang;
+    rib.rotation.x = 0.08;
+    campus.add(rib);
+  }
+  addBox(14.0, 0.45, 4.2, 65.5, 0.22, -28.0, courtyardTileMat, false, true);
+
+  return campus;
 }
 
 export function buildForestWorld(
@@ -2082,12 +2529,17 @@ export function buildForestWorld(
 
   const worldCollidableMeshes: THREE.Object3D[] = [];
 
-  // Atmospheric Sky Dome (gradient dusk sky + misty mountain silhouette + sun halo)
+  // Daylight Atmospheric Sky Dome
   const skyDome = new THREE.Mesh(
     new THREE.SphereGeometry(330, 28, 18),
     new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false })
   );
   scene.add(skyDome);
+
+  // Djillali Liabès University — Computer Science & Mathematics Faculty Campus
+  const universityCampus = createUniversityCampusMesh(maxAnisotropy, isSoftwareGl);
+  scene.add(universityCampus);
+  worldCollidableMeshes.push(universityCampus);
 
   // PBR Normal-Mapped Forest Terrain extending seamlessly into horizon fog
   const terrainGeo = new THREE.PlaneGeometry(560, 560, isSoftwareGl ? 76 : 120, isSoftwareGl ? 76 : 120);
@@ -2144,7 +2596,7 @@ export function buildForestWorld(
   });
 
   for (const s of STRUCTURES) {
-    if (s.kind === 'whitebox') continue;
+    if (s.kind === 'whitebox' || s.kind === 'university') continue;
     const baseY = groundHeightAt(s.x, s.z);
     const sg = new THREE.Group();
     sg.position.set(s.x, baseY, s.z);
@@ -2298,17 +2750,19 @@ export function buildForestWorld(
     const tx = Math.cos(angle) * radius;
     const tz = Math.sin(angle) * radius;
 
-    let blocked = false;
-    for (const sp of SPAWN_POINTS) {
-      if (Math.hypot(tx - sp.x, tz - sp.z) < 6.5) {
-        blocked = true;
-        break;
+    let blocked = isInsideUniversityClearZone(tx, tz, 2.5);
+    if (!blocked) {
+      for (const sp of SPAWN_POINTS) {
+        if (Math.hypot(tx - sp.x, tz - sp.z) < 6.5) {
+          blocked = true;
+          break;
+        }
       }
     }
     if (!blocked) {
       for (const s of STRUCTURES) {
-        const clearR = s.kind === 'whitebox' ? 16.5 : 10.5;
-        if (Math.hypot(tx - s.x, tz - s.z) < clearR) {
+        if (s.kind === 'university' || s.kind === 'whitebox') continue;
+        if (Math.hypot(tx - s.x, tz - s.z) < 10.5) {
           blocked = true;
           break;
         }
@@ -2336,11 +2790,11 @@ export function buildForestWorld(
     crownsMid.setMatrixAt(placed, dummy.matrix);
     crownsTop.setMatrixAt(placed, dummy.matrix);
 
-    const gVal = 0.042 + ((attempt * 17) % 52) / 1000;
-    tint.setRGB(0.015, gVal, 0.022);
+    const gVal = 0.095 + ((attempt * 17) % 55) / 1000;
+    tint.setRGB(0.028, gVal, 0.026);
     crownsLow.setColorAt(placed, tint);
-    crownsMid.setColorAt(placed, tint.clone().multiplyScalar(1.12));
-    crownsTop.setColorAt(placed, tint.clone().multiplyScalar(1.24));
+    crownsMid.setColorAt(placed, tint.clone().multiplyScalar(1.14));
+    crownsTop.setColorAt(placed, tint.clone().multiplyScalar(1.26));
 
     if (placed < shrubCount) {
       const sx = tx + Math.cos(attempt) * 1.9;

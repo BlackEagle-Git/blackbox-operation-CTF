@@ -189,7 +189,7 @@ export interface BlackboxChallengePublic {
   x: number;
   y: number;
   z: number;
-  landmarkType: 'house' | 'cave' | 'bunker' | 'ruin' | 'rock';
+  landmarkType: 'house' | 'cave' | 'bunker' | 'ruin' | 'rock' | 'university';
 }
 
 export interface HighScoreEntry {

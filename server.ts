@@ -1122,7 +1122,7 @@ async function startServer() {
           sendTo(ws, {
             type: 'whitebox_result',
             ok: false,
-            error: 'Move closer to the Whitebox Sanctuary to insert your 20 secret cards.',
+            error: 'Move closer to the Whitebox Laptop inside EEDIS Lab to insert your 20 secret cards.',
           });
           return;
         }
@@ -1145,7 +1145,7 @@ async function startServer() {
             timestamp: Date.now(),
           };
           pushFeed(
-            `${matchWinner.winnerName} opened the Whitebox — THE PRINCE OF THE GAME!`,
+            `${matchWinner.winnerName} unlocked the Whitebox Laptop in EEDIS Lab — THE PRINCE OF THE GAME!`,
             'victory'
           );
           broadcast({ type: 'whitebox_opened', matchWinner });

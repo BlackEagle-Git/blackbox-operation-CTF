@@ -38,11 +38,14 @@ import {
 import {
   getStructureColliders,
   groundHeightAt,
+  isInsideUniversityClearZone,
   pickRandomSupplyNode,
   resolvePlayerWorldCollision,
   SUPPLY_DROP_NODES,
+  UNIVERSITY_POS,
   WHITEBOX_POS,
 } from './worldLayout.ts';
+import { BLACKBOX_CHALLENGES } from './cipherChallenges.ts';
 
 test('abbreviatePlayerName formats full names cleanly and allows empty for admin', () => {
   assert.equal(abbreviatePlayerName('debab mohammed'), 'Debab .M');
@@ -100,14 +103,35 @@ test('whitebox requires all 20 unique military secret cards', () => {
   assert.equal(canUnlockWhitebox(all20), true);
 });
 
-test('world colliders conceal whitebox in outer cave with navigable SE chasm entrance', () => {
-  assert.ok(Math.hypot(WHITEBOX_POS.x, WHITEBOX_POS.z) > 95, 'Whitebox must be hidden far from map center');
+test('world colliders model Djillali Liabes University with EEDIS Whitebox Laptop & 5 campus Blackboxes', () => {
+  assert.ok(isInsideUniversityClearZone(WHITEBOX_POS.x, WHITEBOX_POS.z), 'Whitebox Laptop must sit inside EEDIS Lab on UDL campus');
+  assert.ok(WHITEBOX_POS.x > 57 && WHITEBOX_POS.x < 74 && WHITEBOX_POS.z > -45 && WHITEBOX_POS.z < -31);
   const colliders = getStructureColliders();
-  assert.ok(colliders.length > 40);
+  assert.ok(colliders.length > 50);
 
-  // SE cave chasm entrance (x: -105.5, z: -20.5) should pass without blocking pushback
-  const entryCheck = resolvePlayerWorldCollision(WHITEBOX_POS.x + 6.5, WHITEBOX_POS.z + 7.5, 0.88, colliders);
-  assert.ok(Math.hypot(entryCheck.x - (WHITEBOX_POS.x + 6.5), entryCheck.z - (WHITEBOX_POS.z + 7.5)) < 0.01);
+  // Verify walkable path through North Boulevard Gate -> CS Dept Portico -> CS/EEDIS Bridge -> EEDIS Lab -> Courtyard
+  const waypoints = [
+    { x: 45, z: -57 },   // Center Boulevard gate
+    { x: 45, z: -45 },   // Dept. d'Informatique front portico door
+    { x: 53.7, z: -38.2 }, // CS-to-EEDIS bridge doorway
+    { x: 57.3, z: -38.2 }, // EEDIS West doorway
+    { x: 65.5, z: -31 },   // EEDIS South Amphitheater doorway
+    { x: 44.2, z: -31 },   // CS South Courtyard doorway
+    { x: UNIVERSITY_POS.x - 10, z: -24 }, // Landscaped courtyard
+  ];
+  for (const wp of waypoints) {
+    const res = resolvePlayerWorldCollision(wp.x, wp.z, 0.85, colliders);
+    assert.ok(
+      Math.hypot(res.x - wp.x, res.z - wp.z) < 0.05,
+      `UDL doorway/path at (${wp.x}, ${wp.z}) should remain passable`
+    );
+  }
+
+  const uniBoxes = BLACKBOX_CHALLENGES.filter((b) => b.landmarkType === 'university');
+  assert.equal(uniBoxes.length, 5, 'Exactly 5 Blackboxes must be placed inside Djillali Liabes University');
+  for (const box of uniBoxes) {
+    assert.ok(isInsideUniversityClearZone(box.x, box.z), `${box.codeName} must be inside University bounds`);
+  }
 
   const clamped = resolvePlayerWorldCollision(500, 0, 0.5, colliders);
   assert.ok(Math.hypot(clamped.x, clamped.z) <= 138.1);
