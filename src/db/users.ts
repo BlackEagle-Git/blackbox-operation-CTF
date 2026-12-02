@@ -1,5 +1,5 @@
 import { desc, eq } from 'drizzle-orm';
-import { db, isSqlConfigured } from './index.ts';
+import { ensureSchema, getDb, isSqlConfigured } from './index.ts';
 import { matchScores, users } from './schema.ts';
 
 interface FallbackUserRecord {
@@ -67,11 +67,13 @@ export async function getOrCreateUser(
     return record;
   };
 
-  if (!isSqlConfigured()) {
+  const db = getDb();
+  if (!isSqlConfigured() || !db) {
     return upsertFallback();
   }
 
   try {
+    await ensureSchema();
     const result = await db
       .insert(users)
       .values({
@@ -95,20 +97,22 @@ export async function getOrCreateUser(
 
     return result[0];
   } catch (error) {
-    console.warn('Cloud SQL unavailable in getOrCreateUser, using fallback store:', error);
+    console.warn('Supabase PostgreSQL unavailable in getOrCreateUser, using fallback store:', error);
     return upsertFallback();
   }
 }
 
 export async function getUserByUid(uid: string) {
-  if (!isSqlConfigured()) {
+  const db = getDb();
+  if (!isSqlConfigured() || !db) {
     return fallbackUsers.get(uid) || null;
   }
   try {
+    await ensureSchema();
     const rows = await db.select().from(users).where(eq(users.uid, uid)).limit(1);
     return rows[0] || null;
   } catch (error) {
-    console.warn('Cloud SQL unavailable in getUserByUid, using fallback store:', error);
+    console.warn('Supabase PostgreSQL unavailable in getUserByUid, using fallback store:', error);
     return fallbackUsers.get(uid) || null;
   }
 }
@@ -147,11 +151,13 @@ export async function recordMatchScore(params: {
     return rec;
   };
 
-  if (!isSqlConfigured()) {
+  const db = getDb();
+  if (!isSqlConfigured() || !db) {
     return pushFallbackScore();
   }
 
   try {
+    await ensureSchema();
     let userId: number | null = null;
     if (params.uid) {
       const user = await getOrCreateUser(
@@ -179,16 +185,18 @@ export async function recordMatchScore(params: {
 
     return result[0];
   } catch (error) {
-    console.warn('Cloud SQL unavailable in recordMatchScore, using fallback store:', error);
+    console.warn('Supabase PostgreSQL unavailable in recordMatchScore, using fallback store:', error);
     return pushFallbackScore();
   }
 }
 
 export async function getTopHighScores(limitCount = 15) {
-  if (!isSqlConfigured()) {
+  const db = getDb();
+  if (!isSqlConfigured() || !db) {
     return fallbackScores.slice(0, limitCount);
   }
   try {
+    await ensureSchema();
     return await db
       .select({
         id: matchScores.id,
@@ -204,21 +212,23 @@ export async function getTopHighScores(limitCount = 15) {
       .orderBy(desc(matchScores.isWinner), desc(matchScores.score), desc(matchScores.cardsCollected))
       .limit(limitCount);
   } catch (error) {
-    console.warn('Cloud SQL unavailable in getTopHighScores, using fallback store:', error);
+    console.warn('Supabase PostgreSQL unavailable in getTopHighScores, using fallback store:', error);
     return fallbackScores.slice(0, limitCount);
   }
 }
 
 export async function clearHighScores() {
   fallbackScores = [];
-  if (!isSqlConfigured()) {
+  const db = getDb();
+  if (!isSqlConfigured() || !db) {
     return { cleared: true };
   }
   try {
+    await ensureSchema();
     await db.delete(matchScores);
     return { cleared: true };
   } catch (error) {
-    console.warn('Cloud SQL unavailable in clearHighScores, cleared fallback store:', error);
+    console.warn('Supabase PostgreSQL unavailable in clearHighScores, cleared fallback store:', error);
     return { cleared: true };
   }
 }

@@ -1,25 +1,15 @@
 import { defineConfig } from 'drizzle-kit';
 import * as dotenv from 'dotenv';
+import { getSupabaseConnectionUrl, parsePostgresConnectionUrl } from './connectionString.ts';
 
 dotenv.config();
 
-const sqlHost = process.env.SQL_HOST;
-const sqlDbName = process.env.SQL_DB_NAME;
-const user = process.env.SQL_ADMIN_USER;
-const password = process.env.SQL_ADMIN_PASSWORD;
+const connectionUrl = getSupabaseConnectionUrl(process.env);
+if (!connectionUrl) {
+  throw new Error('SUPABASE_DB_URL or DATABASE_URL must be set in environment variables.');
+}
 
-if (!sqlHost) {
-  throw new Error('SQL_HOST must be set in environment variables.');
-}
-if (!sqlDbName) {
-  throw new Error('SQL_DB_NAME must be set in environment variables.');
-}
-if (!user) {
-  throw new Error('SQL_ADMIN_USER must be set in environment variables.');
-}
-if (!password) {
-  throw new Error('SQL_ADMIN_PASSWORD must be set in environment variables.');
-}
+const cfg = parsePostgresConnectionUrl(connectionUrl);
 
 export default defineConfig({
   schema: './src/db/schema.ts',
@@ -27,11 +17,12 @@ export default defineConfig({
   dialect: 'postgresql',
   schemaFilter: ['public'],
   dbCredentials: {
-    host: sqlHost,
-    user,
-    password,
-    database: sqlDbName,
-    ssl: false,
+    host: cfg.host,
+    port: cfg.port,
+    user: cfg.user,
+    password: cfg.password,
+    database: cfg.database,
+    ssl: cfg.ssl === false ? false : 'require',
   },
   verbose: true,
 });

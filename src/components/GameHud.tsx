@@ -1,5 +1,9 @@
 import { useState } from 'react';
 import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
   Bot,
   Crosshair,
   Eye,
@@ -8,12 +12,15 @@ import {
   Pause,
   Plane,
   Radio,
+  RotateCcw,
   Satellite,
   Shield,
   Snowflake,
   Volume2,
   VolumeX,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import {
   getCompassHeading,
@@ -108,9 +115,15 @@ export function GameHud({
       {hud.tacMode !== 'none' && !respawning && (
         <div
           data-testid="tac-targeting-overlay"
-          onMouseMove={(e) => setTacCursor({ x: e.clientX, y: e.clientY })}
+          onMouseMove={(e) => {
+            if ((e.target as HTMLElement | null)?.closest('button, [data-testid="sat-optics-panel"]')) {
+              setTacCursor(null);
+            } else {
+              setTacCursor({ x: e.clientX, y: e.clientY });
+            }
+          }}
           onClick={(e) => {
-            if ((e.target as HTMLElement | null)?.closest('button')) return;
+            if ((e.target as HTMLElement | null)?.closest('button, [data-testid="sat-optics-panel"]')) return;
             touchInputRef.current.tacTargetClick = { clientX: e.clientX, clientY: e.clientY };
           }}
           className="fixed inset-0 z-30 pointer-events-auto cursor-crosshair select-none flex flex-col justify-between p-4"
@@ -171,11 +184,176 @@ export function GameHud({
                 <div className="w-px h-full bg-rose-400/20" />
                 <div className="h-px w-full bg-rose-400/20 absolute" />
                 <span className="absolute -bottom-6 text-[10px] font-mono-tabular text-rose-300 bg-black/75 px-2 py-0.5 rounded">
-                  ORBITAL SAT-CAM · ENTIRE ARENA (280m × 280m)
+                  ORBITAL SAT-CAM · ZOOM {hud.satZoom.toFixed(1)}x · CENTER ({hud.satX}, {hud.satZ})
                 </span>
               </div>
             )}
           </div>
+
+          {/* Russia Orbital Satellite Zoom & 4-Way Pan Console */}
+          {hud.tacMode === 'russia_sat' && (
+            <div
+              data-testid="sat-optics-panel"
+              onClick={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
+              className="fixed right-4 top-20 z-40 pointer-events-auto flex flex-col gap-2 bg-[#0b1019]/92 border border-rose-400/40 rounded-lg p-3 shadow-lg w-44"
+            >
+              <div className="flex items-center justify-between gap-2 text-[10px] font-mono-tabular text-rose-300 uppercase tracking-wider">
+                <span>SAT OPTICS</span>
+                <span data-testid="sat-zoom-label" className="text-white font-bold">
+                  {hud.satZoom.toFixed(1)}x
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  data-testid="sat-zoom-in-btn"
+                  title="Zoom In (+)"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    touchInputRef.current.satZoomDelta = (touchInputRef.current.satZoomDelta || 0) - 25;
+                  }}
+                  className="flex-1 flex items-center justify-center gap-1 px-2.5 py-1.5 rounded bg-white/10 hover:bg-rose-500/35 border border-white/20 text-xs font-semibold text-white cursor-pointer"
+                >
+                  <ZoomIn className="w-3.5 h-3.5" />
+                  <span>+</span>
+                </button>
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  data-testid="sat-zoom-out-btn"
+                  title="Zoom Out (-)"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    touchInputRef.current.satZoomDelta = (touchInputRef.current.satZoomDelta || 0) + 25;
+                  }}
+                  className="flex-1 flex items-center justify-center gap-1 px-2.5 py-1.5 rounded bg-white/10 hover:bg-rose-500/35 border border-white/20 text-xs font-semibold text-white cursor-pointer"
+                >
+                  <ZoomOut className="w-3.5 h-3.5" />
+                  <span>-</span>
+                </button>
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  data-testid="sat-reset-btn"
+                  title="Reset Satellite View (0)"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    touchInputRef.current.satResetPressed = true;
+                  }}
+                  className="flex items-center justify-center px-2 py-1.5 rounded bg-white/10 hover:bg-white/20 border border-white/20 text-xs text-slate-200 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-3 gap-1 pt-1 border-t border-white/10">
+                <div />
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  data-testid="sat-pan-up"
+                  title="Move Satellite Up / North (W)"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    touchInputRef.current.satPanY = -1;
+                  }}
+                  onPointerUp={() => {
+                    touchInputRef.current.satPanY = 0;
+                  }}
+                  onPointerLeave={() => {
+                    touchInputRef.current.satPanY = 0;
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    touchInputRef.current.satStepZ = (touchInputRef.current.satStepZ || 0) - 18;
+                  }}
+                  className="flex items-center justify-center p-2 rounded bg-white/10 hover:bg-rose-500/35 border border-white/20 text-white cursor-pointer"
+                >
+                  <ArrowUp className="w-4 h-4" />
+                </button>
+                <div />
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  data-testid="sat-pan-left"
+                  title="Move Satellite Left / West (A)"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    touchInputRef.current.satPanX = -1;
+                  }}
+                  onPointerUp={() => {
+                    touchInputRef.current.satPanX = 0;
+                  }}
+                  onPointerLeave={() => {
+                    touchInputRef.current.satPanX = 0;
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    touchInputRef.current.satStepX = (touchInputRef.current.satStepX || 0) - 18;
+                  }}
+                  className="flex items-center justify-center p-2 rounded bg-white/10 hover:bg-rose-500/35 border border-white/20 text-white cursor-pointer"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                </button>
+                <div
+                  data-testid="sat-coords-label"
+                  className="flex items-center justify-center text-[9px] font-mono-tabular text-slate-300 text-center"
+                >
+                  {hud.satX},{hud.satZ}
+                </div>
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  data-testid="sat-pan-right"
+                  title="Move Satellite Right / East (D)"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    touchInputRef.current.satPanX = 1;
+                  }}
+                  onPointerUp={() => {
+                    touchInputRef.current.satPanX = 0;
+                  }}
+                  onPointerLeave={() => {
+                    touchInputRef.current.satPanX = 0;
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    touchInputRef.current.satStepX = (touchInputRef.current.satStepX || 0) + 18;
+                  }}
+                  className="flex items-center justify-center p-2 rounded bg-white/10 hover:bg-rose-500/35 border border-white/20 text-white cursor-pointer"
+                >
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+                <div />
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  data-testid="sat-pan-down"
+                  title="Move Satellite Down / South (S)"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    touchInputRef.current.satPanY = 1;
+                  }}
+                  onPointerUp={() => {
+                    touchInputRef.current.satPanY = 0;
+                  }}
+                  onPointerLeave={() => {
+                    touchInputRef.current.satPanY = 0;
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    touchInputRef.current.satStepZ = (touchInputRef.current.satStepZ || 0) + 18;
+                  }}
+                  className="flex items-center justify-center p-2 rounded bg-white/10 hover:bg-rose-500/35 border border-white/20 text-white cursor-pointer"
+                >
+                  <ArrowDown className="w-4 h-4" />
+                </button>
+                <div />
+              </div>
+            </div>
+          )}
 
           {/* Live Cursor Target Reticle */}
           {tacCursor && (
@@ -193,7 +371,9 @@ export function GameHud({
           )}
 
           <div className="self-center bg-[#090f18]/90 border border-white/15 px-4 py-1.5 rounded text-[11px] font-mono-tabular text-slate-300">
-            Click anywhere on the live aerial feed to designate impact coordinates · [RMB / ESC] Abort
+            {hud.tacMode === 'russia_sat'
+              ? '[WASD / Arrows] Move · [Wheel / +/-] Zoom · [Click] Launch Cruise Missile · [RMB / ESC] Abort'
+              : 'Click anywhere on the live aerial feed to designate impact coordinates · [RMB / ESC] Abort'}
           </div>
         </div>
       )}

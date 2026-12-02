@@ -8,6 +8,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { createServer as createViteServer } from 'vite';
 import { requireAuth } from './src/middleware/auth.ts';
 import type { AuthRequest } from './src/middleware/auth.ts';
+import { ensureSchema, isSqlConfigured } from './src/db/index.ts';
 import {
   clearHighScores,
   getOrCreateUser,
@@ -379,11 +380,14 @@ function applyDamageToPlayer(
 }
 
 async function startServer() {
+  ensureSchema().catch((err) => {
+    console.warn('Supabase schema initialization deferred:', err);
+  });
   const app = express();
   app.use(express.json({ limit: '256kb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true });
+    res.json({ ok: true, database: isSqlConfigured() ? 'supabase' : 'memory-fallback' });
   });
 
   // --- REST API Endpoints ---

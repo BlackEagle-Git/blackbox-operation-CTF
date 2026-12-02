@@ -179,6 +179,9 @@ export interface HudLiveSnapshot {
   specialCooldownSec: number;
   incomingEvilEye: boolean;
   tacMode: 'none' | 'usa_uav' | 'russia_sat';
+  satX: number;
+  satZ: number;
+  satZoom: number;
   fpvActive: boolean;
   fpvRemainingSec: number;
   fpvSpeed: number;
@@ -206,6 +209,12 @@ export interface TouchInputState {
   specialPressed?: boolean;
   tacTargetClick?: { clientX: number; clientY: number } | null;
   tacCancelPressed?: boolean;
+  satPanX?: number;
+  satPanY?: number;
+  satStepX?: number;
+  satStepZ?: number;
+  satZoomDelta?: number;
+  satResetPressed?: boolean;
   fpvDetonatePressed?: boolean;
   fpvAbortPressed?: boolean;
 }
@@ -998,6 +1007,9 @@ export function GameCanvas(props: GameCanvasProps) {
       localFrozenUntil: 0,
       isFrozen: false,
       tacMode: 'none' as 'none' | 'usa_uav' | 'russia_sat',
+      satX: 0,
+      satZ: 0,
+      satHeight: 195,
       fpvActive: false,
       fpvX: 0,
       fpvY: 2,
@@ -1137,7 +1149,21 @@ export function GameCanvas(props: GameCanvasProps) {
         if (code === 'KeyR') {
           startReload();
         }
-        if (code === 'KeyQ' && !inVehicle) {
+        if (sim.tacMode === 'russia_sat') {
+          if (code === 'Equal' || code === 'NumpadAdd') {
+            sim.satHeight = Math.max(45, sim.satHeight - 24);
+            sim.lastHudSync = 0;
+          } else if (code === 'Minus' || code === 'NumpadSubtract') {
+            sim.satHeight = Math.min(225, sim.satHeight + 24);
+            sim.lastHudSync = 0;
+          } else if (code === 'Digit0' || code === 'Home') {
+            sim.satX = 0;
+            sim.satZ = 0;
+            sim.satHeight = 195;
+            sim.lastHudSync = 0;
+          }
+        }
+        if (code === 'KeyQ' && !inVehicle && sim.tacMode === 'none') {
           sim.ads = !sim.ads;
         }
         if (code === 'KeyZ' && sim.ads && !inVehicle) {
@@ -1262,6 +1288,12 @@ export function GameCanvas(props: GameCanvasProps) {
 
     const onWheel = (e: WheelEvent) => {
       if (propsRef.current.phase !== 'playing' || propsRef.current.modalOpen || sim.isFrozen) return;
+      if (sim.tacMode === 'russia_sat') {
+        const delta = e.deltaY < 0 ? -20 : 20;
+        sim.satHeight = THREE.MathUtils.clamp(sim.satHeight + delta, 45, 225);
+        sim.lastHudSync = 0;
+        return;
+      }
       const wId = propsRef.current.localWeaponId;
       // When actively looking through a sniper scope, scroll wheel steps optical zoom (6x <-> 12x <-> 18x)
       if (sim.ads && isSniperWeapon(wId) && !isThirdPersonVehicle(propsRef.current.localVehicleId)) {
@@ -1564,6 +1596,15 @@ export function GameCanvas(props: GameCanvasProps) {
       if (localCountry === 'russia') {
         sim.tacMode = sim.tacMode === 'russia_sat' ? 'none' : 'russia_sat';
         if (sim.tacMode !== 'none') {
+          sim.satX = 0;
+          sim.satZ = 0;
+          sim.satHeight = 195;
+          propsRef.current.touchInputRef.current.satPanX = 0;
+          propsRef.current.touchInputRef.current.satPanY = 0;
+          propsRef.current.touchInputRef.current.satStepX = 0;
+          propsRef.current.touchInputRef.current.satStepZ = 0;
+          propsRef.current.touchInputRef.current.satZoomDelta = 0;
+          propsRef.current.touchInputRef.current.satResetPressed = false;
           sim.ads = false;
           document.exitPointerLock?.();
           soundEngine.playTacTabletOpen();
@@ -2837,6 +2878,39 @@ export function GameCanvas(props: GameCanvasProps) {
             sim.isSprinting = false;
             sim.vy = 0;
             sim.y = groundHeightAt(sim.x, sim.z);
+
+            if (sim.tacMode === 'russia_sat') {
+              const panRight = THREE.MathUtils.clamp(strafeIn + (touch.satPanX || 0), -1.5, 1.5);
+              const panDown = THREE.MathUtils.clamp(-forwardIn + (touch.satPanY || 0), -1.5, 1.5);
+              const panSpeed = 145 * (sim.satHeight / 195);
+              if (panRight !== 0 || panDown !== 0 || touch.satStepX || touch.satStepZ) {
+                sim.satX = THREE.MathUtils.clamp(
+                  sim.satX + panRight * panSpeed * dt + (touch.satStepX || 0),
+                  -125,
+                  125
+                );
+                sim.satZ = THREE.MathUtils.clamp(
+                  sim.satZ + panDown * panSpeed * dt + (touch.satStepZ || 0),
+                  -125,
+                  125
+                );
+                touch.satStepX = 0;
+                touch.satStepZ = 0;
+                sim.lastHudSync = 0;
+              }
+              if (touch.satZoomDelta) {
+                sim.satHeight = THREE.MathUtils.clamp(sim.satHeight + touch.satZoomDelta, 45, 225);
+                touch.satZoomDelta = 0;
+                sim.lastHudSync = 0;
+              }
+              if (touch.satResetPressed) {
+                sim.satX = 0;
+                sim.satZ = 0;
+                sim.satHeight = 195;
+                touch.satResetPressed = false;
+                sim.lastHudSync = 0;
+              }
+            }
           } else if (inVehicle) {
             const ascendIn =
               (keys.has('Space') ? 1 : 0) -
@@ -2982,8 +3056,8 @@ export function GameCanvas(props: GameCanvasProps) {
           camera.position.set(sim.x, uavHeight, sim.z);
           camera.rotation.set(-Math.PI / 2, 0, 0, 'YXZ');
         } else if (sim.tacMode === 'russia_sat') {
-          // Russia Orbital Satellite Camera watching the entire 280m x 280m battlefield
-          camera.position.set(0, 195, 0);
+          // Russia Orbital Satellite Camera with zoom in/out & N/S/E/W pan across the 280m x 280m battlefield
+          camera.position.set(sim.satX, sim.satHeight, sim.satZ);
           camera.rotation.set(-Math.PI / 2, 0, 0, 'YXZ');
         } else if (sim.fpvActive) {
           // UK FPV Kamikaze Drone First-Person Goggle Camera
@@ -3185,6 +3259,9 @@ export function GameCanvas(props: GameCanvasProps) {
             specialCooldownSec,
             incomingEvilEye,
             tacMode: sim.tacMode,
+            satX: Math.round(sim.satX),
+            satZ: Math.round(sim.satZ),
+            satZoom: Number((195 / Math.max(45, sim.satHeight)).toFixed(1)),
             fpvActive: sim.fpvActive,
             fpvRemainingSec: sim.fpvActive
               ? Math.max(0, Math.ceil((sim.fpvExpiresAt - nowMs) / 1000))
