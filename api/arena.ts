@@ -50,6 +50,6 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     return sendJson(res, 200, { ok: true, ...result, session });
   } catch (error) {
     console.warn('Arena sync error:', error);
-    return sendJson(res, 200, { ok: true, serverTime: Date.now(), players: [], companions: [], events: [] });
+    return sendJson(res, 200, { ok: true, serverTime: Date.now(), players: [], companions: [], mines: [], events: [] });
   }
 }

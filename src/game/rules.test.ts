@@ -12,6 +12,7 @@ import {
   computeVehicleWeaponDamage,
   computeWeaponDamage,
   COUNTRY_SPECIAL_COOLDOWN_MS,
+  doesEntityTriggerMine,
   EVIL_EYES_COOLDOWN_MS,
   EVIL_EYES_FREEZE_MS,
   getCompassHeading,
@@ -25,10 +26,13 @@ import {
   getWeaponInitialAmmo,
   getWeaponInitialReserve,
   getWeaponMaxReserve,
+  isMineArmed,
   isOperativeLoud,
   isSniperWeapon,
   isThirdPersonVehicle,
   isWeaponAllowedForCountry,
+  MINE_ARMING_DELAY_MS,
+  MINE_BLAST_RADIUS,
   RUSSIA_CRUISE_DAMAGE,
   RUSSIA_CRUISE_RADIUS,
   SESSION_RULE_AGREEMENT,
@@ -273,15 +277,41 @@ test('armor mitigation, limited weapon/mine reserves, and random supply nodes wo
       assert.equal(initRes, 999);
       assert.equal(maxRes, 999);
     } else if (wid === 'mine') {
+      assert.equal(WEAPONS.mine.magSize, 1, 'Each player can hold strictly 1 mine per life');
       assert.equal(initAmmo, 1);
       assert.equal(initRes, 0);
-      assert.equal(maxRes, 3);
+      assert.equal(maxRes, 0, 'Mines cannot be refilled from ammo crates until respawn');
     } else {
       assert.ok(initAmmo > 0 && initAmmo <= WEAPONS[wid].magSize);
       assert.equal(initRes, 0, `${wid} must start with 0 reserve bullets so players loot ammo on map`);
       assert.ok(maxRes > 0, `${wid} should refill reserve bullets from ammo packages`);
     }
   }
+
+  // Indiscriminate proximity mine arming + safe 2.25m placement clearance + 100% lethal kill through armor
+  const placedAt = 10_000;
+  const minePos = { x: 20, y: 1, z: 30, placedAt };
+  assert.equal(isMineArmed(placedAt, placedAt + 500), false);
+  assert.equal(isMineArmed(placedAt, placedAt + MINE_ARMING_DELAY_MS), true);
+  assert.equal(
+    doesEntityTriggerMine(minePos, { x: 20, y: 1, z: 32.25, alive: true, isVehicle: false }, placedAt + MINE_ARMING_DELAY_MS),
+    false,
+    'Placer standing still at placement clearance (2.25m) does not detonate prematurely'
+  );
+  assert.equal(
+    doesEntityTriggerMine(
+      minePos,
+      { x: 20.5, y: 1, z: 30.2, alive: true, isVehicle: false },
+      placedAt + MINE_ARMING_DELAY_MS
+    ),
+    true,
+    'Armed mine triggers indiscriminately on any operative (including placer) passing through it'
+  );
+  const mineDmg = Math.round(
+    computeWeaponDamage('mine', 'none', 0) * computeBlastFalloff(1.5, MINE_BLAST_RADIUS)
+  );
+  const fullArmorOutcome = applyArmorDamageSplit(100, 100, mineDmg, false);
+  assert.equal(fullArmorOutcome.nextHp, 0, 'Stepping on a mine must kill 100% even through 100 armor');
 
   assert.ok(SUPPLY_DROP_NODES.length >= 20);
   const occupied = SUPPLY_DROP_NODES.slice(0, 6).map((n) => ({ x: n.x, z: n.z }));

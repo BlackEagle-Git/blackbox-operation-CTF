@@ -38,12 +38,14 @@ import {
   computeVehicleWeaponDamage,
   computeWeaponDamage,
   COUNTRY_SPECIAL_COOLDOWN_MS,
+  doesEntityTriggerMine,
   EVIL_EYES_COOLDOWN_MS,
   EVIL_EYES_FREEZE_MS,
   EVIL_EYES_RANGE,
   getCountryRespawnSpec,
   getDefaultWeaponForCountry,
   isWeaponAllowedForCountry,
+  MINE_BLAST_RADIUS,
   RUSSIA_CRUISE_DAMAGE,
   RUSSIA_CRUISE_RADIUS,
   UK_FPV_BLAST_DAMAGE,
@@ -86,6 +88,7 @@ const PORT = Number(process.env.PORT) || 3000;
 // --- Authoritative Multiplayer Arena State (NO NPCs, Real Players Only) ---
 const clients = new Map<string, { ws: WebSocket; player: NetworkPlayer; signals: ClientSignalInput }>();
 const respawnTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const playerMinesLeft = new Map<string, number>();
 const mines = new Map<string, NetworkMine>();
 const pickups = new Map<string, NetworkPickup>();
 const evilEyeCasts = new Map<string, { at: number; used: boolean }>();
@@ -287,6 +290,39 @@ function applyAreaBlast(
       }
     }
   }
+  detonateMinesInBlast(attacker, ex, ey, ez, radius, 1);
+}
+
+function detonateMinesInBlast(
+  attacker: NetworkPlayer | null,
+  ex: number,
+  ey: number,
+  ez: number,
+  radius: number,
+  depth: number
+) {
+  if (depth > 3) return;
+  const triggered: NetworkMine[] = [];
+  for (const [mineId, mine] of mines.entries()) {
+    if (Math.hypot(mine.x - ex, mine.y - ey, mine.z - ez) <= radius) {
+      mines.delete(mineId);
+      triggered.push(mine);
+    }
+  }
+  for (const mine of triggered) {
+    const owner = attacker || clients.get(mine.ownerId)?.player || null;
+    broadcast({ type: 'explosion', x: mine.x, y: mine.y + 0.35, z: mine.z, radius: MINE_BLAST_RADIUS, style: 'standard' });
+    for (const { player: other } of clients.values()) {
+      if (!other.alive) continue;
+      const dist = Math.hypot(other.x - mine.x, other.y - mine.y, other.z - mine.z);
+      if (dist <= MINE_BLAST_RADIUS) {
+        const falloff = computeBlastFalloff(dist, MINE_BLAST_RADIUS);
+        const dmg = Math.round(computeWeaponDamage('mine', other.vehicleId, 0) * falloff);
+        applyDamageToPlayer(owner, other, dmg, 'Proximity Mine');
+      }
+    }
+    detonateMinesInBlast(owner, mine.x, mine.y, mine.z, MINE_BLAST_RADIUS, depth + 1);
+  }
 }
 
 function applyDamageToPlayer(
@@ -398,6 +434,7 @@ function applyDamageToPlayer(
       entry.player.alive = true;
       entry.player.frozenUntil = 0;
       entry.player.respawnAt = 0;
+      playerMinesLeft.set(target.id, 1);
       sendTo(entry.ws, {
         type: 'respawn',
         x: spawn.x,
@@ -750,6 +787,7 @@ async function startServer() {
         };
 
         clients.set(id, { ws, player, signals: joinSignals });
+        playerMinesLeft.set(id, 1);
         registered = true;
 
         sendTo(ws, {
@@ -827,16 +865,31 @@ async function startServer() {
         player.crouched = Boolean(msg.crouched);
         player.isLoud = Boolean(msg.isLoud);
 
-        // Check proximity mines for enemy players / vehicles
+        // Check armed proximity mines indiscriminately — ANY player (including placer) triggers and dies
+        const nowMineCheck = Date.now();
         for (const [mineId, mine] of mines.entries()) {
-          if (mine.ownerId === player.id) continue;
-          const dist = Math.hypot(player.x - mine.x, player.y - mine.y, player.z - mine.z);
-          if (dist < 2.8) {
+          if (
+            doesEntityTriggerMine(
+              mine,
+              { x: player.x, y: player.y, z: player.z, alive: player.alive, isVehicle: player.vehicleId !== 'none' },
+              nowMineCheck
+            )
+          ) {
             mines.delete(mineId);
             const owner = clients.get(mine.ownerId)?.player || null;
-            const dmg = computeWeaponDamage('mine', player.vehicleId, 0);
-            applyDamageToPlayer(owner, player, dmg, 'Proximity Mine');
-            broadcast({ type: 'explosion', x: mine.x, y: mine.y, z: mine.z, radius: 5.5 });
+            applyAreaBlast(
+              owner,
+              mine.x,
+              mine.y + 0.35,
+              mine.z,
+              MINE_BLAST_RADIUS,
+              WEAPONS.mine.damage,
+              'Proximity Mine',
+              true,
+              'standard'
+            );
+            broadcast(buildStateSnapshot());
+            break;
           }
         }
 
@@ -1051,6 +1104,7 @@ async function startServer() {
             }
           }
         }
+        detonateMinesInBlast(player, ex, ey, ez, radius, 1);
         return;
       }
 
@@ -1236,6 +1290,32 @@ async function startServer() {
         if (typeof msg.yaw === 'number' && Number.isFinite(msg.yaw)) dog.yaw = msg.yaw;
         if (typeof msg.pitch === 'number' && Number.isFinite(msg.pitch)) dog.pitch = msg.pitch;
         dog.moving = Boolean(msg.moving);
+        const nowDogMine = Date.now();
+        for (const [mineId, mine] of mines.entries()) {
+          if (
+            doesEntityTriggerMine(
+              mine,
+              { x: dog.x, y: dog.y, z: dog.z, alive: dog.hp > 0, isVehicle: false },
+              nowDogMine
+            )
+          ) {
+            mines.delete(mineId);
+            const owner = clients.get(mine.ownerId)?.player || null;
+            applyAreaBlast(
+              owner,
+              mine.x,
+              mine.y + 0.35,
+              mine.z,
+              MINE_BLAST_RADIUS,
+              WEAPONS.mine.damage,
+              'Proximity Mine',
+              true,
+              'standard'
+            );
+            broadcast(buildStateSnapshot());
+            break;
+          }
+        }
         return;
       }
 
@@ -1348,20 +1428,83 @@ async function startServer() {
 
       if (msg.type === 'place_mine' && player.alive && !isFrozen) {
         if (!isWeaponAllowedForCountry(player.country, 'mine')) return;
+        const remaining = playerMinesLeft.get(player.id) ?? 0;
+        if (remaining <= 0) return;
+        playerMinesLeft.set(player.id, remaining - 1);
         const mineId = crypto.randomUUID();
-        const mx = Number(msg.x) || player.x;
-        const mz = Number(msg.z) || player.z;
+        const rawMx = Number(msg.x);
+        const rawMz = Number(msg.z);
+        const mx = Number.isFinite(rawMx) ? Math.max(-140, Math.min(140, rawMx)) : player.x;
+        const mz = Number.isFinite(rawMz) ? Math.max(-140, Math.min(140, rawMz)) : player.z;
         mines.set(mineId, {
           id: mineId,
           ownerId: player.id,
           x: mx,
           y: groundHeightAt(mx, mz) + 0.08,
           z: mz,
+          placedAt: Date.now(),
         });
-        if (mines.size > 40) {
+        if (mines.size > 300) {
           const oldest = mines.keys().next().value;
           if (oldest) mines.delete(oldest);
         }
+        broadcast(buildStateSnapshot());
+        return;
+      }
+
+      if (msg.type === 'detonate_mine' && player.alive && !isFrozen) {
+        const mineId = typeof msg.mineId === 'string' ? msg.mineId : '';
+        const mine = mines.get(mineId);
+        if (!mine) return;
+        const dog = companions.get(`dog_${player.id}`);
+        const nowDet = Date.now();
+        const triggeredBySelf = doesEntityTriggerMine(
+          mine,
+          { x: player.x, y: player.y, z: player.z, alive: player.alive, isVehicle: player.vehicleId !== 'none' },
+          nowDet
+        );
+        const triggeredByDog =
+          Boolean(player.inRobotDog && dog) &&
+          doesEntityTriggerMine(
+            mine,
+            { x: dog!.x, y: dog!.y, z: dog!.z, alive: dog!.hp > 0, isVehicle: false },
+            nowDet
+          );
+        if (!triggeredBySelf && !triggeredByDog) return;
+        mines.delete(mineId);
+        const owner = clients.get(mine.ownerId)?.player || null;
+        applyAreaBlast(
+          owner,
+          mine.x,
+          mine.y + 0.35,
+          mine.z,
+          MINE_BLAST_RADIUS,
+          WEAPONS.mine.damage,
+          'Proximity Mine',
+          true,
+          'standard'
+        );
+        broadcast(buildStateSnapshot());
+        return;
+      }
+
+      if (msg.type === 'destroy_mine' && player.alive && !isFrozen) {
+        const mineId = typeof msg.mineId === 'string' ? msg.mineId : '';
+        const mine = mines.get(mineId);
+        if (!mine) return;
+        mines.delete(mineId);
+        applyAreaBlast(
+          player,
+          mine.x,
+          mine.y + 0.35,
+          mine.z,
+          MINE_BLAST_RADIUS,
+          WEAPONS.mine.damage,
+          'Proximity Mine',
+          true,
+          'standard'
+        );
+        broadcast(buildStateSnapshot());
         return;
       }
 
@@ -1469,6 +1612,7 @@ async function startServer() {
           cp.evilEyeReadyAt = 0;
           cp.specialReadyAt = 0;
           cp.inFpvDrone = false;
+          playerMinesLeft.set(cp.id, 1);
           sendTo(cws, {
             type: 'match_reset',
             x: spawn.x,

@@ -101,6 +101,14 @@ export async function ensureSchema(): Promise<void> {
             payload_json TEXT NOT NULL,
             created_at BIGINT NOT NULL
           );
+          CREATE TABLE IF NOT EXISTS arena_mines (
+            id TEXT PRIMARY KEY,
+            owner_id TEXT NOT NULL,
+            x DOUBLE PRECISION NOT NULL,
+            y DOUBLE PRECISION NOT NULL,
+            z DOUBLE PRECISION NOT NULL,
+            placed_at BIGINT NOT NULL
+          );
           CREATE TABLE IF NOT EXISTS game_sessions (
             id TEXT PRIMARY KEY,
             active INTEGER NOT NULL DEFAULT 1,

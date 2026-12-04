@@ -1066,6 +1066,14 @@ export function GameHud({
                     <span className="text-sm text-amber-300">RELOADING...</span>
                   ) : weaponSpec.infiniteAmmo ? (
                     <span className="text-amber-300">∞</span>
+                  ) : hud.weaponId === 'mine' ? (
+                    hud.ammo <= 0 ? (
+                      <span className="text-sm text-rose-400">0 / 0 · RESPAWN FOR MINE</span>
+                    ) : (
+                      <>
+                        {hud.ammo} <span className="text-xs sm:text-sm text-slate-400">/ 1</span>
+                      </>
+                    )
                   ) : hud.ammo === 0 && hud.reserve === 0 ? (
                     <span className="text-sm text-rose-400">0 / 0 · FIND BULLETS</span>
                   ) : (
@@ -1085,7 +1093,7 @@ export function GameHud({
                   {weaponSpec.infiniteAmmo
                     ? 'Unlimited Throwable'
                     : hud.weaponId === 'mine'
-                    ? 'Loaded · Reserve Mines'
+                    ? '1 Per Life · Respawn Only'
                     : 'In Mag · Reserve Bullets'}
                 </div>
               </div>

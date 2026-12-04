@@ -1,5 +1,5 @@
 import { createPool, ensureSchema, isSqlConfigured } from '../db/index.ts';
-import type { NetworkCompanion, NetworkPlayer } from '../game/types.ts';
+import type { NetworkCompanion, NetworkMine, NetworkPlayer } from '../game/types.ts';
 
 export interface ArenaSyncEvent {
   id: string;
@@ -16,6 +16,13 @@ interface StoredArenaEnvelope {
 
 const memPlayers = new Map<string, { envelope: StoredArenaEnvelope; updatedAt: number }>();
 const memEvents: ArenaSyncEvent[] = [];
+const memMines = new Map<string, NetworkMine>();
+
+export function __resetMemoryArenaForTests(): void {
+  memPlayers.clear();
+  memEvents.length = 0;
+  memMines.clear();
+}
 
 function parseEnvelope(rawJson: string): StoredArenaEnvelope | null {
   try {
@@ -35,6 +42,21 @@ function parseEnvelope(rawJson: string): StoredArenaEnvelope | null {
   }
 }
 
+export async function clearArenaMines(): Promise<void> {
+  memMines.clear();
+  if (isSqlConfigured()) {
+    try {
+      await ensureSchema();
+      const pool = createPool();
+      if (pool) {
+        await pool.query(`DELETE FROM arena_mines`);
+      }
+    } catch {
+      // ignore SQL cleanup failure
+    }
+  }
+}
+
 export async function syncArenaState(params: {
   player?: NetworkPlayer | null;
   companion?: NetworkCompanion | null;
@@ -44,6 +66,7 @@ export async function syncArenaState(params: {
   serverTime: number;
   players: NetworkPlayer[];
   companions: NetworkCompanion[];
+  mines: NetworkMine[];
   events: ArenaSyncEvent[];
 }> {
   const now = Date.now();
@@ -77,23 +100,50 @@ export async function syncArenaState(params: {
 
         for (const ev of incomingEvents) {
           if (!ev || typeof ev.id !== 'string' || typeof ev.kind !== 'string') continue;
+          const p = ev.payload || {};
+          if (ev.kind === 'mine_placed') {
+            const mineId = String(p.id || ev.id);
+            const mx = Number(p.x) || 0;
+            const my = Number(p.y) || 0;
+            const mz = Number(p.z) || 0;
+            const placedAt = Number(p.placedAt) || now;
+            await pool.query(
+              `INSERT INTO arena_mines (id, owner_id, x, y, z, placed_at)
+               VALUES ($1, $2, $3, $4, $5, $6)
+               ON CONFLICT (id) DO NOTHING`,
+              [mineId, String(p.ownerId || ev.senderId || 'unknown'), mx, my, mz, placedAt]
+            );
+          } else if (ev.kind === 'mine_destroyed') {
+            const ids = Array.isArray(p.ids)
+              ? p.ids.map((v) => String(v))
+              : p.id
+                ? [String(p.id)]
+                : [];
+            if (ids.length > 0) {
+              await pool.query(`DELETE FROM arena_mines WHERE id = ANY($1::text[])`, [ids]);
+            }
+          } else if (ev.kind === 'admin_session') {
+            await pool.query(`DELETE FROM arena_mines`);
+          }
+
           await pool.query(
             `INSERT INTO arena_events (id, kind, payload_json, created_at)
              VALUES ($1, $2, $3, $4)
              ON CONFLICT (id) DO NOTHING`,
-            [ev.id, ev.kind, JSON.stringify({ senderId: ev.senderId, payload: ev.payload || {} }), now]
+            [ev.id, ev.kind, JSON.stringify({ senderId: ev.senderId, payload: p }), now]
           );
         }
 
         await pool.query(`DELETE FROM arena_players WHERE updated_at < $1`, [now - 14000]);
         await pool.query(`DELETE FROM arena_events WHERE created_at < $1`, [now - 10000]);
 
-        const [playersRes, eventsRes] = await Promise.all([
+        const [playersRes, eventsRes, minesRes] = await Promise.all([
           pool.query(`SELECT payload_json FROM arena_players WHERE updated_at >= $1 LIMIT 40`, [now - 14000]),
           pool.query(
             `SELECT id, kind, payload_json, created_at FROM arena_events WHERE created_at > $1 ORDER BY created_at ASC LIMIT 60`,
             [since]
           ),
+          pool.query(`SELECT id, owner_id, x, y, z, placed_at FROM arena_mines LIMIT 300`),
         ]);
 
         const players: NetworkPlayer[] = [];
@@ -106,6 +156,14 @@ export async function syncArenaState(params: {
             companions.push(env.companion);
           }
         }
+        const mines: NetworkMine[] = minesRes.rows.map((row) => ({
+          id: String(row.id),
+          ownerId: String(row.owner_id),
+          x: Number(row.x) || 0,
+          y: Number(row.y) || 0,
+          z: Number(row.z) || 0,
+          placedAt: Number(row.placed_at) || 0,
+        }));
         const events: ArenaSyncEvent[] = [];
         for (const row of eventsRes.rows) {
           try {
@@ -124,7 +182,7 @@ export async function syncArenaState(params: {
             // ignore malformed row
           }
         }
-        return { serverTime: now, players, companions, events };
+        return { serverTime: now, players, companions, mines, events };
       }
     } catch (err) {
       console.warn('Supabase arena sync fallback:', err instanceof Error ? err.message : String(err));
@@ -143,12 +201,38 @@ export async function syncArenaState(params: {
   }
   for (const ev of incomingEvents) {
     if (!ev || typeof ev.id !== 'string' || typeof ev.kind !== 'string') continue;
+    const p = ev.payload || {};
+    if (ev.kind === 'mine_placed') {
+      const mineId = String(p.id || ev.id);
+      if (!memMines.has(mineId)) {
+        memMines.set(mineId, {
+          id: mineId,
+          ownerId: String(p.ownerId || ev.senderId || 'unknown'),
+          x: Number(p.x) || 0,
+          y: Number(p.y) || 0,
+          z: Number(p.z) || 0,
+          placedAt: Number(p.placedAt) || now,
+        });
+      }
+    } else if (ev.kind === 'mine_destroyed') {
+      const ids = Array.isArray(p.ids)
+        ? p.ids.map((v) => String(v))
+        : p.id
+          ? [String(p.id)]
+          : [];
+      for (const id of ids) {
+        memMines.delete(id);
+      }
+    } else if (ev.kind === 'admin_session') {
+      memMines.clear();
+    }
+
     if (!memEvents.some((m) => m.id === ev.id)) {
       memEvents.push({
         id: ev.id,
         kind: ev.kind,
         senderId: ev.senderId || '',
-        payload: ev.payload || {},
+        payload: p,
         createdAt: now,
       });
     }
@@ -170,6 +254,7 @@ export async function syncArenaState(params: {
     serverTime: now,
     players,
     companions,
+    mines: Array.from(memMines.values()),
     events: memEvents.filter((e) => e.createdAt > since),
   };
 }

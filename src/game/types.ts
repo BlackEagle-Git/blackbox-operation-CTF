@@ -180,6 +180,7 @@ export interface NetworkMine {
   x: number;
   y: number;
   z: number;
+  placedAt?: number;
 }
 
 export interface MatchSessionInfo {

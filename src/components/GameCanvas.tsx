@@ -27,6 +27,7 @@ import {
   CHINA_ROBOT_DOG_FIRE_RATE_MS,
   CHINA_ROBOT_DOG_MAX_HP,
   COUNTRY_SPECIAL_COOLDOWN_MS,
+  doesEntityTriggerMine,
   EVIL_EYES_COOLDOWN_MS,
   EVIL_EYES_RANGE,
   EVIL_EYES_SPEED,
@@ -38,10 +39,12 @@ import {
   getWeaponInitialAmmo,
   getWeaponInitialReserve,
   getWeaponMaxReserve,
+  isMineArmed,
   isOperativeLoud,
   isSniperWeapon,
   isThirdPersonVehicle,
   isWeaponAllowedForCountry,
+  MINE_BLAST_RADIUS,
   UK_FPV_MAX_DURATION_MS,
   UK_FPV_SPEED,
   USA_UAV_RADIUS,
@@ -306,6 +309,13 @@ interface GameCanvasProps {
     style?: ExplosionStyle
   ) => void;
   onPlaceMine: (x: number, z: number) => void;
+  onDetonateMine: (
+    mineId: string,
+    x: number,
+    y: number,
+    z: number,
+    destroyedByWeapon?: boolean
+  ) => void;
   onCastEvilEyes: (ox: number, oy: number, oz: number, dx: number, dy: number, dz: number) => void;
   onSendEvilEyesHit: (targetId: string) => void;
   onCallUsaAirstrike: (tx: number, tz: number) => void;
@@ -1252,6 +1262,7 @@ export function GameCanvas(props: GameCanvasProps) {
 
     const refillWeaponInventory = () => {
       for (const w of WEAPON_ORDER) {
+        if (w === 'mine') continue; // Mines are strictly 1 per life and never refilled by ammo crates
         sim.ammoMap[w] = WEAPONS[w].magSize;
         sim.reserveMap[w] = getWeaponMaxReserve(w);
       }
@@ -1272,7 +1283,7 @@ export function GameCanvas(props: GameCanvasProps) {
       if (pickupType === 'ammo') {
         for (const w of getCountryWeapons(country)) {
           const spec = WEAPONS[w];
-          if (spec.infiniteAmmo) continue;
+          if (w === 'mine' || spec.infiniteAmmo) continue;
           if (sim.ammoMap[w] < spec.magSize || sim.reserveMap[w] < getWeaponMaxReserve(w)) {
             return true;
           }
@@ -2149,15 +2160,19 @@ export function GameCanvas(props: GameCanvasProps) {
 
       if (activeWeaponId === 'mine') {
         camera.getWorldDirection(_forward);
-        const mx = sim.x + _forward.x * 1.6;
-        const mz = sim.z + _forward.z * 1.6;
-        propsRef.current.onPlaceMine(mx, mz);
-        spawnParticles(mx, groundHeightAt(mx, mz) + 0.2, mz, 5, 3, 0xef4444, 0.45);
-        if (sim.ammoMap.mine === 0 && sim.reserveMap.mine > 0) {
-          const take = Math.min(WEAPONS.mine.magSize, sim.reserveMap.mine);
-          sim.ammoMap.mine += take;
-          sim.reserveMap.mine -= take;
-        }
+        const rawMx = sim.x + _forward.x * 2.25;
+        const rawMz = sim.z + _forward.z * 2.25;
+        const resolvedMine = resolvePlayerWorldCollision(rawMx, rawMz, 0.35, colliders);
+        propsRef.current.onPlaceMine(resolvedMine.x, resolvedMine.z);
+        spawnParticles(
+          resolvedMine.x,
+          groundHeightAt(resolvedMine.x, resolvedMine.z) + 0.2,
+          resolvedMine.z,
+          5,
+          3,
+          0xef4444,
+          0.45
+        );
         return;
       }
 
@@ -2751,20 +2766,58 @@ export function GameCanvas(props: GameCanvasProps) {
         spawnParticles(cm.tx, py + 2.8, cm.tz, 2, 2.0, 0xe2e8f0, 0.9, 1.3);
       }
 
-      // Sync Mines (Realistic Circular Ribbed Landmines)
+      // Sync Mines (Persistent Destructible Circular Ribbed Landmines — Trigger Indiscriminately)
       const seenMines = new Set<string>();
+      const mineTargets: THREE.Object3D[] = [];
       for (const m of minesRef.current) {
         seenMines.add(m.id);
         let mg = mineMeshes.get(m.id);
         if (!mg) {
           mg = createLandmineMesh(false);
+          mg.userData.mineId = m.id;
           mg.position.set(m.x, groundHeightAt(m.x, m.z), m.z);
           scene.add(mg);
           mineMeshes.set(m.id, mg);
         }
+        mineTargets.push(mg);
+        const armed = isMineArmed(m.placedAt, nowMs);
         const led = mg.getObjectByName('mineLed') as THREE.Mesh | undefined;
         if (led) {
-          led.visible = Math.sin(now * 0.008) > -0.25;
+          led.visible = armed ? Math.sin(now * 0.016) > -0.15 : Math.sin(now * 0.005) > 0.2;
+        }
+        if (phase === 'playing' && !sim.isFrozen) {
+          const selfPl = remotePlayersRef.current.find((pl) => pl.id === localPlayerId);
+          const localAliveNow = !propsRef.current.respawning && (!selfPl || selfPl.alive);
+          const hitByOperative =
+            localAliveNow &&
+            doesEntityTriggerMine(
+              m,
+              {
+                x: sim.x,
+                y: sim.y,
+                z: sim.z,
+                alive: true,
+                isVehicle: localVehicleId !== 'none',
+              },
+              nowMs
+            );
+          const hitByDog =
+            localAliveNow &&
+            sim.dogActive &&
+            doesEntityTriggerMine(
+              m,
+              {
+                x: sim.dogX,
+                y: sim.dogY,
+                z: sim.dogZ,
+                alive: true,
+                isVehicle: false,
+              },
+              nowMs
+            );
+          if (hitByOperative || hitByDog) {
+            propsRef.current.onDetonateMine(m.id, m.x, m.y, m.z, false);
+          }
         }
       }
       for (const [id, mg] of mineMeshes.entries()) {
@@ -2887,8 +2940,9 @@ export function GameCanvas(props: GameCanvasProps) {
 
         let hitPlayerId: string | undefined;
         let hitCompanionId: string | undefined;
+        let hitMineId: string | undefined;
         let hitPoint: THREE.Vector3 | null = null;
-        let hitKind: 'player' | 'world' | 'none' = 'none';
+        let hitKind: 'player' | 'mine' | 'world' | 'none' = 'none';
 
         if (segLen > 0.0001) {
           _v2.divideScalar(segLen);
@@ -2916,11 +2970,28 @@ export function GameCanvas(props: GameCanvasProps) {
             }
           }
 
+          if (mineTargets.length > 0) {
+            const mHits = _raycaster.intersectObjects(mineTargets, true);
+            if (mHits.length > 0 && mHits[0].distance < bestDist) {
+              let obj: THREE.Object3D | null = mHits[0].object;
+              while (obj && !obj.userData.mineId) obj = obj.parent;
+              if (obj && obj.userData.mineId) {
+                bestDist = mHits[0].distance;
+                hitPlayerId = undefined;
+                hitCompanionId = undefined;
+                hitMineId = obj.userData.mineId as string;
+                hitPoint = mHits[0].point.clone();
+                hitKind = 'mine';
+              }
+            }
+          }
+
           const wHits = _raycaster.intersectObjects(worldCollidableMeshes, true);
           if (wHits.length > 0 && wHits[0].distance < bestDist) {
             bestDist = wHits[0].distance;
             hitPlayerId = undefined;
             hitCompanionId = undefined;
+            hitMineId = undefined;
             hitPoint = wHits[0].point.clone();
             hitKind = 'world';
           }
@@ -2940,7 +3011,14 @@ export function GameCanvas(props: GameCanvasProps) {
           const impY = hitPoint ? hitPoint.y : nextY;
           const impZ = hitPoint ? hitPoint.z : nextZ;
 
-          if (pr.splashRadius > 0) {
+          if (hitKind === 'mine' && hitMineId) {
+            spawnParticles(impX, impY + 0.15, impZ, 12, 8, 0xf97316, 0.75, 0.9);
+            if (pr.isLocalOwned) {
+              sim.hitmarkerAt = now;
+              soundEngine.playHitmarker(true);
+              propsRef.current.onDetonateMine(hitMineId, impX, impY, impZ, true);
+            }
+          } else if (pr.splashRadius > 0) {
             const expScale = Math.max(0.75, pr.splashRadius / 7);
             soundEngine.playExplosion(expScale);
             spawnMultiStageExplosion(impX, Math.max(gh + 0.35, impY), impZ, pr.splashRadius, pr.explosionStyle);
@@ -2955,6 +3033,11 @@ export function GameCanvas(props: GameCanvasProps) {
                 pr.isSecondary,
                 pr.explosionStyle
               );
+              for (const m of minesRef.current) {
+                if (Math.hypot(m.x - impX, m.y - impY, m.z - impZ) <= pr.splashRadius) {
+                  propsRef.current.onDetonateMine(m.id, m.x, m.y, m.z, true);
+                }
+              }
             }
           } else if (hitKind === 'player' && (hitPlayerId || hitCompanionId)) {
             const isPotatoHit = pr.weaponId === 'potato';

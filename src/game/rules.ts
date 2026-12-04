@@ -626,12 +626,12 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
   mine: {
     id: 'mine',
     name: 'Prox Mine',
-    role: 'Anti-Vehicle / Trap Charge',
+    role: 'Anti-Personnel / Trap Charge',
     slot: 7,
     damage: 240,
     vehicleMultiplier: 2.8,
     fireRateMs: 700,
-    magSize: 3,
+    magSize: 1,
     reloadMs: 2200,
     spread: 0,
     pellets: 0,
@@ -691,7 +691,7 @@ export function isSniperWeapon(weaponId: WeaponId): boolean {
 export function getWeaponInitialAmmo(weaponId: WeaponId): number {
   const spec = WEAPONS[weaponId];
   if (spec.infiniteAmmo) return 999;
-  if (weaponId === 'mine') return 1; // 1 starter mine; find bullet/supply crates for up to 3/3
+  if (weaponId === 'mine') return 1; // Strictly 1 mine per life; not included in ammo crates
   if (spec.splashRadius > 0) return 1; // 1 starter warhead
   if (spec.isSniper) return Math.min(spec.magSize, 3);
   if (spec.pellets > 1) return Math.min(spec.magSize, 4);
@@ -701,13 +701,13 @@ export function getWeaponInitialAmmo(weaponId: WeaponId): number {
 export function getWeaponInitialReserve(weaponId: WeaponId): number {
   const spec = WEAPONS[weaponId];
   if (spec.infiniteAmmo) return 999; // Only Algerian Batata (∞) is unlimited
-  return 0; // Players must find bullet & mine packages on the map
+  return 0; // Players must find bullet packages on the map (mines stay 0 until respawn)
 }
 
 export function getWeaponMaxReserve(weaponId: WeaponId): number {
   const spec = WEAPONS[weaponId];
   if (spec.infiniteAmmo) return 999;
-  if (weaponId === 'mine') return 3;
+  if (weaponId === 'mine') return 0; // Strictly 1 mine per life, never refilled by ammo crates
   if (spec.splashRadius > 0) return 6;
   if (spec.isSniper) return spec.magSize * 4;
   if (spec.pellets > 1) return 32;
@@ -1143,6 +1143,28 @@ export function isOperativeLoud(params: {
   if (params.sprinting && params.movingSpeed > 1.2) return true;
   if (!params.crouched && params.movingSpeed > 6.5) return true;
   return false;
+}
+
+export const MINE_ARMING_DELAY_MS = 2000;
+export const MINE_TRIGGER_RADIUS_HUMAN = 1.95;
+export const MINE_TRIGGER_RADIUS_VEHICLE = 3.2;
+export const MINE_BLAST_RADIUS = 6.5;
+
+export function isMineArmed(placedAt: number | undefined, now: number): boolean {
+  return now - (placedAt || 0) >= MINE_ARMING_DELAY_MS;
+}
+
+export function doesEntityTriggerMine(
+  mine: { x: number; y: number; z: number; placedAt?: number },
+  entity: { x: number; y: number; z: number; alive: boolean; isVehicle: boolean },
+  now: number
+): boolean {
+  if (!entity.alive) return false;
+  if (!isMineArmed(mine.placedAt, now)) return false;
+  const triggerDist = entity.isVehicle ? MINE_TRIGGER_RADIUS_VEHICLE : MINE_TRIGGER_RADIUS_HUMAN;
+  const horiz = Math.hypot(entity.x - mine.x, entity.z - mine.z);
+  const vert = Math.abs(entity.y - mine.y);
+  return horiz < triggerDist && vert < 3.4;
 }
 
 export function getCompassHeading(yaw: number): { degrees: number; cardinal: string } {

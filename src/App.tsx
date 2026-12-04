@@ -22,6 +22,7 @@ import {
   getDefaultWeaponForCountry,
   getWeaponInitialAmmo,
   getWeaponInitialReserve,
+  MINE_BLAST_RADIUS,
   RUSSIA_CRUISE_DAMAGE,
   RUSSIA_CRUISE_RADIUS,
   SESSION_RULE_AGREEMENT,
@@ -240,6 +241,9 @@ export default function App() {
   const lastCampfireHealRef = useRef<number>(0);
   const remotePlayersRef = useRef<NetworkPlayer[]>([]);
   const minesRef = useRef<NetworkMine[]>([]);
+  const recentlyPlacedMinesRef = useRef<Map<string, NetworkMine>>(new Map());
+  const recentlyDestroyedMinesRef = useRef<Map<string, number>>(new Map());
+  const applyLocalDamageRef = useRef<((rawDmg: number, sourceLabel: string, attackerId?: string) => void) | null>(null);
   const pickupsRef = useRef<NetworkPickup[]>([]);
   const companionsRef = useRef<NetworkCompanion[]>([]);
   const fpvDronesRef = useRef<NetworkFpvDrone[]>([]);
@@ -919,7 +923,7 @@ export default function App() {
             if (supplyType === 'armor') {
               showToast('Tactical Armor Restored (+100)!');
             } else if (supplyType === 'ammo') {
-              showToast('Bullet & Mine Crate: Full Ammo Refilled!');
+              showToast('Ammo Crate: Full Bullets & Rockets Refilled!');
             } else {
               showToast('Medkit Package: Health Restored!');
             }
@@ -1142,6 +1146,7 @@ export default function App() {
         }, resp.ms);
       }
     };
+    applyLocalDamageRef.current = applyLocalDamage;
 
     const timer = window.setInterval(async () => {
       if (cancelled || inFlight || wsConnectedRef.current) return;
@@ -1172,6 +1177,7 @@ export default function App() {
           serverTime?: number;
           players?: NetworkPlayer[];
           companions?: NetworkCompanion[];
+          mines?: NetworkMine[];
           session?: MatchSessionInfo;
           events?: Array<{ id: string; kind: string; senderId: string; payload: Record<string, unknown> }>;
         };
@@ -1189,6 +1195,27 @@ export default function App() {
           const othersDogs = data.companions.filter((c) => c && c.ownerId !== me.id);
           const ownLocal = companionsRef.current.find((c) => c.ownerId === me.id);
           companionsRef.current = ownLocal && me.inRobotDog ? [ownLocal, ...othersDogs] : othersDogs;
+        }
+        if (Array.isArray(data.mines)) {
+          const nowM = Date.now();
+          for (const [did, ts] of recentlyDestroyedMinesRef.current.entries()) {
+            if (nowM - ts > 4000) recentlyDestroyedMinesRef.current.delete(did);
+          }
+          const serverMineMap = new Map<string, NetworkMine>();
+          for (const m of data.mines) {
+            if (m && m.id && !recentlyDestroyedMinesRef.current.has(m.id)) {
+              serverMineMap.set(m.id, m);
+              recentlyPlacedMinesRef.current.delete(m.id);
+            }
+          }
+          for (const [pid, pm] of recentlyPlacedMinesRef.current.entries()) {
+            if (nowM - (pm.placedAt || nowM) > 4000 || recentlyDestroyedMinesRef.current.has(pid)) {
+              recentlyPlacedMinesRef.current.delete(pid);
+            } else if (!serverMineMap.has(pid)) {
+              serverMineMap.set(pid, pm);
+            }
+          }
+          minesRef.current = Array.from(serverMineMap.values());
         }
         if (Array.isArray(data.events)) {
           for (const ev of data.events) {
@@ -1356,16 +1383,35 @@ export default function App() {
                 }
               }
             } else if (ev.kind === 'mine_placed') {
-              minesRef.current = [
-                ...minesRef.current.slice(-24),
-                {
-                  id: String(p.id || ev.id),
-                  ownerId: ev.senderId,
-                  x: Number(p.x) || 0,
-                  y: Number(p.y) || 0,
-                  z: Number(p.z) || 0,
-                },
-              ];
+              const mId = String(p.id || ev.id);
+              if (!recentlyDestroyedMinesRef.current.has(mId) && !minesRef.current.some((m) => m.id === mId)) {
+                minesRef.current = [
+                  ...minesRef.current,
+                  {
+                    id: mId,
+                    ownerId: String(p.ownerId || ev.senderId),
+                    x: Number(p.x) || 0,
+                    y: Number(p.y) || 0,
+                    z: Number(p.z) || 0,
+                    placedAt: Number(p.placedAt) || Date.now(),
+                  },
+                ];
+              }
+            } else if (ev.kind === 'mine_destroyed') {
+              const ids = Array.isArray(p.ids)
+                ? p.ids.map((v) => String(v))
+                : p.id
+                  ? [String(p.id)]
+                  : [];
+              if (ids.length > 0) {
+                const delSet = new Set(ids);
+                const nowDel = Date.now();
+                for (const id of ids) {
+                  recentlyDestroyedMinesRef.current.set(id, nowDel);
+                  recentlyPlacedMinesRef.current.delete(id);
+                }
+                minesRef.current = minesRef.current.filter((m) => !delSet.has(m.id));
+              }
             }
           }
         }
@@ -1677,15 +1723,93 @@ export default function App() {
         }}
         onPlaceMine={(x, z) => {
           if (sendWs({ type: 'place_mine', x, z })) return;
+          const placedAt = Date.now();
           const mine: NetworkMine = {
             id: crypto.randomUUID(),
             ownerId: localPlayerRef.current?.id || 'local',
             x,
-            y: groundHeightAt(x, z),
+            y: groundHeightAt(x, z) + 0.08,
             z,
+            placedAt,
           };
-          minesRef.current = [...minesRef.current.slice(-24), mine];
+          recentlyPlacedMinesRef.current.set(mine.id, mine);
+          minesRef.current = [...minesRef.current, mine];
           queueArenaEvent('mine_placed', { ...mine });
+        }}
+        onDetonateMine={(mineId, x, y, z, destroyedByWeapon) => {
+          if (wsConnectedRef.current) {
+            sendWs({ type: destroyedByWeapon ? 'destroy_mine' : 'detonate_mine', mineId });
+            return;
+          }
+          const triggerMineRecursive = (targetId: string, depth: number) => {
+            if (depth > 3) return;
+            const found = minesRef.current.find((m) => m.id === targetId);
+            if (!found) return;
+            recentlyDestroyedMinesRef.current.set(found.id, Date.now());
+            recentlyPlacedMinesRef.current.delete(found.id);
+            minesRef.current = minesRef.current.filter((m) => m.id !== found.id);
+
+            const mx = found.x;
+            const my = found.y || y;
+            const mz = found.z;
+            soundEngine.playExplosion(1.0);
+            netEventsRef.current.push({
+              kind: 'explosion',
+              x: mx,
+              y: my + 0.35,
+              z: mz,
+              radius: MINE_BLAST_RADIUS,
+              style: 'standard',
+            });
+            queueArenaEvent('mine_destroyed', { id: found.id });
+            queueArenaEvent('explosion', {
+              attackerId: destroyedByWeapon ? localPlayerRef.current?.id || found.ownerId : found.ownerId,
+              x: mx,
+              y: my + 0.35,
+              z: mz,
+              radius: MINE_BLAST_RADIUS,
+              damage: WEAPONS.mine.damage,
+              style: 'standard',
+              source: 'Proximity Mine',
+            });
+
+            const me = localPlayerRef.current;
+            if (me && me.alive) {
+              const dist = Math.hypot(me.x - mx, me.y - my, me.z - mz);
+              if (dist <= MINE_BLAST_RADIUS) {
+                const falloff = computeBlastFalloff(dist, MINE_BLAST_RADIUS);
+                const dmg = Math.round(computeWeaponDamage('mine', me.vehicleId, 0) * falloff);
+                applyLocalDamageRef.current?.(dmg, 'Proximity Mine', found.ownerId);
+              }
+            }
+            if (me && me.inRobotDog) {
+              const ownDog = companionsRef.current.find((c) => c.ownerId === me.id);
+              if (ownDog) {
+                const dDist = Math.hypot(ownDog.x - mx, ownDog.y - my, ownDog.z - mz);
+                if (dDist <= MINE_BLAST_RADIUS) {
+                  ownDog.hp = Math.max(
+                    0,
+                    ownDog.hp - Math.round(WEAPONS.mine.damage * computeBlastFalloff(dDist, MINE_BLAST_RADIUS))
+                  );
+                  if (ownDog.hp <= 0) {
+                    me.inRobotDog = false;
+                    companionsRef.current = companionsRef.current.filter((c) => c.ownerId !== me.id);
+                    netEventsRef.current.push({ kind: 'dog_ended', reason: 'destroyed' });
+                    showToast('PLA Robot Dog Destroyed by Mine!');
+                  }
+                }
+              }
+            }
+
+            const nearby = minesRef.current.filter(
+              (other) => Math.hypot(other.x - mx, other.y - my, other.z - mz) <= MINE_BLAST_RADIUS
+            );
+            for (const nm of nearby) {
+              triggerMineRecursive(nm.id, depth + 1);
+            }
+          };
+
+          triggerMineRecursive(mineId, 1);
         }}
         onCastEvilEyes={(ox, oy, oz, dx, dy, dz) => {
           if (sendWs({ type: 'cast_evil_eyes', ox, oy, oz, dx, dy, dz })) return;
@@ -1859,7 +1983,7 @@ export default function App() {
           if (pickup.type === 'armor') {
             showToast('Tactical Armor Restored (+100)!');
           } else if (pickup.type === 'ammo') {
-            showToast('Bullet & Mine Crate: Full Ammo Refilled!');
+            showToast('Ammo Crate: Full Bullets & Rockets Refilled!');
           } else {
             showToast('Medkit Package: Health Restored!');
           }

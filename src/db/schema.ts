@@ -48,6 +48,15 @@ export const sessionParticipants = pgTable('session_participants', {
   updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
 });
 
+export const arenaMines = pgTable('arena_mines', {
+  id: text('id').primaryKey(),
+  ownerId: text('owner_id').notNull(),
+  x: text('x').notNull(),
+  y: text('y').notNull(),
+  z: text('z').notNull(),
+  placedAt: bigint('placed_at', { mode: 'number' }).notNull(),
+});
+
 export const usersRelations = relations(users, ({ many }) => ({
   matchScores: many(matchScores),
 }));
