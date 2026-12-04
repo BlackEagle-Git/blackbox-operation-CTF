@@ -221,8 +221,11 @@ export default function App() {
       dogMaxHp: CHINA_ROBOT_DOG_MAX_HP,
       dogSec: 0,
       dyingActive: false,
+      fps: 0,
     };
   });
+  const [pingMs, setPingMs] = useState<number | null>(null);
+  const lastPingUiUpdateRef = useRef<number>(0);
 
   const wsRef = useRef<WebSocket | null>(null);
   const wsConnectedRef = useRef<boolean>(false);
@@ -580,6 +583,8 @@ export default function App() {
       setScore(0);
       setKills(0);
       setCardsCollected([]);
+      setPingMs(null);
+      lastPingUiUpdateRef.current = 0;
       setPhase('playing');
       document.body.dataset.state = 'playing';
 
@@ -623,6 +628,7 @@ export default function App() {
         dogMaxHp: CHINA_ROBOT_DOG_MAX_HP,
         dogSec: 0,
         dyingActive: false,
+        fps: 0,
         specialCooldownSec: 0,
         evilEyeCooldownSec: 0,
       }));
@@ -662,6 +668,7 @@ export default function App() {
               hwSig: hwSigRef.current,
             })
           );
+          ws.send(JSON.stringify({ type: 'ping', t: performance.now() }));
         };
 
         ws.onerror = () => {
@@ -677,6 +684,15 @@ export default function App() {
           try {
             msg = JSON.parse(ev.data);
           } catch {
+            return;
+          }
+
+          if (msg.type === 'pong') {
+            const sentAt = Number(msg.t);
+            if (Number.isFinite(sentAt)) {
+              const rtt = Math.max(1, Math.round(performance.now() - sentAt));
+              setPingMs((prev) => (prev === null ? rtt : Math.round(prev * 0.4 + rtt * 0.6)));
+            }
             return;
           }
 
@@ -1076,6 +1092,17 @@ export default function App() {
     return false;
   }, []);
 
+  // Periodic WebSocket RTT ping measurement while playing
+  useEffect(() => {
+    if (phase !== 'playing') return;
+    const timer = window.setInterval(() => {
+      if (wsConnectedRef.current && wsRef.current?.readyState === WebSocket.OPEN) {
+        wsRef.current.send(JSON.stringify({ type: 'ping', t: performance.now() }));
+      }
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [phase]);
+
   // High-frequency HTTP-based Supabase arena sync whenever WebSocket is unavailable (Vercel serverless)
   useEffect(() => {
     if (phase !== 'playing') return;
@@ -1159,6 +1186,7 @@ export default function App() {
         const deadReport = pendingDeadReportRef.current;
         pendingDeadReportRef.current = null;
 
+        const reqStart = performance.now();
         const res = await fetch('/api/arena', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1173,6 +1201,12 @@ export default function App() {
           }),
         });
         if (!res.ok || cancelled || wsConnectedRef.current) return;
+        const rtt = Math.max(1, Math.round(performance.now() - reqStart));
+        const uiNow = performance.now();
+        if (lastPingUiUpdateRef.current === 0 || uiNow - lastPingUiUpdateRef.current >= 700) {
+          lastPingUiUpdateRef.current = uiNow;
+          setPingMs((prev) => (prev === null ? rtt : Math.round(prev * 0.4 + rtt * 0.6)));
+        }
         const data = (await res.json()) as {
           serverTime?: number;
           players?: NetworkPlayer[];
@@ -2019,6 +2053,7 @@ export default function App() {
       {phase === 'playing' && (
         <GameHud
           hud={hud}
+          pingMs={pingMs}
           players={remotePlayersRef.current}
           companions={companionsRef.current}
           localPlayerId={localPlayerId}

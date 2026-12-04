@@ -214,6 +214,7 @@ export interface HudLiveSnapshot {
   dogMaxHp: number;
   dogSec: number;
   dyingActive: boolean;
+  fps: number;
 }
 
 export interface TouchInputState {
@@ -1250,6 +1251,7 @@ export function GameCanvas(props: GameCanvasProps) {
       dogLastSync: 0,
       dogStartedAt: 0,
       dogExpiresAt: 0,
+      fps: 0,
     };
 
     const resetWeaponInventory = () => {
@@ -2274,6 +2276,8 @@ export function GameCanvas(props: GameCanvasProps) {
 
     let frameId = 0;
     let prevTime = performance.now();
+    let fpsFrames = 0;
+    let fpsWindowStart = prevTime;
 
     function afterDraw(cb: () => void) {
       if (disposed) return;
@@ -2343,6 +2347,16 @@ export function GameCanvas(props: GameCanvasProps) {
       const rawDt = (now - prevTime) / 1000;
       prevTime = now;
       const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
+
+      fpsFrames += 1;
+      const fpsElapsed = now - fpsWindowStart;
+      if (fpsElapsed >= 500) {
+        sim.fps = Math.max(1, Math.round((fpsFrames * 1000) / fpsElapsed));
+        fpsFrames = 0;
+        fpsWindowStart = now;
+      } else if (sim.fps === 0 && rawDt > 0 && fpsFrames >= 2) {
+        sim.fps = Math.max(1, Math.min(240, Math.round(1 / Math.max(0.004, rawDt))));
+      }
 
       const {
         phase,
@@ -3965,6 +3979,7 @@ export function GameCanvas(props: GameCanvasProps) {
             dogMaxHp: myCompanion ? myCompanion.maxHp : CHINA_ROBOT_DOG_MAX_HP,
             dogSec: sim.dogActive ? Math.max(0, Math.ceil((sim.dogExpiresAt - nowMs) / 1000)) : 0,
             dyingActive: isDead,
+            fps: sim.fps,
           });
         }
       } else {

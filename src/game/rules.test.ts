@@ -15,11 +15,15 @@ import {
   doesEntityTriggerMine,
   EVIL_EYES_COOLDOWN_MS,
   EVIL_EYES_FREEZE_MS,
+  formatFpsRate,
+  formatPingRate,
   getCompassHeading,
   getCountryRespawnSpec,
   getCountrySpecialSpec,
   getCountryWeapons,
   getDefaultWeaponForCountry,
+  getFpsStatusTone,
+  getPingStatusTone,
   getScopeZoomSpec,
   getVehicleChaseCameraOffset,
   getWeaponBallistics,
@@ -349,3 +353,25 @@ test('national special abilities assign 10-minute cooldown to USA, Russia, China
   assert.equal(dz.id, 'evil_eyes');
   assert.equal(dz.cooldownMs, 10000);
 });
+
+test('FPS and ping telemetry formatting and status thresholds behave cleanly', () => {
+  assert.equal(formatFpsRate(0), '--');
+  assert.equal(formatFpsRate(null), '--');
+  assert.equal(formatFpsRate(59.6), '60');
+
+  assert.equal(formatPingRate(null), '--');
+  assert.equal(formatPingRate(-5), '--');
+  assert.equal(formatPingRate(0.2), '1ms');
+  assert.equal(formatPingRate(42.4), '42ms');
+
+  assert.equal(getFpsStatusTone(0), 'neutral');
+  assert.equal(getFpsStatusTone(60), 'good');
+  assert.equal(getFpsStatusTone(38), 'warn');
+  assert.equal(getFpsStatusTone(18), 'bad');
+
+  assert.equal(getPingStatusTone(null), 'neutral');
+  assert.equal(getPingStatusTone(24), 'good');
+  assert.equal(getPingStatusTone(110), 'warn');
+  assert.equal(getPingStatusTone(220), 'bad');
+});
+

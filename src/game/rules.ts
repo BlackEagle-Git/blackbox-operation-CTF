@@ -1176,3 +1176,38 @@ export function getCompassHeading(yaw: number): { degrees: number; cardinal: str
   return { degrees, cardinal };
 }
 
+export type TelemetryTone = 'good' | 'warn' | 'bad' | 'neutral';
+
+export function formatFpsRate(fps: number | null | undefined): string {
+  if (typeof fps !== 'number' || !Number.isFinite(fps) || fps <= 0) {
+    return '--';
+  }
+  return `${Math.round(fps)}`;
+}
+
+export function formatPingRate(pingMs: number | null | undefined): string {
+  if (typeof pingMs !== 'number' || !Number.isFinite(pingMs) || pingMs < 0) {
+    return '--';
+  }
+  return `${Math.max(1, Math.round(pingMs))}ms`;
+}
+
+export function getFpsStatusTone(fps: number | null | undefined): TelemetryTone {
+  if (typeof fps !== 'number' || !Number.isFinite(fps) || fps <= 0) {
+    return 'neutral';
+  }
+  if (fps >= 50) return 'good';
+  if (fps >= 30) return 'warn';
+  return 'bad';
+}
+
+export function getPingStatusTone(pingMs: number | null | undefined): TelemetryTone {
+  if (typeof pingMs !== 'number' || !Number.isFinite(pingMs) || pingMs < 0) {
+    return 'neutral';
+  }
+  if (pingMs < 70) return 'good';
+  if (pingMs <= 150) return 'warn';
+  return 'bad';
+}
+
+

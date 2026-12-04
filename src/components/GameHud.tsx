@@ -23,15 +23,27 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import {
+  formatFpsRate,
+  formatPingRate,
   getCompassHeading,
   getCountrySpecialSpec,
   getCountryWeapons,
+  getFpsStatusTone,
+  getPingStatusTone,
   isSniperWeapon,
+  type TelemetryTone,
   VEHICLES,
   WEAPONS,
 } from '../game/rules.ts';
 import type { HudLiveSnapshot, TouchInputState } from './GameCanvas.tsx';
 import type { CountryCode, KillFeedItem, NetworkCompanion, NetworkPlayer, WeaponId } from '../game/types.ts';
+
+function getToneTextClass(tone: TelemetryTone): string {
+  if (tone === 'good') return 'text-emerald-400';
+  if (tone === 'warn') return 'text-amber-400';
+  if (tone === 'bad') return 'text-rose-400';
+  return 'text-slate-300';
+}
 
 function formatCooldown(sec: number): string {
   const m = Math.floor(sec / 60);
@@ -57,6 +69,7 @@ function SpecialIcon({ country, className }: { country: CountryCode; className?:
 
 interface GameHudProps {
   hud: HudLiveSnapshot;
+  pingMs: number | null;
   players: NetworkPlayer[];
   companions: NetworkCompanion[];
   localPlayerId: string | null;
@@ -76,6 +89,7 @@ interface GameHudProps {
 
 export function GameHud({
   hud,
+  pingMs,
   players,
   companions,
   localPlayerId,
@@ -585,7 +599,7 @@ export function GameHud({
       )}
 
       {/* Top Perimeter Clusters */}
-      <div className="relative z-10 flex items-start justify-between gap-2 sm:gap-4">
+      <div className="relative z-10 flex flex-wrap sm:flex-nowrap items-start justify-between gap-2 sm:gap-4">
         <div className="flex items-start gap-1.5 sm:gap-3 min-w-0">
           <div className="cryzen-hud-box w-16 h-16 sm:w-24 sm:h-24 md:w-28 md:h-28 rounded relative overflow-hidden shrink-0">
             <svg viewBox="-140 -140 280 280" className="w-full h-full">
@@ -670,10 +684,37 @@ export function GameHud({
           </div>
         </div>
 
-        {/* Top-Center: Compact Tactical Bearing Compass */}
-        <div className="hidden sm:flex cryzen-hud-box px-3 py-1 rounded items-center gap-2 font-mono-tabular">
-          <span className="text-[11px] font-bold text-amber-400">{heading.cardinal}</span>
-          <span className="text-[11px] text-slate-300">{String(heading.degrees).padStart(3, '0')}°</span>
+        {/* Top-Center: Tactical Bearing Compass + Live FPS & Ping Telemetry */}
+        <div className="order-3 basis-full flex justify-center sm:order-none sm:basis-auto">
+          <div
+            data-testid="top-telemetry-bar"
+            className="cryzen-hud-box px-2.5 sm:px-3 py-1 rounded flex items-center gap-2 sm:gap-2.5 font-mono-tabular text-[11px]"
+          >
+            <div className="hidden sm:flex items-center gap-1.5">
+              <span className="font-bold text-amber-400">{heading.cardinal}</span>
+              <span className="text-slate-300">{String(heading.degrees).padStart(3, '0')}°</span>
+            </div>
+            <div className="hidden sm:block h-3.5 w-px bg-white/15" />
+            <div className="flex items-center gap-1" title="Frames Per Second">
+              <span className="text-[10px] uppercase tracking-wider text-slate-400">FPS</span>
+              <span
+                data-testid="hud-fps"
+                className={`font-bold ${getToneTextClass(getFpsStatusTone(hud.fps))}`}
+              >
+                {formatFpsRate(hud.fps)}
+              </span>
+            </div>
+            <div className="h-3.5 w-px bg-white/15" />
+            <div className="flex items-center gap-1" title="Network Round-Trip Ping">
+              <span className="text-[10px] uppercase tracking-wider text-slate-400">PING</span>
+              <span
+                data-testid="hud-ping"
+                className={`font-bold ${getToneTextClass(getPingStatusTone(pingMs))}`}
+              >
+                {formatPingRate(pingMs)}
+              </span>
+            </div>
+          </div>
         </div>
 
         {/* Top-Right: Score + Kills + Utility Buttons */}

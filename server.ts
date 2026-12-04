@@ -708,6 +708,11 @@ async function startServer() {
         return;
       }
 
+      if (msg.type === 'ping') {
+        sendTo(ws, { type: 'pong', t: msg.t });
+        return;
+      }
+
       if (msg.type === 'join') {
         const requestedAdmin = Boolean(msg.isAdmin);
         const adminCode = typeof msg.adminCode === 'string' ? msg.adminCode : '';
