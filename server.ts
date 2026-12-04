@@ -6,8 +6,6 @@ import express from 'express';
 import dotenv from 'dotenv';
 import { WebSocketServer, WebSocket } from 'ws';
 import { createServer as createViteServer } from 'vite';
-import { requireAuth } from './src/middleware/auth.ts';
-import type { AuthRequest } from './src/middleware/auth.ts';
 import { ensureSchema, isSqlConfigured } from './src/db/index.ts';
 import {
   clearHighScores,
@@ -601,11 +599,13 @@ async function startServer() {
     }
   });
 
-  app.get('/api/user/profile', requireAuth, async (req: AuthRequest, res) => {
+  app.get('/api/user/profile', async (req, res) => {
     try {
-      const uid = req.user!.uid;
-      const email = req.user!.email || '';
-      const user = await getOrCreateUser(uid, email);
+      const rawDeviceId = typeof req.query?.deviceId === 'string' ? req.query.deviceId.trim() : '';
+      if (!rawDeviceId) {
+        return res.status(400).json({ error: 'Missing operative deviceId.' });
+      }
+      const user = await getOrCreateUser(`op_${rawDeviceId.slice(0, 64)}`, '');
       res.json({ profile: user });
     } catch (error) {
       console.error('Failed to fetch user profile:', error);
@@ -613,14 +613,16 @@ async function startServer() {
     }
   });
 
-  app.post('/api/user/profile', requireAuth, async (req: AuthRequest, res) => {
+  app.post('/api/user/profile', async (req, res) => {
     try {
-      const uid = req.user!.uid;
-      const email = req.user!.email || '';
+      const rawDeviceId = typeof req.body?.deviceId === 'string' ? req.body.deviceId.trim() : '';
+      if (!rawDeviceId) {
+        return res.status(400).json({ error: 'Missing operative deviceId.' });
+      }
       const rawName = typeof req.body?.displayName === 'string' ? req.body.displayName : 'Operative';
       const gender = req.body?.gender === 'female' ? 'female' : 'male';
       const country = typeof req.body?.country === 'string' ? req.body.country : 'usa';
-      const user = await getOrCreateUser(uid, email, rawName, gender, country);
+      const user = await getOrCreateUser(`op_${rawDeviceId.slice(0, 64)}`, '', rawName, gender, country);
       res.json({ profile: user });
     } catch (error) {
       console.error('Failed to update user profile:', error);
@@ -628,10 +630,10 @@ async function startServer() {
     }
   });
 
-  app.post('/api/scores', requireAuth, async (req: AuthRequest, res) => {
+  app.post('/api/scores', async (req, res) => {
     try {
-      const uid = req.user!.uid;
-      const email = req.user!.email || '';
+      const rawDeviceId = typeof req.body?.deviceId === 'string' ? req.body.deviceId.trim() : '';
+      const uid = rawDeviceId ? `op_${rawDeviceId.slice(0, 64)}` : null;
       const playerName = typeof req.body?.playerName === 'string' ? req.body.playerName : 'Operative';
       const country = typeof req.body?.country === 'string' ? req.body.country : 'usa';
       const score = Number(req.body?.score) || 0;
@@ -641,7 +643,7 @@ async function startServer() {
 
       const saved = await recordMatchScore({
         uid,
-        email,
+        email: '',
         playerName,
         country,
         score,

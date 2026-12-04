@@ -9,7 +9,6 @@ import {
   Square,
   Trash2,
   Trophy,
-  UserCheck,
   Volume2,
   VolumeX,
   X,
@@ -40,9 +39,6 @@ interface TitleScreenProps {
   onChangeProfile: (next: PlayerProfile) => void;
   onDeploy: () => void;
   highScores: HighScoreEntry[];
-  authEmail: string | null;
-  onSignInGoogle: () => void;
-  onSignOut: () => void;
   muted: boolean;
   onToggleMute: () => void;
   onResetHighScores?: () => Promise<boolean>;
@@ -119,9 +115,6 @@ export function TitleScreen({
   onChangeProfile,
   onDeploy,
   highScores,
-  authEmail,
-  onSignInGoogle,
-  onSignOut,
   muted,
   onToggleMute,
   onResetHighScores,
@@ -244,26 +237,6 @@ export function TitleScreen({
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto shrink-0">
-          {authEmail ? (
-            <button
-              type="button"
-              onClick={onSignOut}
-              className="cryzen-hud-box px-2.5 sm:px-3 py-2 text-xs font-medium text-slate-200 hover:border-amber-500/60 transition-colors flex items-center gap-1.5 sm:gap-2 rounded"
-            >
-              <UserCheck className="w-4 h-4 text-emerald-400" />
-              <span className="max-w-[90px] sm:max-w-[140px] truncate">{authEmail}</span>
-              <span className="hidden sm:inline text-slate-400">· Sign out</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={onSignInGoogle}
-              className="cryzen-hud-box px-2.5 sm:px-3 py-2 text-xs font-medium text-slate-200 hover:border-amber-500/60 transition-colors rounded whitespace-nowrap"
-            >
-              <span className="hidden sm:inline">Save Progress with Google</span>
-              <span className="sm:hidden">Sign In</span>
-            </button>
-          )}
           <button
             type="button"
             onClick={onToggleMute}

@@ -1,6 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
-import { auth, googleAuthProvider } from './lib/firebase.ts';
 import { GameCanvas } from './components/GameCanvas.tsx';
 import type { HudLiveSnapshot, RemoteVisualEvent, TouchInputState } from './components/GameCanvas.tsx';
 import { TitleScreen } from './components/TitleScreen.tsx';
@@ -128,8 +126,6 @@ function loadLocalScores(): HighScoreEntry[] {
 export default function App() {
   const [phase, setPhase] = useState<GamePhase>('title');
   const [profile, setProfile] = useState<PlayerProfile>(loadCachedProfile);
-  const [authEmail, setAuthEmail] = useState<string | null>(null);
-  const authTokenRef = useRef<string | null>(null);
 
   const [sessionInfo, setSessionInfo] = useState<MatchSessionInfo | null>(null);
   const [acceptedRules, setAcceptedRules] = useState(false);
@@ -370,41 +366,6 @@ export default function App() {
     refreshHighScores();
   }, [refreshHighScores]);
 
-  // Firebase Auth listener (stores token in memory only)
-  useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (user) => {
-      if (user) {
-        setAuthEmail(user.email || 'Authenticated Operative');
-        try {
-          const token = await user.getIdToken();
-          authTokenRef.current = token;
-          const res = await fetch('/api/user/profile', {
-            headers: { Authorization: `Bearer ${token}` },
-          });
-          if (res.ok) {
-            const data = await res.json();
-            if (data.profile?.displayName && !profile.fullName) {
-              updateProfile({
-                ...profile,
-                fullName: data.profile.displayName,
-                displayName: data.profile.displayName,
-                gender: data.profile.gender === 'female' ? 'female' : 'male',
-                country: data.profile.country || 'usa',
-              });
-            }
-          }
-        } catch {
-          // keep local profile
-        }
-      } else {
-        setAuthEmail(null);
-        authTokenRef.current = null;
-      }
-    });
-    return () => unsub();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   const showToast = useCallback((msg: string) => {
     setBannerMessage(msg);
     setTimeout(() => {
@@ -434,20 +395,15 @@ export default function App() {
         // ignore storage errors
       }
 
-      if (authTokenRef.current) {
-        try {
-          await fetch('/api/scores', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${authTokenRef.current}`,
-            },
-            body: JSON.stringify(entry),
-          });
-          refreshHighScores();
-        } catch {
-          // ignore network error
-        }
+      try {
+        await fetch('/api/scores', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...entry, deviceId: deviceIdRef.current }),
+        });
+        refreshHighScores();
+      } catch {
+        // ignore network error
       }
     },
     [profile, refreshHighScores]
@@ -1500,18 +1456,6 @@ export default function App() {
     []
   );
 
-  const handleSignInGoogle = async () => {
-    try {
-      await signInWithPopup(auth, googleAuthProvider);
-    } catch {
-      showToast('Google Sign-In was cancelled or blocked.');
-    }
-  };
-
-  const handleSignOut = async () => {
-    await signOut(auth);
-  };
-
   const handleToggleMute = () => {
     setMuted((prev) => {
       const next = !prev;
@@ -2031,9 +1975,6 @@ export default function App() {
           onChangeProfile={updateProfile}
           onDeploy={() => connectAndDeploy()}
           highScores={highScores}
-          authEmail={authEmail}
-          onSignInGoogle={handleSignInGoogle}
-          onSignOut={handleSignOut}
           muted={muted}
           onToggleMute={handleToggleMute}
           onResetHighScores={handleResetHighScores}
