@@ -74,6 +74,9 @@ export interface WeaponSpec {
   infiniteAmmo?: boolean;
 }
 
+export type ExplosionStyle = 'standard' | 'electric_blue';
+export type VehicleAmmoVisualStyle = 'nato' | 'russian' | 'su57' | 'rifle';
+
 export interface VehicleSpec {
   id: VehicleId;
   name: string;
@@ -97,6 +100,8 @@ export interface VehicleSpec {
   missileSplashRadius: number;
   isKamikaze: boolean;
   scale: number;
+  explosionStyle?: ExplosionStyle;
+  ammoVisualStyle?: VehicleAmmoVisualStyle;
 }
 
 export interface SkinSpec {
@@ -117,13 +122,18 @@ export interface NetworkPlayer {
   x: number;
   y: number;
   z: number;
+  vx?: number;
+  vy?: number;
+  vz?: number;
   yaw: number;
   pitch: number;
+  bankRoll?: number;
   hp: number;
   maxHp: number;
   armor?: number;
   maxArmor?: number;
   alive: boolean;
+  respawnAt?: number;
   weaponId: WeaponId;
   score: number;
   kills: number;
@@ -134,6 +144,7 @@ export interface NetworkPlayer {
   evilEyeReadyAt?: number;
   specialReadyAt?: number;
   inFpvDrone?: boolean;
+  inRobotDog?: boolean;
 }
 
 export interface NetworkCompanion {
@@ -145,9 +156,11 @@ export interface NetworkCompanion {
   y: number;
   z: number;
   yaw: number;
+  pitch?: number;
   hp: number;
   maxHp: number;
   expiresAt: number;
+  moving?: boolean;
 }
 
 export interface NetworkFpvDrone {
@@ -167,6 +180,19 @@ export interface NetworkMine {
   x: number;
   y: number;
   z: number;
+}
+
+export interface MatchSessionInfo {
+  sessionId: string;
+  active: boolean;
+  createdAt: number;
+  endedAt: number | null;
+  lockedCountry: CountryCode | null;
+  registeredName: string | null;
+  banned: boolean;
+  banReason: string | null;
+  deadUntil: number;
+  respawnMessage: string | null;
 }
 
 export interface NetworkPickup {

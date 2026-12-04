@@ -1,5 +1,5 @@
 import { createPool, ensureSchema, isSqlConfigured } from '../db/index.ts';
-import type { NetworkPlayer } from '../game/types.ts';
+import type { NetworkCompanion, NetworkPlayer } from '../game/types.ts';
 
 export interface ArenaSyncEvent {
   id: string;
@@ -9,17 +9,53 @@ export interface ArenaSyncEvent {
   createdAt: number;
 }
 
-const memPlayers = new Map<string, { player: NetworkPlayer; updatedAt: number }>();
+interface StoredArenaEnvelope {
+  player: NetworkPlayer;
+  companion?: NetworkCompanion | null;
+}
+
+const memPlayers = new Map<string, { envelope: StoredArenaEnvelope; updatedAt: number }>();
 const memEvents: ArenaSyncEvent[] = [];
+
+function parseEnvelope(rawJson: string): StoredArenaEnvelope | null {
+  try {
+    const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+    if (parsed && typeof parsed === 'object' && parsed.player && typeof parsed.player === 'object') {
+      return {
+        player: parsed.player as NetworkPlayer,
+        companion: (parsed.companion as NetworkCompanion | null | undefined) ?? null,
+      };
+    }
+    if (parsed && typeof parsed.id === 'string') {
+      return { player: parsed as unknown as NetworkPlayer, companion: null };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 export async function syncArenaState(params: {
   player?: NetworkPlayer | null;
+  companion?: NetworkCompanion | null;
   since?: number;
   events?: Array<{ id: string; kind: string; senderId: string; payload: Record<string, unknown> }>;
-}): Promise<{ serverTime: number; players: NetworkPlayer[]; events: ArenaSyncEvent[] }> {
+}): Promise<{
+  serverTime: number;
+  players: NetworkPlayer[];
+  companions: NetworkCompanion[];
+  events: ArenaSyncEvent[];
+}> {
   const now = Date.now();
   const since = Number(params.since) || now - 4000;
-  const incomingEvents = Array.isArray(params.events) ? params.events.slice(0, 20) : [];
+  const incomingEvents = Array.isArray(params.events) ? params.events.slice(0, 25) : [];
+  const validCompanion =
+    params.companion &&
+    typeof params.companion.id === 'string' &&
+    params.companion.hp > 0 &&
+    params.companion.expiresAt > now
+      ? params.companion
+      : null;
 
   if (isSqlConfigured()) {
     try {
@@ -27,11 +63,15 @@ export async function syncArenaState(params: {
       const pool = createPool();
       if (pool) {
         if (params.player && typeof params.player.id === 'string' && params.player.id.length > 0) {
+          const envelope: StoredArenaEnvelope = {
+            player: params.player,
+            companion: validCompanion,
+          };
           await pool.query(
             `INSERT INTO arena_players (id, payload_json, updated_at)
              VALUES ($1, $2, $3)
              ON CONFLICT (id) DO UPDATE SET payload_json = EXCLUDED.payload_json, updated_at = EXCLUDED.updated_at`,
-            [params.player.id, JSON.stringify(params.player), now]
+            [params.player.id, JSON.stringify(envelope), now]
           );
         }
 
@@ -57,11 +97,13 @@ export async function syncArenaState(params: {
         ]);
 
         const players: NetworkPlayer[] = [];
+        const companions: NetworkCompanion[] = [];
         for (const row of playersRes.rows) {
-          try {
-            players.push(JSON.parse(row.payload_json as string) as NetworkPlayer);
-          } catch {
-            // ignore malformed row
+          const env = parseEnvelope(String(row.payload_json || ''));
+          if (!env) continue;
+          players.push(env.player);
+          if (env.companion && env.companion.hp > 0 && env.companion.expiresAt > now) {
+            companions.push(env.companion);
           }
         }
         const events: ArenaSyncEvent[] = [];
@@ -82,7 +124,7 @@ export async function syncArenaState(params: {
             // ignore malformed row
           }
         }
-        return { serverTime: now, players, events };
+        return { serverTime: now, players, companions, events };
       }
     } catch (err) {
       console.warn('Supabase arena sync fallback:', err instanceof Error ? err.message : String(err));
@@ -91,7 +133,10 @@ export async function syncArenaState(params: {
 
   // In-memory fallback (single instance / local dev)
   if (params.player && typeof params.player.id === 'string' && params.player.id.length > 0) {
-    memPlayers.set(params.player.id, { player: params.player, updatedAt: now });
+    memPlayers.set(params.player.id, {
+      envelope: { player: params.player, companion: validCompanion },
+      updatedAt: now,
+    });
   }
   for (const [pid, rec] of memPlayers.entries()) {
     if (now - rec.updatedAt > 14000) memPlayers.delete(pid);
@@ -112,9 +157,19 @@ export async function syncArenaState(params: {
     memEvents.shift();
   }
 
+  const players: NetworkPlayer[] = [];
+  const companions: NetworkCompanion[] = [];
+  for (const rec of memPlayers.values()) {
+    players.push(rec.envelope.player);
+    if (rec.envelope.companion && rec.envelope.companion.hp > 0 && rec.envelope.companion.expiresAt > now) {
+      companions.push(rec.envelope.companion);
+    }
+  }
+
   return {
     serverTime: now,
-    players: Array.from(memPlayers.values()).map((r) => r.player),
+    players,
+    companions,
     events: memEvents.filter((e) => e.createdAt > since),
   };
 }

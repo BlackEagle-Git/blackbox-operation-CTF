@@ -6,9 +6,9 @@ import {
   createLocalCompanion,
   createLocalOperativePlayer,
   respawnDueArenaPickups,
-  stepLocalCompanion,
+  stepRemoteRobotDog,
 } from './serverlessArena.ts';
-import { ARMOR_MAX, CHINA_HUMANOID_MAX_HP } from './rules.ts';
+import { ARMOR_MAX, CHINA_ROBOT_DOG_MAX_HP } from './rules.ts';
 
 test('serverlessArena initializes all 18 random supply crates and 4 campfires and handles pickup + respawn', () => {
   const pickups = createInitialArenaPickups();
@@ -47,7 +47,7 @@ test('serverlessArena initializes all 18 random supply crates and 4 campfires an
   assert.equal(armorBox.active, true);
 });
 
-test('serverlessArena spawns China humanoid companion and escorts operative', () => {
+test('serverlessArena spawns China 3D Robot Dog and steps third-person movement', () => {
   const chinaPlayer = createLocalOperativePlayer({
     id: 'cn1',
     name: 'Wei Chen',
@@ -61,13 +61,26 @@ test('serverlessArena spawns China humanoid companion and escorts operative', ()
     yaw: 0,
   });
 
-  const comp = createLocalCompanion(chinaPlayer, 5000);
-  assert.equal(comp.ownerId, 'cn1');
-  assert.equal(comp.hp, CHINA_HUMANOID_MAX_HP);
-  assert.ok(comp.expiresAt > 5000);
+  const dog = createLocalCompanion(chinaPlayer, 5000);
+  assert.equal(dog.ownerId, 'cn1');
+  assert.equal(dog.id, 'dog_cn1');
+  assert.equal(dog.hp, CHINA_ROBOT_DOG_MAX_HP);
+  assert.ok(dog.expiresAt > 5000);
 
-  chinaPlayer.x = 30;
-  chinaPlayer.z = 30;
-  stepLocalCompanion(comp, chinaPlayer, [], 0.25);
-  assert.ok(comp.x > 10 && comp.z > 10);
+  const state = {
+    x: dog.x,
+    y: dog.y,
+    z: dog.z,
+    vy: 0,
+    yaw: 0,
+    moving: false,
+  };
+  const startZ = state.z;
+  stepRemoteRobotDog(
+    state,
+    { forward: 1, strafe: 0, boost: true, jumpPressed: false },
+    0.25
+  );
+  assert.equal(state.moving, true);
+  assert.ok(state.z < startZ, 'Moving forward with yaw=0 should advance along -Z');
 });

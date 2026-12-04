@@ -19,18 +19,29 @@ import { verifyAdminCode } from './src/server/adminAuth.ts';
 import { syncArenaState } from './src/server/arenaStore.ts';
 import { verifyBlackboxSecretKey } from './src/server/cipherSecrets.ts';
 import {
-  abbreviatePlayerName,
+  adminCreateSession,
+  adminEndSession,
+  extractSignalsFromRequest,
+  getSessionStatus,
+  markParticipantDead,
+  registerForSession,
+  type ClientSignalInput,
+} from './src/server/sessionStore.ts';
+import {
   applyArmorDamageSplit,
   ARMOR_MAX,
   canUnlockWhitebox,
-  CHINA_HUMANOID_DURATION_MS,
-  CHINA_HUMANOID_MAX_HP,
-  CHINA_HUMANOID_RANGE,
+  CHINA_ROBOT_DOG_DAMAGE,
+  CHINA_ROBOT_DOG_DURATION_MS,
+  CHINA_ROBOT_DOG_MAX_HP,
+  computeBlastFalloff,
+  computeVehicleWeaponDamage,
   computeWeaponDamage,
   COUNTRY_SPECIAL_COOLDOWN_MS,
   EVIL_EYES_COOLDOWN_MS,
   EVIL_EYES_FREEZE_MS,
   EVIL_EYES_RANGE,
+  getCountryRespawnSpec,
   getDefaultWeaponForCountry,
   isWeaponAllowedForCountry,
   RUSSIA_CRUISE_DAMAGE,
@@ -46,10 +57,8 @@ import {
 } from './src/game/rules.ts';
 import { BLACKBOX_CHALLENGES } from './src/game/cipherChallenges.ts';
 import {
-  getStructureColliders,
   groundHeightAt,
   pickRandomSupplyNode,
-  resolvePlayerWorldCollision,
   SPAWN_POINTS,
   SUPPLY_DROP_NODES,
   SUPPLY_STATIONS,
@@ -57,6 +66,7 @@ import {
 } from './src/game/worldLayout.ts';
 import type {
   CountryCode,
+  ExplosionStyle,
   Gender,
   KillFeedItem,
   NetworkCompanion,
@@ -74,12 +84,12 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
 
 // --- Authoritative Multiplayer Arena State (NO NPCs, Real Players Only) ---
-const SERVER_COLLIDERS = getStructureColliders();
-const clients = new Map<string, { ws: WebSocket; player: NetworkPlayer }>();
+const clients = new Map<string, { ws: WebSocket; player: NetworkPlayer; signals: ClientSignalInput }>();
+const respawnTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const mines = new Map<string, NetworkMine>();
 const pickups = new Map<string, NetworkPickup>();
 const evilEyeCasts = new Map<string, { at: number; used: boolean }>();
-const companions = new Map<string, NetworkCompanion & { lastShotAt: number }>();
+const companions = new Map<string, NetworkCompanion>();
 const fpvDrones = new Map<string, NetworkFpvDrone>();
 const killFeed: KillFeedItem[] = [];
 
@@ -226,15 +236,12 @@ function buildStateSnapshot() {
   for (const { player } of clients.values()) {
     playerList.push(player);
   }
-  const companionList: NetworkCompanion[] = Array.from(companions.values()).map(
-    ({ lastShotAt: _ignored, ...rest }) => rest
-  );
   return {
     type: 'state',
     players: playerList,
     mines: Array.from(mines.values()),
     pickups: Array.from(pickups.values()),
-    companions: companionList,
+    companions: Array.from(companions.values()),
     fpvDrones: Array.from(fpvDrones.values()),
     killFeed,
     matchWinner,
@@ -249,16 +256,17 @@ function applyAreaBlast(
   radius: number,
   baseDamage: number,
   reasonLabel: string,
-  allowSelfDamage = false
+  allowSelfDamage = false,
+  explosionStyle: ExplosionStyle = 'standard'
 ) {
-  broadcast({ type: 'explosion', x: ex, y: ey, z: ez, radius });
+  broadcast({ type: 'explosion', x: ex, y: ey, z: ez, radius, style: explosionStyle });
   for (const { player: other } of clients.values()) {
     if (!other.alive) continue;
     if (!allowSelfDamage && attacker && other.id === attacker.id) continue;
     const dist = Math.hypot(other.x - ex, other.y - ey, other.z - ez);
     if (dist <= radius) {
-      const falloff = 1 - dist / (radius + 0.5);
-      const dmg = Math.round(baseDamage * Math.max(0.35, falloff));
+      const falloff = computeBlastFalloff(dist, radius);
+      const dmg = Math.round(baseDamage * falloff);
       applyDamageToPlayer(attacker, other, dmg, reasonLabel);
     }
   }
@@ -266,11 +274,16 @@ function applyAreaBlast(
     if (attacker && comp.ownerId === attacker.id) continue;
     const dist = Math.hypot(comp.x - ex, comp.y - ey, comp.z - ez);
     if (dist <= radius) {
-      const falloff = 1 - dist / (radius + 0.5);
-      comp.hp = Math.max(0, comp.hp - Math.round(baseDamage * Math.max(0.4, falloff)));
+      const falloff = computeBlastFalloff(dist, radius);
+      comp.hp = Math.max(0, comp.hp - Math.round(baseDamage * falloff));
       if (comp.hp <= 0) {
         companions.delete(cid);
-        broadcast({ type: 'explosion', x: comp.x, y: comp.y + 0.8, z: comp.z, radius: 3.5 });
+        const ownerEntry = clients.get(comp.ownerId);
+        if (ownerEntry) {
+          ownerEntry.player.inRobotDog = false;
+          sendTo(ownerEntry.ws, { type: 'dog_ended', reason: 'destroyed' });
+        }
+        broadcast({ type: 'explosion', x: comp.x, y: comp.y + 0.6, z: comp.z, radius: 3.5, style: 'standard' });
       }
     }
   }
@@ -313,6 +326,16 @@ function applyDamageToPlayer(
         sendTo(targetEntry.ws, { type: 'fpv_ended', reason: 'eliminated' });
       }
     }
+    if (target.inRobotDog) {
+      target.inRobotDog = false;
+      for (const [cid, comp] of companions.entries()) {
+        if (comp.ownerId === target.id) companions.delete(cid);
+      }
+      if (targetEntry) {
+        sendTo(targetEntry.ws, { type: 'dog_ended', reason: 'eliminated' });
+      }
+    }
+
     const isVehicle = target.vehicleId !== 'none';
     const targetName = target.name || (isVehicle ? VEHICLES[target.vehicleId].name : 'Unknown');
     if (attacker && attacker.id !== target.id) {
@@ -326,6 +349,20 @@ function applyDamageToPlayer(
       pushFeed(`${targetName} was eliminated (${reasonLabel})`, 'kill');
     }
 
+    const respawnSpec = getCountryRespawnSpec(target.country);
+    const respawnAt = Date.now() + respawnSpec.ms;
+    target.respawnAt = respawnAt;
+
+    if (targetEntry && !target.isAdmin) {
+      markParticipantDead(
+        targetEntry.signals,
+        respawnSpec.ms,
+        respawnSpec.message,
+        target.name,
+        target.country
+      ).catch(() => {});
+    }
+
     broadcast({
       type: 'player_eliminated',
       targetId: target.id,
@@ -334,22 +371,33 @@ function applyDamageToPlayer(
       y: target.y,
       z: target.z,
       wasVehicle: isVehicle,
+      respawnAt,
+      respawnSec: respawnSpec.seconds,
+      respawnMessage: respawnSpec.message,
     });
+    broadcast(buildStateSnapshot());
 
-    // Respawn automatically after 2.8 seconds (match never ends until Whitebox is opened)
-    setTimeout(() => {
+    const existingTimer = respawnTimers.get(target.id);
+    if (existingTimer) clearTimeout(existingTimer);
+    const timer = setTimeout(() => {
+      respawnTimers.delete(target.id);
       const entry = clients.get(target.id);
       if (!entry) return;
       const spawn = getSpawnPosition(entry.player.vehicleId);
       entry.player.x = spawn.x;
       entry.player.y = spawn.y;
       entry.player.z = spawn.z;
+      entry.player.vx = 0;
+      entry.player.vy = 0;
+      entry.player.vz = 0;
+      entry.player.bankRoll = 0;
       entry.player.yaw = spawn.yaw;
       entry.player.pitch = 0;
       entry.player.hp = entry.player.maxHp;
       entry.player.armor = 0;
       entry.player.alive = true;
       entry.player.frozenUntil = 0;
+      entry.player.respawnAt = 0;
       sendTo(entry.ws, {
         type: 'respawn',
         x: spawn.x,
@@ -359,7 +407,9 @@ function applyDamageToPlayer(
         hp: entry.player.hp,
         armor: 0,
       });
-    }, 2800);
+      broadcast(buildStateSnapshot());
+    }, respawnSpec.ms);
+    respawnTimers.set(target.id, timer);
   }
 }
 
@@ -369,6 +419,7 @@ async function startServer() {
   });
   const app = express();
   app.use(express.json({ limit: '256kb' }));
+  app.set('trust proxy', true);
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, database: isSqlConfigured() ? 'supabase' : 'memory-fallback' });
@@ -381,6 +432,100 @@ async function startServer() {
       return res.json({ valid: true });
     }
     return res.status(403).json({ valid: false, error: 'Invalid Admin access code.' });
+  });
+
+  app.post('/api/session/status', async (req, res) => {
+    try {
+      const signals = extractSignalsFromRequest(req, {
+        deviceId: typeof req.body?.deviceId === 'string' ? req.body.deviceId : '',
+        hwSig: typeof req.body?.hwSig === 'string' ? req.body.hwSig : '',
+      });
+      const session = await getSessionStatus(signals);
+      res.json({ ok: true, session });
+    } catch (error) {
+      console.error('Session status error:', error);
+      res.status(500).json({ ok: false, error: 'Unable to check match session.' });
+    }
+  });
+
+  app.get('/api/session/status', async (req, res) => {
+    try {
+      const signals = extractSignalsFromRequest(req, {
+        deviceId: typeof req.query?.deviceId === 'string' ? req.query.deviceId : '',
+        hwSig: typeof req.query?.hwSig === 'string' ? req.query.hwSig : '',
+      });
+      const session = await getSessionStatus(signals);
+      res.json({ ok: true, session });
+    } catch (error) {
+      console.error('Session status error:', error);
+      res.status(500).json({ ok: false, error: 'Unable to check match session.' });
+    }
+  });
+
+  app.post('/api/session/register', async (req, res) => {
+    try {
+      const signals = extractSignalsFromRequest(req, {
+        deviceId: typeof req.body?.deviceId === 'string' ? req.body.deviceId : '',
+        hwSig: typeof req.body?.hwSig === 'string' ? req.body.hwSig : '',
+      });
+      const result = await registerForSession({
+        name: typeof req.body?.name === 'string' ? req.body.name : '',
+        country: (typeof req.body?.country === 'string' ? req.body.country : 'usa') as CountryCode,
+        isAdmin: Boolean(req.body?.isAdmin),
+        adminCode: typeof req.body?.adminCode === 'string' ? req.body.adminCode : '',
+        acceptedRules: Boolean(req.body?.acceptedRules),
+        signals,
+      });
+      res.status(result.statusCode).json({
+        ok: result.ok,
+        error: result.error,
+        isAdminVerified: result.isAdminVerified,
+        resolvedName: result.resolvedName,
+        session: result.session,
+      });
+    } catch (error) {
+      console.error('Session register error:', error);
+      res.status(500).json({ ok: false, error: 'Unable to register operative session.' });
+    }
+  });
+
+  app.post('/api/admin/session', async (req, res) => {
+    const code = typeof req.body?.code === 'string' ? req.body.code : '';
+    if (!verifyAdminCode(code)) {
+      return res.status(403).json({ ok: false, error: 'Invalid Admin access code.' });
+    }
+    try {
+      const action = req.body?.action === 'end' ? 'end' : 'start';
+      const session = action === 'end' ? await adminEndSession() : await adminCreateSession();
+      if (action === 'end') {
+        for (const t of respawnTimers.values()) clearTimeout(t);
+        respawnTimers.clear();
+        pushFeed('Admin ended the current game session!', 'victory');
+      } else {
+        matchWinner = null;
+        mines.clear();
+        evilEyeCasts.clear();
+        companions.clear();
+        fpvDrones.clear();
+        resetPickups();
+        pushFeed('Admin started a fresh match session!', 'card');
+      }
+      broadcast({ type: 'session_updated', action, session });
+      await syncArenaState({
+        events: [
+          {
+            id: `admin_sess_${action}_${Date.now()}`,
+            kind: 'admin_session',
+            senderId: 'admin',
+            payload: { action, sessionId: session.sessionId },
+          },
+        ],
+      });
+      res.json({ ok: true, session });
+    } catch (error) {
+      console.error('Admin session control error:', error);
+      res.status(500).json({ ok: false, error: 'Unable to update match session.' });
+    }
   });
 
   app.post('/api/blackbox/verify', (req, res) => {
@@ -476,15 +621,35 @@ async function startServer() {
 
   app.post('/api/arena', async (req, res) => {
     try {
-      const result = await syncArenaState({
-        player: req.body?.player ?? null,
-        since: typeof req.body?.since === 'number' ? req.body.since : undefined,
-        events: Array.isArray(req.body?.events) ? req.body.events : undefined,
+      const signals = extractSignalsFromRequest(req, {
+        deviceId: typeof req.body?.deviceId === 'string' ? req.body.deviceId : '',
+        hwSig: typeof req.body?.hwSig === 'string' ? req.body.hwSig : '',
       });
-      res.json({ ok: true, ...result });
+      if (req.body?.deadReport && typeof req.body.deadReport === 'object') {
+        const dr = req.body.deadReport as Record<string, unknown>;
+        if (!req.body?.player?.isAdmin) {
+          await markParticipantDead(
+            signals,
+            Math.max(1000, Number(dr.respawnMs) || 60000),
+            typeof dr.respawnMessage === 'string' ? dr.respawnMessage : '',
+            typeof dr.playerName === 'string' ? dr.playerName : req.body?.player?.name,
+            req.body?.player?.country
+          );
+        }
+      }
+      const [result, session] = await Promise.all([
+        syncArenaState({
+          player: req.body?.player ?? null,
+          companion: req.body?.companion ?? null,
+          since: typeof req.body?.since === 'number' ? req.body.since : undefined,
+          events: Array.isArray(req.body?.events) ? req.body.events : undefined,
+        }),
+        getSessionStatus(signals),
+      ]);
+      res.json({ ok: true, ...result, session });
     } catch (error) {
       console.warn('Arena sync error:', error);
-      res.json({ ok: true, serverTime: Date.now(), players: [], events: [] });
+      res.json({ ok: true, serverTime: Date.now(), players: [], companions: [], events: [] });
     }
   });
 
@@ -493,11 +658,12 @@ async function startServer() {
   // --- WebSocket Server for Real-Time Multiplayer ---
   const wss = new WebSocketServer({ server, path: '/ws' });
 
-  wss.on('connection', (ws) => {
+  wss.on('connection', (ws, req) => {
     const id = crypto.randomUUID();
+    const baseSignals = extractSignalsFromRequest(req);
     let registered = false;
 
-    ws.on('message', (data) => {
+    ws.on('message', async (data) => {
       let msg: Record<string, unknown>;
       try {
         msg = JSON.parse(data.toString());
@@ -508,24 +674,45 @@ async function startServer() {
       if (msg.type === 'join') {
         const requestedAdmin = Boolean(msg.isAdmin);
         const adminCode = typeof msg.adminCode === 'string' ? msg.adminCode : '';
-        const isAdmin = requestedAdmin && verifyAdminCode(adminCode);
-
         const gender: Gender = msg.gender === 'female' ? 'female' : 'male';
         const validCountries: CountryCode[] = ['usa', 'russia', 'china', 'algeria', 'uk'];
         const country: CountryCode = validCountries.includes(msg.country as CountryCode)
           ? (msg.country as CountryCode)
           : 'usa';
 
+        const joinSignals: ClientSignalInput = {
+          ip: baseSignals.ip,
+          userAgent: baseSignals.userAgent,
+          deviceId: typeof msg.deviceId === 'string' ? msg.deviceId : '',
+          hwSig: typeof msg.hwSig === 'string' ? msg.hwSig : '',
+        };
+
+        const rawName = typeof msg.name === 'string' ? msg.name : '';
+        const reg = await registerForSession({
+          name: rawName,
+          country,
+          isAdmin: requestedAdmin,
+          adminCode,
+          acceptedRules: Boolean(msg.acceptedRules),
+          signals: joinSignals,
+        });
+
+        if (!reg.ok) {
+          sendTo(ws, {
+            type: 'join_rejected',
+            error: reg.error || 'Deployment rejected by session security.',
+            session: reg.session,
+          });
+          return;
+        }
+
+        const isAdmin = reg.isAdminVerified;
         let vehicleId: VehicleId = 'none';
         if (isAdmin && typeof msg.vehicleId === 'string' && msg.vehicleId in VEHICLES) {
           vehicleId = msg.vehicleId as VehicleId;
         }
 
-        const rawName = typeof msg.name === 'string' ? msg.name : '';
-        const name = isAdmin
-          ? rawName.trim().slice(0, 20)
-          : abbreviatePlayerName(rawName, false);
-
+        const name = reg.resolvedName;
         const spawn = getSpawnPosition(vehicleId);
         const vSpec = VEHICLES[vehicleId];
 
@@ -539,8 +726,12 @@ async function startServer() {
           x: spawn.x,
           y: spawn.y,
           z: spawn.z,
+          vx: 0,
+          vy: 0,
+          vz: 0,
           yaw: spawn.yaw,
           pitch: 0,
+          bankRoll: 0,
           hp: vSpec.maxHp,
           maxHp: vSpec.maxHp,
           armor: 0,
@@ -553,16 +744,19 @@ async function startServer() {
           frozenUntil: 0,
           evilEyeReadyAt: 0,
           specialReadyAt: 0,
+          respawnAt: 0,
           inFpvDrone: false,
+          inRobotDog: false,
         };
 
-        clients.set(id, { ws, player });
+        clients.set(id, { ws, player, signals: joinSignals });
         registered = true;
 
         sendTo(ws, {
           type: 'joined',
           id,
           player,
+          session: reg.session,
           state: buildStateSnapshot(),
         });
         pushFeed(
@@ -589,6 +783,10 @@ async function startServer() {
           player.x = spawn.x;
           player.y = spawn.y;
           player.z = spawn.z;
+          player.vx = 0;
+          player.vy = 0;
+          player.vz = 0;
+          player.bankRoll = 0;
           sendTo(ws, {
             type: 'respawn',
             x: spawn.x,
@@ -614,6 +812,10 @@ async function startServer() {
         if (typeof msg.z === 'number' && Number.isFinite(msg.z)) {
           player.z = Math.max(-145, Math.min(145, msg.z));
         }
+        if (typeof msg.vx === 'number' && Number.isFinite(msg.vx)) player.vx = msg.vx;
+        if (typeof msg.vy === 'number' && Number.isFinite(msg.vy)) player.vy = msg.vy;
+        if (typeof msg.vz === 'number' && Number.isFinite(msg.vz)) player.vz = msg.vz;
+        if (typeof msg.bankRoll === 'number' && Number.isFinite(msg.bankRoll)) player.bankRoll = msg.bankRoll;
         if (typeof msg.yaw === 'number' && Number.isFinite(msg.yaw)) player.yaw = msg.yaw;
         if (typeof msg.pitch === 'number' && Number.isFinite(msg.pitch)) player.pitch = msg.pitch;
         if (typeof msg.weaponId === 'string' && msg.weaponId in WEAPONS) {
@@ -677,11 +879,13 @@ async function startServer() {
             ? reqWeapon
             : getDefaultWeaponForCountry(player.country);
         const isSecondary = Boolean(msg.isSecondary);
+        const vSpec = VEHICLES[player.vehicleId];
         broadcast({
           type: 'player_fired',
           playerId: player.id,
           weaponId,
           vehicleId: player.vehicleId,
+          ammoVisualStyle: player.vehicleId !== 'none' ? vSpec.ammoVisualStyle : 'rifle',
           isSecondary,
           ox: msg.ox,
           oy: msg.oy,
@@ -695,12 +899,9 @@ async function startServer() {
           const target = clients.get(msg.hitPlayerId)?.player;
           if (target && target.id !== player.id && target.alive) {
             const dist = Math.hypot(target.x - player.x, target.y - player.y, target.z - player.z);
-            const vSpec = VEHICLES[player.vehicleId];
             const dmg =
               player.vehicleId !== 'none'
-                ? isSecondary
-                  ? vSpec.missileDamage
-                  : vSpec.damage
+                ? computeVehicleWeaponDamage(player.vehicleId, isSecondary, target.vehicleId)
                 : computeWeaponDamage(weaponId, target.vehicleId, dist);
             const label =
               player.vehicleId !== 'none'
@@ -723,21 +924,22 @@ async function startServer() {
             ? reqWeapon
             : getDefaultWeaponForCountry(player.country);
         const isSecondary = Boolean(msg.isSecondary);
+        const fromDog = Boolean(msg.fromDog);
         if (typeof msg.hitPlayerId === 'string') {
           const target = clients.get(msg.hitPlayerId)?.player;
           if (target && target.id !== player.id && target.alive) {
             const dist = Math.hypot(target.x - player.x, target.y - player.y, target.z - player.z);
-            const maxRange = player.vehicleId !== 'none' ? 340 : WEAPONS[weaponId].range + 25;
-            if (dist <= maxRange) {
+            const maxRange = player.vehicleId !== 'none' ? 340 : WEAPONS[weaponId].range + 35;
+            if (dist <= maxRange || fromDog) {
               const vSpec = VEHICLES[player.vehicleId];
-              const dmg =
-                player.vehicleId !== 'none'
-                  ? isSecondary
-                    ? vSpec.missileDamage
-                    : vSpec.damage
+              const dmg = fromDog
+                ? (target.vehicleId !== 'none' ? Math.round(CHINA_ROBOT_DOG_DAMAGE * 0.45) : CHINA_ROBOT_DOG_DAMAGE)
+                : player.vehicleId !== 'none'
+                  ? computeVehicleWeaponDamage(player.vehicleId, isSecondary, target.vehicleId)
                   : computeWeaponDamage(weaponId, target.vehicleId, dist);
-              const label =
-                player.vehicleId !== 'none'
+              const label = fromDog
+                ? 'PLA Robot Dog Turret'
+                : player.vehicleId !== 'none'
                   ? isSecondary
                     ? `${vSpec.name} Missile`
                     : vSpec.name
@@ -750,13 +952,21 @@ async function startServer() {
           const comp = companions.get(msg.hitCompanionId);
           if (comp && comp.ownerId !== player.id) {
             const dist = Math.hypot(comp.x - player.x, comp.y - player.y, comp.z - player.z);
-            const dmg = computeWeaponDamage(weaponId, 'none', dist);
+            const dmg =
+              player.vehicleId !== 'none'
+                ? computeVehicleWeaponDamage(player.vehicleId, isSecondary, 'none')
+                : computeWeaponDamage(weaponId, 'none', dist);
             comp.hp = Math.max(0, comp.hp - dmg);
             if (comp.hp <= 0) {
               companions.delete(comp.id);
-              broadcast({ type: 'explosion', x: comp.x, y: comp.y + 0.9, z: comp.z, radius: 3.5 });
+              const ownerEntry = clients.get(comp.ownerId);
+              if (ownerEntry) {
+                ownerEntry.player.inRobotDog = false;
+                sendTo(ownerEntry.ws, { type: 'dog_ended', reason: 'destroyed' });
+              }
+              broadcast({ type: 'explosion', x: comp.x, y: comp.y + 0.7, z: comp.z, radius: 3.5, style: 'standard' });
               player.score += 75;
-              pushFeed(`${player.name || 'Operative'} destroyed ${comp.ownerName}'s Humanoid Fighter`, 'kill');
+              pushFeed(`${player.name || 'Operative'} destroyed ${comp.ownerName}'s PLA Robot Dog`, 'kill');
             }
           }
         }
@@ -767,8 +977,8 @@ async function startServer() {
         const ex = Number(msg.x) || 0;
         const ey = Number(msg.y) || 0;
         const ez = Number(msg.z) || 0;
-        const radius = Math.min(34, Math.max(2, Number(msg.radius) || 6));
         const isSecondary = Boolean(msg.isSecondary);
+        const vSpec = VEHICLES[player.vehicleId];
         const reqWeapon = (typeof msg.weaponId === 'string' && msg.weaponId in WEAPONS
           ? msg.weaponId
           : 'rpg') as WeaponId;
@@ -777,22 +987,37 @@ async function startServer() {
             ? reqWeapon
             : getDefaultWeaponForCountry(player.country);
 
-        broadcast({ type: 'explosion', x: ex, y: ey, z: ez, radius });
+        const isVehicleMissile = player.vehicleId !== 'none' && (isSecondary || vSpec.isKamikaze);
+        const effectiveRadius =
+          player.vehicleId !== 'none'
+            ? isSecondary
+              ? vSpec.missileSplashRadius
+              : vSpec.splashRadius
+            : Math.min(34, Math.max(2, Number(msg.radius) || WEAPONS[weaponId].splashRadius || 6));
+
+        // Guard: non-kamikaze vehicle primary cannons do NOT explode
+        if (player.vehicleId !== 'none' && !isSecondary && !vSpec.isKamikaze) {
+          return;
+        }
+        const radius = Math.min(36, Math.max(2, effectiveRadius || Number(msg.radius) || 6));
+        const explosionStyle: ExplosionStyle =
+          msg.style === 'electric_blue' || (player.vehicleId === 'su57' && isVehicleMissile)
+            ? 'electric_blue'
+            : 'standard';
+
+        broadcast({ type: 'explosion', x: ex, y: ey, z: ez, radius, style: explosionStyle });
 
         for (const { player: other } of clients.values()) {
           if (!other.alive) continue;
           const dist = Math.hypot(other.x - ex, other.y - ey, other.z - ez);
           if (dist <= radius) {
-            const falloff = 1 - dist / (radius + 0.5);
-            const vSpec = VEHICLES[player.vehicleId];
+            const falloff = computeBlastFalloff(dist, radius);
             const base =
               player.vehicleId !== 'none'
-                ? isSecondary
-                  ? vSpec.missileDamage
-                  : vSpec.damage
+                ? computeVehicleWeaponDamage(player.vehicleId, isSecondary, other.vehicleId)
                 : computeWeaponDamage(weaponId, other.vehicleId, 0);
-            const dmg = Math.round(base * Math.max(0.35, falloff));
-            if (other.id !== player.id || player.vehicleId === 'kamikaze_drone' || player.vehicleId === 'kamikaze_car') {
+            const dmg = Math.round(base * falloff);
+            if (other.id !== player.id || vSpec.isKamikaze) {
               applyDamageToPlayer(
                 player,
                 other,
@@ -803,6 +1028,26 @@ async function startServer() {
                     : vSpec.name
                   : WEAPONS[weaponId].name
               );
+            }
+          }
+        }
+        for (const [cid, comp] of companions.entries()) {
+          if (comp.ownerId === player.id) continue;
+          const dist = Math.hypot(comp.x - ex, comp.y - ey, comp.z - ez);
+          if (dist <= radius) {
+            const falloff = computeBlastFalloff(dist, radius);
+            const base =
+              player.vehicleId !== 'none'
+                ? computeVehicleWeaponDamage(player.vehicleId, isSecondary, 'none')
+                : computeWeaponDamage(weaponId, 'none', 0);
+            comp.hp = Math.max(0, comp.hp - Math.round(base * falloff));
+            if (comp.hp <= 0) {
+              companions.delete(cid);
+              const ownerEntry = clients.get(comp.ownerId);
+              if (ownerEntry) {
+                ownerEntry.player.inRobotDog = false;
+                sendTo(ownerEntry.ws, { type: 'dog_ended', reason: 'destroyed' });
+              }
             }
           }
         }
@@ -937,25 +1182,24 @@ async function startServer() {
         return;
       }
 
-      if (msg.type === 'china_summon_fighter' && player.alive && !isFrozen) {
+      if (msg.type === 'china_summon_dog' && player.alive && !isFrozen) {
         if (player.country !== 'china' || player.vehicleId !== 'none') return;
         const now = Date.now();
-        if (now < (player.specialReadyAt || 0)) return;
+        if (now < (player.specialReadyAt || 0) || player.inRobotDog) return;
         player.specialReadyAt = now + COUNTRY_SPECIAL_COOLDOWN_MS;
+        player.crouched = true;
+        player.inRobotDog = true;
 
-        // Remove any prior companion owned by this player
         for (const [cid, c] of companions.entries()) {
           if (c.ownerId === player.id) companions.delete(cid);
         }
 
-        const compId = `bot_${player.id}`;
+        const compId = `dog_${player.id}`;
         const fwdX = -Math.sin(player.yaw);
         const fwdZ = -Math.cos(player.yaw);
-        const rightX = Math.cos(player.yaw);
-        const rightZ = -Math.sin(player.yaw);
-        const sx = Math.max(-136, Math.min(136, player.x + fwdX * 3.8 + rightX * 2.1));
-        const sz = Math.max(-136, Math.min(136, player.z + fwdZ * 3.8 + rightZ * 2.1));
-        const comp: NetworkCompanion & { lastShotAt: number } = {
+        const sx = Math.max(-136, Math.min(136, player.x + fwdX * 2.4));
+        const sz = Math.max(-136, Math.min(136, player.z + fwdZ * 2.4));
+        const dog: NetworkCompanion = {
           id: compId,
           ownerId: player.id,
           ownerName: player.name || 'Operative',
@@ -964,21 +1208,71 @@ async function startServer() {
           y: groundHeightAt(sx, sz),
           z: sz,
           yaw: player.yaw,
-          hp: CHINA_HUMANOID_MAX_HP,
-          maxHp: CHINA_HUMANOID_MAX_HP,
-          expiresAt: now + CHINA_HUMANOID_DURATION_MS,
-          lastShotAt: 0,
+          pitch: 0,
+          moving: false,
+          hp: CHINA_ROBOT_DOG_MAX_HP,
+          maxHp: CHINA_ROBOT_DOG_MAX_HP,
+          expiresAt: now + CHINA_ROBOT_DOG_DURATION_MS,
         };
-        companions.set(compId, comp);
-        pushFeed(`${player.name || 'Operative'} deployed a PLA Humanoid Combat Fighter!`, 'card');
+        companions.set(compId, dog);
+        pushFeed(`${player.name || 'Operative'} deployed a PLA 3D B1 Robot Dog!`, 'card');
+        sendTo(ws, { type: 'dog_started', dog });
+        broadcast(buildStateSnapshot());
+        return;
+      }
+
+      if (msg.type === 'dog_move' && player.alive && player.inRobotDog) {
+        const dog = companions.get(`dog_${player.id}`);
+        if (!dog) return;
+        if (typeof msg.x === 'number' && Number.isFinite(msg.x)) {
+          dog.x = Math.max(-142, Math.min(142, msg.x));
+        }
+        if (typeof msg.y === 'number' && Number.isFinite(msg.y)) {
+          dog.y = Math.max(-2, Math.min(40, msg.y));
+        }
+        if (typeof msg.z === 'number' && Number.isFinite(msg.z)) {
+          dog.z = Math.max(-142, Math.min(142, msg.z));
+        }
+        if (typeof msg.yaw === 'number' && Number.isFinite(msg.yaw)) dog.yaw = msg.yaw;
+        if (typeof msg.pitch === 'number' && Number.isFinite(msg.pitch)) dog.pitch = msg.pitch;
+        dog.moving = Boolean(msg.moving);
+        return;
+      }
+
+      if (msg.type === 'dog_fire' && player.alive && player.inRobotDog) {
+        const dog = companions.get(`dog_${player.id}`);
+        if (!dog) return;
         broadcast({
-          type: 'companion_summoned',
-          ownerId: player.id,
-          companionId: compId,
-          x: comp.x,
-          y: comp.y,
-          z: comp.z,
+          type: 'player_fired',
+          playerId: dog.id,
+          weaponId: 'qbz191',
+          vehicleId: 'none',
+          ammoVisualStyle: 'rifle',
+          isSecondary: false,
+          ox: msg.ox ?? dog.x,
+          oy: msg.oy ?? dog.y + 0.72,
+          oz: msg.oz ?? dog.z,
+          dx: msg.dx ?? -Math.sin(dog.yaw),
+          dy: msg.dy ?? 0,
+          dz: msg.dz ?? -Math.cos(dog.yaw),
         });
+        if (typeof msg.hitPlayerId === 'string') {
+          const target = clients.get(msg.hitPlayerId)?.player;
+          if (target && target.id !== player.id && target.alive) {
+            const dmg =
+              target.vehicleId !== 'none'
+                ? Math.round(CHINA_ROBOT_DOG_DAMAGE * 0.45)
+                : CHINA_ROBOT_DOG_DAMAGE;
+            applyDamageToPlayer(player, target, dmg, 'PLA Robot Dog Turret');
+          }
+        }
+        return;
+      }
+
+      if (msg.type === 'dog_end' && player.inRobotDog) {
+        companions.delete(`dog_${player.id}`);
+        player.inRobotDog = false;
+        sendTo(ws, { type: 'dog_ended', reason: 'recalled' });
         broadcast(buildStateSnapshot());
         return;
       }
@@ -1190,6 +1484,11 @@ async function startServer() {
     });
 
     ws.on('close', () => {
+      const t = respawnTimers.get(id);
+      if (t) {
+        clearTimeout(t);
+        respawnTimers.delete(id);
+      }
       evilEyeCasts.delete(id);
       fpvDrones.delete(id);
       for (const [cid, c] of companions.entries()) {
@@ -1200,7 +1499,7 @@ async function startServer() {
     });
   });
 
-  // Periodic server tick: randomly respawn packages, tick companions & FPV timeouts, broadcast at 20Hz
+  // Periodic server tick: randomly respawn packages, tick Robot Dog & FPV timeouts, broadcast at 20Hz
   setInterval(() => {
     const now = Date.now();
     for (const pickup of pickups.values()) {
@@ -1228,73 +1527,15 @@ async function startServer() {
       }
     }
 
-    // Step China Humanoid Combat Fighters (follow owner + engage hostile players)
-    const tickDt = 0.05;
-    for (const [cid, comp] of companions.entries()) {
-      const ownerEntry = clients.get(comp.ownerId);
-      if (!ownerEntry || !ownerEntry.player.alive || comp.hp <= 0 || now >= comp.expiresAt) {
+    // Expire remotely controlled China 3D Robot Dogs cleanly on timeout or owner loss
+    for (const [cid, dog] of companions.entries()) {
+      const ownerEntry = clients.get(dog.ownerId);
+      if (!ownerEntry || !ownerEntry.player.alive || dog.hp <= 0 || now >= dog.expiresAt) {
         companions.delete(cid);
-        continue;
-      }
-      const owner = ownerEntry.player;
-
-      // Nearest hostile player within range
-      let bestTarget: NetworkPlayer | null = null;
-      let bestDist = CHINA_HUMANOID_RANGE;
-      for (const { player: other } of clients.values()) {
-        if (!other.alive || other.id === owner.id) continue;
-        const d = Math.hypot(other.x - comp.x, other.y - comp.y, other.z - comp.z);
-        if (d < bestDist) {
-          bestDist = d;
-          bestTarget = other;
+        if (ownerEntry && ownerEntry.player.inRobotDog) {
+          ownerEntry.player.inRobotDog = false;
+          sendTo(ownerEntry.ws, { type: 'dog_ended', reason: dog.hp <= 0 ? 'destroyed' : 'timeout' });
         }
-      }
-
-      // Escort flanking point beside owner
-      const flankX = owner.x + Math.cos(owner.yaw) * 2.5 - Math.sin(owner.yaw) * 1.4;
-      const flankZ = owner.z - Math.sin(owner.yaw) * 2.5 - Math.cos(owner.yaw) * 1.4;
-      const dxOwner = flankX - comp.x;
-      const dzOwner = flankZ - comp.z;
-      const distOwner = Math.hypot(dxOwner, dzOwner);
-      if (distOwner > 2.2) {
-        const step = Math.min(distOwner, (distOwner > 18 ? 10.5 : 7.4) * tickDt);
-        const nextX = comp.x + (dxOwner / distOwner) * step;
-        const nextZ = comp.z + (dzOwner / distOwner) * step;
-        const resolved = resolvePlayerWorldCollision(nextX, nextZ, 0.55, SERVER_COLLIDERS);
-        comp.x = resolved.x;
-        comp.z = resolved.z;
-        comp.y = groundHeightAt(comp.x, comp.z);
-      } else {
-        comp.y = groundHeightAt(comp.x, comp.z);
-      }
-
-      if (bestTarget) {
-        const tx = bestTarget.x - comp.x;
-        const tz = bestTarget.z - comp.z;
-        comp.yaw = Math.atan2(-tx, -tz);
-        if (now - comp.lastShotAt >= 280) {
-          comp.lastShotAt = now;
-          const len = Math.max(0.01, Math.hypot(tx, bestTarget.y + 1.1 - (comp.y + 1.25), tz));
-          broadcast({
-            type: 'player_fired',
-            playerId: comp.id,
-            weaponId: 'qbz191',
-            vehicleId: 'none',
-            isSecondary: false,
-            ox: comp.x,
-            oy: comp.y + 1.25,
-            oz: comp.z,
-            dx: tx / len,
-            dy: (bestTarget.y + 1.1 - (comp.y + 1.25)) / len,
-            dz: tz / len,
-          });
-          if (Math.random() < 0.72) {
-            const dmg = bestTarget.vehicleId !== 'none' ? 14 : 18;
-            applyDamageToPlayer(owner, bestTarget, dmg, 'PLA Humanoid Fighter');
-          }
-        }
-      } else {
-        comp.yaw = owner.yaw;
       }
     }
 

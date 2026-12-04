@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Flag, RotateCcw, Shield, Trash2, Trophy } from 'lucide-react';
+import { Flag, Play, RotateCcw, Shield, Square, Trash2, Trophy } from 'lucide-react';
 import { ADMIN_VEHICLES, VEHICLES } from '../game/rules.ts';
 import type { HighScoreEntry, VehicleId } from '../game/types.ts';
 
@@ -9,6 +9,8 @@ interface PauseModalProps {
   adminVehicle: VehicleId;
   onAdminReconfigure: (alias: string, vehicleId: VehicleId) => void;
   onResetHighScores?: () => Promise<boolean>;
+  onAdminStartSession?: () => Promise<void>;
+  onAdminEndSession?: () => Promise<void>;
   onResume: () => void;
   onReturnTitle: () => void;
 }
@@ -19,6 +21,8 @@ export function PauseModal({
   adminVehicle,
   onAdminReconfigure,
   onResetHighScores,
+  onAdminStartSession,
+  onAdminEndSession,
   onResume,
   onReturnTitle,
 }: PauseModalProps) {
@@ -26,6 +30,7 @@ export function PauseModal({
   const [vehicle, setVehicle] = useState<VehicleId>(adminVehicle);
   const [confirmReset, setConfirmReset] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const [sessionBusy, setSessionBusy] = useState(false);
 
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-black/70">
@@ -68,6 +73,40 @@ export function PauseModal({
             >
               Apply Callsign / Vehicle
             </button>
+            {(onAdminStartSession || onAdminEndSession) && (
+              <div className="grid grid-cols-2 gap-1.5 pt-2 border-t border-white/10">
+                {onAdminStartSession && (
+                  <button
+                    type="button"
+                    disabled={sessionBusy}
+                    onClick={async () => {
+                      setSessionBusy(true);
+                      await onAdminStartSession();
+                      setSessionBusy(false);
+                    }}
+                    className="flex items-center justify-center gap-1 py-1.5 rounded bg-emerald-500/20 border border-emerald-500/50 text-emerald-300 hover:bg-emerald-500/30 text-[11px] font-semibold"
+                  >
+                    <Play className="w-3 h-3" />
+                    <span>New Session</span>
+                  </button>
+                )}
+                {onAdminEndSession && (
+                  <button
+                    type="button"
+                    disabled={sessionBusy}
+                    onClick={async () => {
+                      setSessionBusy(true);
+                      await onAdminEndSession();
+                      setSessionBusy(false);
+                    }}
+                    className="flex items-center justify-center gap-1 py-1.5 rounded bg-rose-500/20 border border-rose-500/50 text-rose-300 hover:bg-rose-500/30 text-[11px] font-semibold"
+                  >
+                    <Square className="w-3 h-3" />
+                    <span>End Session</span>
+                  </button>
+                )}
+              </div>
+            )}
             {onResetHighScores && (
               <div className="pt-2 border-t border-white/10 flex items-center justify-between gap-2">
                 <span className="text-[11px] text-slate-400">Hall of Operatives DB</span>

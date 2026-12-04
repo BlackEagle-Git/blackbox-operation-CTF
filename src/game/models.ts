@@ -83,19 +83,24 @@ export function createOperativeMesh(gender: Gender, country: CountryCode): THREE
   const shoulderW = gender === 'female' ? 0.52 : 0.62;
   const torsoW = gender === 'female' ? 0.4 : 0.48;
 
-  // Boots + Tactical Trousers + Knee Pads
+  // Articulated Hip-Pivoted Legs (Boots + Tactical Trousers + Knee Pads) for smooth walk cycle
   for (const side of [-1, 1]) {
+    const legPivot = new THREE.Group();
+    legPivot.name = side < 0 ? 'legL' : 'legR';
+    legPivot.position.set(side * 0.13, 0.78, 0);
+
     const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.088, 0.72, 12), uniformMat);
-    leg.position.set(side * 0.13, 0.45, 0);
+    leg.position.set(0, -0.33, 0);
     leg.castShadow = true;
 
     const boot = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 0.26), bootMat);
-    boot.position.set(side * 0.13, 0.08, -0.03);
+    boot.position.set(0, -0.70, -0.03);
     boot.castShadow = true;
 
     const kneePad = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.12, 0.06), vestMat);
-    kneePad.position.set(side * 0.13, 0.48, -0.1);
-    group.add(leg, boot, kneePad);
+    kneePad.position.set(0, -0.30, -0.1);
+    legPivot.add(leg, boot, kneePad);
+    group.add(legPivot);
   }
 
   // Torso + Modular Plate Carrier + Mag Pouches + Radio Pack
@@ -121,10 +126,12 @@ export function createOperativeMesh(gender: Gender, country: CountryCode): THREE
   // Arms + Tactical Gloves + Right-Arm National Flag Patch
   const armGeo = new THREE.CylinderGeometry(0.078, 0.068, 0.56, 12);
   const leftArm = new THREE.Mesh(armGeo, uniformMat);
+  leftArm.name = 'armL';
   leftArm.position.set(-shoulderW * 0.54, 1.14, -0.06);
   leftArm.rotation.x = -0.35;
 
   const rightArm = new THREE.Mesh(armGeo, uniformMat);
+  rightArm.name = 'armR';
   rightArm.position.set(shoulderW * 0.54, 1.14, -0.14);
   rightArm.rotation.x = -0.75;
 
@@ -220,6 +227,85 @@ export function createOperativeMesh(gender: Gender, country: CountryCode): THREE
 
   group.add(rifleBody, rifleBarrel, rifleMag, rifleScope, muzzle, getShadowDisc(0.62));
   return group;
+}
+
+export function animateOperativeWalk(group: THREE.Group, walkPhase: number, moving: boolean): void {
+  const legL = group.getObjectByName('legL');
+  const legR = group.getObjectByName('legR');
+  const armL = group.getObjectByName('armL');
+  const swing = moving ? Math.sin(walkPhase) * 0.58 : 0;
+  if (legL) legL.rotation.x += (swing - legL.rotation.x) * 0.28;
+  if (legR) legR.rotation.x += (-swing - legR.rotation.x) * 0.28;
+  if (armL) armL.rotation.x += (-0.35 - swing * 0.38 - armL.rotation.x) * 0.25;
+}
+
+export function createNameplateSprite(
+  name: string,
+  country: CountryCode,
+  isAdmin = false
+): THREE.Sprite | null {
+  const trimmed = name.trim();
+  if (!trimmed) return null;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 320;
+  canvas.height = 68;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  const badgeColors: Record<CountryCode, string> = {
+    usa: '#2563eb',
+    russia: '#dc2626',
+    china: '#b91c1c',
+    algeria: '#16a34a',
+    uk: '#1d4ed8',
+  };
+  const tag = isAdmin ? 'CMD' : country.toUpperCase().slice(0, 3);
+  const label = trimmed.slice(0, 18);
+
+  // Dark tactical nameplate pill background
+  ctx.fillStyle = 'rgba(9, 14, 23, 0.82)';
+  ctx.strokeStyle = isAdmin ? 'rgba(245, 158, 11, 0.9)' : 'rgba(148, 163, 184, 0.55)';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.roundRect(14, 10, canvas.width - 28, canvas.height - 20, 10);
+  ctx.fill();
+  ctx.stroke();
+
+  // Country tag chip
+  ctx.fillStyle = isAdmin ? '#d97706' : badgeColors[country] || '#334155';
+  ctx.beginPath();
+  ctx.roundRect(22, 17, 58, canvas.height - 34, 6);
+  ctx.fill();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 20px system-ui, -apple-system, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(tag, 51, canvas.height / 2 + 1);
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = 'bold 24px system-ui, -apple-system, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText(label, 92, canvas.height / 2 + 1);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+
+  const mat = new THREE.SpriteMaterial({
+    map: texture,
+    transparent: true,
+    depthTest: true,
+    depthWrite: false,
+  });
+  const sprite = new THREE.Sprite(mat);
+  sprite.name = 'nameplate';
+  sprite.scale.set(2.1, 0.45, 1);
+  sprite.position.set(0, 2.25, 0);
+  return sprite;
 }
 
 function createContouredExtrude(
@@ -1755,97 +1841,227 @@ export function createVehicleMesh(vehicleId: VehicleId): THREE.Group {
   return g;
 }
 
-export function createHumanoidFighterMesh(): THREE.Group {
+function createRobotDogFlankDecal(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 96;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(0, 0, canvas.width, 10);
+    ctx.fillRect(0, canvas.height - 10, canvas.width, 10);
+    ctx.fillStyle = '#0f172a';
+    ctx.font = '900 42px system-ui, sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('B1', 18, 48);
+    ctx.fillStyle = '#dc2626';
+    ctx.font = 'bold 24px system-ui, sans-serif';
+    ctx.fillText('PLA · UNITREE', 82, 48);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function createRobotDogMesh(): THREE.Group {
   const g = new THREE.Group();
-  const titaniumMat = new THREE.MeshPhysicalMaterial({
-    color: 0x26312d,
-    roughness: 0.36,
-    metalness: 0.68,
-    clearcoat: 0.3,
-  });
-  const plateMat = new THREE.MeshStandardMaterial({
-    color: 0x455442,
-    roughness: 0.48,
-    metalness: 0.38,
-  });
-  const jointMat = new THREE.MeshStandardMaterial({
-    color: 0x0f172a,
-    roughness: 0.55,
-    metalness: 0.5,
-  });
-  const opticMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
-  const coreMat = new THREE.MeshStandardMaterial({
-    color: 0x22d3ee,
-    emissive: 0x06b6d4,
-    emissiveIntensity: 1.6,
-  });
 
-  // Articulated Robotic Legs + Feet
+  const metallicShellMat = new THREE.MeshPhysicalMaterial({
+    color: 0xb6bec8,
+    roughness: 0.28,
+    metalness: 0.72,
+    clearcoat: 0.38,
+  });
+  const chassisDarkMat = new THREE.MeshStandardMaterial({
+    color: 0x1e242c,
+    roughness: 0.46,
+    metalness: 0.62,
+  });
+  const khakiFemurMat = new THREE.MeshStandardMaterial({
+    color: 0x7a7659,
+    roughness: 0.56,
+    metalness: 0.24,
+  });
+  const blackTibiaMat = new THREE.MeshStandardMaterial({
+    color: 0x14171c,
+    roughness: 0.52,
+    metalness: 0.45,
+  });
+  const rubberPawMat = new THREE.MeshStandardMaterial({
+    color: 0x090b0f,
+    roughness: 0.9,
+    metalness: 0.05,
+  });
+  const heatsinkMat = new THREE.MeshStandardMaterial({
+    color: 0x111827,
+    roughness: 0.42,
+    metalness: 0.78,
+  });
+  const gunMat = new THREE.MeshPhysicalMaterial({
+    color: 0x1e293b,
+    roughness: 0.34,
+    metalness: 0.85,
+  });
+  const sensorLedMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
+  const redTagMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+
+  // Main quadruped body group (allows smooth trot bounce without moving paw shadow)
+  const body = new THREE.Group();
+  body.name = 'dogBody';
+  body.position.y = 0.52;
+
+  // Armored brushed silver top hull & bevelled dark underbelly
+  const upperHull = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.16, 0.96), metallicShellMat);
+  upperHull.position.y = 0.05;
+  upperHull.castShadow = true;
+
+  const underChassis = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.12, 0.88), chassisDarkMat);
+  underChassis.position.y = -0.06;
+  underChassis.castShadow = true;
+
+  // White/Steel Side Flank Panels with B1 / PLA Markings
+  const decalMat = new THREE.MeshStandardMaterial({
+    map: createRobotDogFlankDecal(),
+    roughness: 0.35,
+    metalness: 0.3,
+  });
   for (const side of [-1, 1]) {
-    const thigh = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.4, 0.16), titaniumMat);
-    thigh.position.set(side * 0.14, 0.64, 0);
-    const shin = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.42, 0.15), plateMat);
-    shin.position.set(side * 0.14, 0.25, 0.02);
-    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.1, 0.26), jointMat);
-    foot.position.set(side * 0.14, 0.05, -0.04);
-    const knee = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.11, 0.07), opticMat);
-    knee.position.set(side * 0.14, 0.45, -0.09);
-    g.add(thigh, shin, foot, knee);
+    const flank = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.14, 0.62), decalMat);
+    flank.position.set(side * 0.235, 0.04, 0.02);
+    body.add(flank);
+
+    // Side heatsink cooling louver fins
+    for (let f = -2; f <= 2; f++) {
+      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.09, 0.03), heatsinkMat);
+      fin.position.set(side * 0.245, -0.04, f * 0.09);
+      body.add(fin);
+    }
   }
 
-  // Armored Torso + Glowing Cyan Power Core + Twin Shoulder Pauldrons
-  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.62, 0.28), titaniumMat);
-  torso.position.y = 1.15;
-  const chestPlate = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 0.32), plateMat);
-  chestPlate.position.y = 1.2;
-  const core = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.06, 14), coreMat);
-  core.rotation.x = Math.PI / 2;
-  core.position.set(0, 1.24, -0.15);
+  // Front Head Sensor Cluster (Stereo Depth Cam + Top LiDAR Dome + Status Strip)
+  const headPod = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.15, 0.14), chassisDarkMat);
+  headPod.position.set(0, 0.03, -0.51);
+  const visorLens = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.045, 0.03), sensorLedMat);
+  visorLens.position.set(0, 0.04, -0.585);
+  const lidarBase = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.075, 0.07, 14), chassisDarkMat);
+  lidarBase.position.set(0, 0.16, -0.34);
+  const lidarRing = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.025, 14), sensorLedMat);
+  lidarRing.position.set(0, 0.16, -0.34);
 
-  const jetpack = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.4, 0.18), jointMat);
-  jetpack.position.set(0, 1.22, 0.2);
+  // Rear grab handle & twin comms whips
+  const rearPod = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.12, 0.12), chassisDarkMat);
+  rearPod.position.set(0, 0.03, 0.5);
+  const rearLed = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.028, 0.025), redTagMat);
+  rearLed.position.set(0, 0.04, 0.565);
+  const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.011, 0.34, 6), chassisDarkMat);
+  ant.position.set(-0.14, 0.28, 0.42);
+  ant.rotation.x = 0.18;
 
-  for (const side of [-1, 1]) {
-    const pauldron = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.14, 0.24), plateMat);
-    pauldron.position.set(side * 0.33, 1.4, -0.02);
-    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.055, 0.54, 10), titaniumMat);
-    arm.position.set(side * 0.33, 1.12, -0.15);
-    arm.rotation.x = -0.82;
-    g.add(pauldron, arm);
-  }
+  // Dorsal Stabilized QBZ-191 Weapon Mount (rotates with aimPitch)
+  const turret = new THREE.Group();
+  turret.name = 'turret';
+  turret.position.set(0, 0.17, 0.04);
 
-  // Angular Combat Head + Cyan Autonomous Visor Strip + Comms Antenna
-  const head = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.26, 0.26), titaniumMat);
-  head.position.y = 1.65;
-  const visor = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.06, 0.06), opticMat);
-  visor.position.set(0, 1.66, -0.125);
-  const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.012, 0.28, 6), jointMat);
-  antenna.position.set(0.1, 1.86, 0.06);
+  const turretPedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.07, 12), chassisDarkMat);
+  const yoke = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.11, 0.16), heatsinkMat);
+  yoke.position.y = 0.07;
 
-  // Integrated Tactical QBZ-191 Rifle
-  const gunBody = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.14, 0.62), jointMat);
-  gunBody.position.set(0.2, 1.12, -0.45);
-  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.32, 8), titaniumMat);
-  barrel.rotation.x = Math.PI / 2;
-  barrel.position.set(0.2, 1.14, -0.86);
+  const rifleReceiver = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.11, 0.58), gunMat);
+  rifleReceiver.position.set(0, 0.14, -0.18);
+  const rifleBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.02, 0.38, 10), gunMat);
+  rifleBarrel.rotation.x = Math.PI / 2;
+  rifleBarrel.position.set(0, 0.15, -0.64);
+  const drumMag = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.07, 12), chassisDarkMat);
+  drumMag.rotation.z = Math.PI / 2;
+  drumMag.position.set(0, 0.06, -0.16);
+  const optic = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.055, 0.14), chassisDarkMat);
+  optic.position.set(0, 0.22, -0.15);
+
   const muzzle = new THREE.Object3D();
   muzzle.name = 'muzzle';
-  muzzle.position.set(0.2, 1.14, -1.03);
+  muzzle.position.set(0, 0.15, -0.85);
 
-  g.add(
-    torso,
-    chestPlate,
-    core,
-    jetpack,
-    head,
-    visor,
-    antenna,
-    gunBody,
-    barrel,
-    muzzle,
-    getShadowDisc(0.55)
-  );
+  turret.add(turretPedestal, yoke, rifleReceiver, rifleBarrel, drumMag, optic, muzzle);
+  body.add(upperHull, underChassis, headPod, visorLens, lidarBase, lidarRing, rearPod, rearLed, ant, turret);
+
+  // 4 Articulated Quadruped Legs (Khaki femur + Joint motor drum + Black lower tibia + Rubber paw)
+  const legDefs: Array<{ name: string; x: number; z: number }> = [
+    { name: 'legFL', x: -0.25, z: -0.34 },
+    { name: 'legFR', x: 0.25, z: -0.34 },
+    { name: 'legRL', x: -0.25, z: 0.34 },
+    { name: 'legRR', x: 0.25, z: 0.34 },
+  ];
+  for (const def of legDefs) {
+    const legPivot = new THREE.Group();
+    legPivot.name = def.name;
+    legPivot.position.set(def.x, -0.02, def.z);
+
+    // Hip actuator servo drum
+    const hipServo = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.09, 12), chassisDarkMat);
+    hipServo.rotation.z = Math.PI / 2;
+
+    // Angled khaki upper leg (femur)
+    const femur = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.27, 0.1), khakiFemurMat);
+    femur.position.set(def.x < 0 ? -0.035 : 0.035, -0.13, 0.05);
+    femur.rotation.x = 0.32;
+    femur.castShadow = true;
+
+    // Knee servo
+    const knee = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.095, 10), metallicShellMat);
+    knee.rotation.z = Math.PI / 2;
+    knee.position.set(def.x < 0 ? -0.035 : 0.035, -0.25, 0.095);
+
+    // Black carbon-fiber lower tibia strut
+    const tibia = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.024, 0.29, 8), blackTibiaMat);
+    tibia.position.set(def.x < 0 ? -0.035 : 0.035, -0.38, 0.01);
+    tibia.rotation.x = -0.28;
+    tibia.castShadow = true;
+
+    // Black rubber spherical paw pad
+    const paw = new THREE.Mesh(new THREE.SphereGeometry(0.044, 10, 8), rubberPawMat);
+    paw.scale.set(1.05, 0.72, 1.15);
+    paw.position.set(def.x < 0 ? -0.035 : 0.035, -0.5, -0.035);
+
+    legPivot.add(hipServo, femur, knee, tibia, paw);
+    body.add(legPivot);
+  }
+
+  g.add(body, getShadowDisc(0.68));
   return g;
+}
+
+export function animateRobotDogMesh(
+  group: THREE.Group,
+  walkPhase: number,
+  moving: boolean,
+  aimPitch = 0
+): void {
+  const fl = group.getObjectByName('legFL');
+  const fr = group.getObjectByName('legFR');
+  const rl = group.getObjectByName('legRL');
+  const rr = group.getObjectByName('legRR');
+  const body = group.getObjectByName('dogBody');
+  const turret = group.getObjectByName('turret');
+
+  // Diagonal quadruped trot gait: FL + RR in phase, FR + RL out of phase
+  const strideA = moving ? Math.sin(walkPhase) * 0.48 : 0;
+  const strideB = moving ? -Math.sin(walkPhase) * 0.48 : 0;
+  if (fl) fl.rotation.x += (strideA - fl.rotation.x) * 0.35;
+  if (rr) rr.rotation.x += (strideA - rr.rotation.x) * 0.35;
+  if (fr) fr.rotation.x += (strideB - fr.rotation.x) * 0.35;
+  if (rl) rl.rotation.x += (strideB - rl.rotation.x) * 0.35;
+
+  if (body) {
+    const targetY = 0.52 + (moving ? Math.abs(Math.sin(walkPhase)) * 0.038 : 0);
+    body.position.y += (targetY - body.position.y) * 0.3;
+  }
+  if (turret) {
+    const clampedPitch = Math.max(-0.45, Math.min(0.45, aimPitch));
+    turret.rotation.x += (clampedPitch - turret.rotation.x) * 0.35;
+  }
 }
 
 export function createCruiseMissileMesh(): THREE.Group {

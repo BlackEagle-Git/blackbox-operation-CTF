@@ -12,13 +12,19 @@ import {
   applyArmorDamageSplit,
   ARMOR_MAX,
   canUnlockWhitebox,
+  CHINA_ROBOT_DOG_DAMAGE,
+  CHINA_ROBOT_DOG_MAX_HP,
+  computeBlastFalloff,
+  computeVehicleWeaponDamage,
   computeWeaponDamage,
   EVIL_EYES_FREEZE_MS,
+  getCountryRespawnSpec,
   getDefaultWeaponForCountry,
   getWeaponInitialAmmo,
   getWeaponInitialReserve,
   RUSSIA_CRUISE_DAMAGE,
   RUSSIA_CRUISE_RADIUS,
+  SESSION_RULE_AGREEMENT,
   USA_F35_STRIKE_DAMAGE,
   USA_F35_STRIKE_RADIUS,
   VEHICLES,
@@ -31,27 +37,54 @@ import {
   createLocalOperativePlayer,
   pickInitialSpawn,
   respawnDueArenaPickups,
-  stepLocalCompanion,
 } from './game/serverlessArena.ts';
 import { groundHeightAt } from './game/worldLayout.ts';
 import { soundEngine } from './game/audio.ts';
 import type {
   BlackboxChallengePublic,
+  ExplosionStyle,
   GamePhase,
   HighScoreEntry,
   KillFeedItem,
+  MatchSessionInfo,
   NetworkCompanion,
   NetworkFpvDrone,
   NetworkMine,
   NetworkPickup,
   NetworkPlayer,
   PlayerProfile,
+  VehicleAmmoVisualStyle,
   VehicleId,
   WeaponId,
 } from './game/types.ts';
 
 const PROFILE_STORAGE_KEY = 'blackbox_player_profile';
 const LOCAL_SCORES_KEY = 'blackbox_local_scores';
+const DEVICE_ID_STORAGE_KEY = 'blackbox_device_id';
+
+function getOrCreateDeviceId(): string {
+  try {
+    const existing = localStorage.getItem(DEVICE_ID_STORAGE_KEY);
+    if (existing && existing.length >= 8) return existing;
+    const created = crypto.randomUUID();
+    localStorage.setItem(DEVICE_ID_STORAGE_KEY, created);
+    return created;
+  } catch {
+    return 'ephemeral-device';
+  }
+}
+
+function getClientHwSig(): string {
+  try {
+    const lang = navigator.language || '';
+    const scr = typeof screen !== 'undefined' ? `${screen.width}x${screen.height}` : '';
+    const cores = navigator.hardwareConcurrency || 0;
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+    return `${lang}|${scr}|${cores}|${tz}`;
+  } catch {
+    return 'unknown-hw';
+  }
+}
 
 function loadCachedProfile(): PlayerProfile {
   try {
@@ -97,6 +130,11 @@ export default function App() {
   const [authEmail, setAuthEmail] = useState<string | null>(null);
   const authTokenRef = useRef<string | null>(null);
 
+  const [sessionInfo, setSessionInfo] = useState<MatchSessionInfo | null>(null);
+  const [acceptedRules, setAcceptedRules] = useState(false);
+  const [deployError, setDeployError] = useState('');
+  const [deploying, setDeploying] = useState(false);
+
   const [highScores, setHighScores] = useState<HighScoreEntry[]>(loadLocalScores);
   const [muted, setMuted] = useState(false);
 
@@ -108,6 +146,9 @@ export default function App() {
   const [score, setScore] = useState(0);
   const [kills, setKills] = useState(0);
   const [respawning, setRespawning] = useState(false);
+  const [respawnAtMs, setRespawnAtMs] = useState(0);
+  const [respawnRemainingSec, setRespawnRemainingSec] = useState(0);
+  const [respawnMessage, setRespawnMessage] = useState('');
   const [killFeed, setKillFeed] = useState<KillFeedItem[]>([]);
   const [activeBlackbox, setActiveBlackbox] = useState<BlackboxChallengePublic | null>(null);
   const [bannerMessage, setBannerMessage] = useState<string | null>(null);
@@ -117,6 +158,9 @@ export default function App() {
     score: number;
     kills: number;
   } | null>(null);
+
+  const deviceIdRef = useRef<string>(getOrCreateDeviceId());
+  const hwSigRef = useRef<string>(getClientHwSig());
 
   const [hud, setHud] = useState<HudLiveSnapshot>(() => {
     const defW = getDefaultWeaponForCountry(profile.country);
@@ -169,8 +213,13 @@ export default function App() {
       fpvAltitude: 0,
       companionActive: false,
       companionHp: 0,
-      companionMaxHp: 0,
+      companionMaxHp: CHINA_ROBOT_DOG_MAX_HP,
       companionSec: 0,
+      dogActive: false,
+      dogHp: 0,
+      dogMaxHp: CHINA_ROBOT_DOG_MAX_HP,
+      dogSec: 0,
+      dyingActive: false,
     };
   });
 
@@ -180,17 +229,28 @@ export default function App() {
   const pendingArenaEventsRef = useRef<
     Array<{ id: string; kind: string; senderId: string; payload: Record<string, unknown> }>
   >([]);
+  const pendingDeadReportRef = useRef<{
+    respawnMs: number;
+    respawnMessage: string;
+    playerName: string;
+  } | null>(null);
+  const serverlessRespawnTimerRef = useRef<number | null>(null);
   const seenArenaEventIdsRef = useRef<Set<string>>(new Set());
   const lastArenaSyncAtRef = useRef<number>(Date.now());
   const lastCampfireHealRef = useRef<number>(0);
-  const lastCompanionStepRef = useRef<number>(Date.now());
   const remotePlayersRef = useRef<NetworkPlayer[]>([]);
   const minesRef = useRef<NetworkMine[]>([]);
   const pickupsRef = useRef<NetworkPickup[]>([]);
   const companionsRef = useRef<NetworkCompanion[]>([]);
   const fpvDronesRef = useRef<NetworkFpvDrone[]>([]);
   const netEventsRef = useRef<RemoteVisualEvent[]>([]);
-  const pendingSpawnRef = useRef<{ x: number; y: number; z: number; yaw: number; isRespawn?: boolean } | null>(null);
+  const pendingSpawnRef = useRef<{
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+    isRespawn?: boolean;
+  } | null>(null);
   const blackboxResolverRef = useRef<((res: { ok: boolean; error?: string }) => void) | null>(null);
   const touchInputRef = useRef<TouchInputState>({
     moveX: 0,
@@ -207,26 +267,78 @@ export default function App() {
     document.body.dataset.state = phase;
   }, [phase]);
 
-  // Persist non-sensitive operative profile in browser cache
-  const updateProfile = useCallback((next: PlayerProfile) => {
-    setProfile(next);
-    setLocalWeaponId((prev) =>
-      next.country !== profile.country ? getDefaultWeaponForCountry(next.country) : prev
-    );
-    try {
-      localStorage.setItem(
-        PROFILE_STORAGE_KEY,
-        JSON.stringify({
-          fullName: next.isAdmin ? '' : next.fullName,
-          displayName: next.isAdmin ? 'Operative' : abbreviatePlayerName(next.fullName, false),
-          gender: next.gender,
-          country: next.country,
-        })
-      );
-    } catch {
-      // ignore storage errors
+  // Live 1Hz tick for KIA respawn countdown overlay
+  useEffect(() => {
+    if (!respawning || respawnAtMs <= 0) {
+      setRespawnRemainingSec(0);
+      return;
     }
-  }, [profile.country]);
+    const updateSec = () => {
+      const rem = Math.max(0, Math.ceil((respawnAtMs - Date.now()) / 1000));
+      setRespawnRemainingSec(rem);
+    };
+    updateSec();
+    const t = window.setInterval(updateSec, 500);
+    return () => window.clearInterval(t);
+  }, [respawning, respawnAtMs]);
+
+  const refreshSessionStatus = useCallback(async () => {
+    try {
+      const qs = new URLSearchParams({
+        deviceId: deviceIdRef.current,
+        hwSig: hwSigRef.current,
+      });
+      const res = await fetch(`/api/session/status?${qs.toString()}`);
+      if (res.ok) {
+        const data = (await res.json()) as { session?: MatchSessionInfo };
+        if (data.session) {
+          setSessionInfo(data.session);
+          if (data.session.lockedCountry) {
+            setProfile((prev) =>
+              prev.isAdmin || prev.country === data.session!.lockedCountry
+                ? prev
+                : {
+                    ...prev,
+                    country: data.session!.lockedCountry!,
+                    fullName: prev.fullName || data.session!.registeredName || prev.fullName,
+                  }
+            );
+          }
+        }
+      }
+    } catch {
+      // Ignore offline/startup errors
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshSessionStatus();
+  }, [refreshSessionStatus]);
+
+  // Persist non-sensitive operative profile in browser cache
+  const updateProfile = useCallback(
+    (next: PlayerProfile) => {
+      setProfile(next);
+      setDeployError('');
+      setLocalWeaponId((prev) =>
+        next.country !== profile.country ? getDefaultWeaponForCountry(next.country) : prev
+      );
+      try {
+        localStorage.setItem(
+          PROFILE_STORAGE_KEY,
+          JSON.stringify({
+            fullName: next.isAdmin ? '' : next.fullName,
+            displayName: next.isAdmin ? 'Operative' : abbreviatePlayerName(next.fullName, false),
+            gender: next.gender,
+            country: next.country,
+          })
+        );
+      } catch {
+        // ignore storage errors
+      }
+    },
+    [profile.country]
+  );
 
   const refreshHighScores = useCallback(async () => {
     const local = loadLocalScores();
@@ -334,6 +446,15 @@ export default function App() {
     [profile, refreshHighScores]
   );
 
+  const localPlayerIdRef = useRef<string | null>(null);
+  localPlayerIdRef.current = localPlayerId;
+  const scoreRef = useRef(0);
+  scoreRef.current = score;
+  const killsRef = useRef(0);
+  killsRef.current = kills;
+  const cardsRef = useRef<number[]>([]);
+  cardsRef.current = cardsCollected;
+
   const queueArenaEvent = useCallback((kind: string, payload: Record<string, unknown>) => {
     const senderId = localPlayerRef.current?.id || localPlayerIdRef.current || 'local';
     const id = crypto.randomUUID();
@@ -344,15 +465,114 @@ export default function App() {
     pendingArenaEventsRef.current.push({ id, kind, senderId, payload });
   }, []);
 
+  const handleAdminSessionAction = useCallback(
+    async (action: 'start' | 'end') => {
+      if (!profile.isAdmin || !profile.adminCode) return;
+      try {
+        const res = await fetch('/api/admin/session', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code: profile.adminCode, action }),
+        });
+        const data = (await res.json()) as { ok?: boolean; error?: string; session?: MatchSessionInfo };
+        if (!res.ok || !data.ok) {
+          showToast(data.error || 'Failed to update match session.');
+          return;
+        }
+        if (data.session) {
+          setSessionInfo(data.session);
+        }
+        setDeployError('');
+        if (action === 'end') {
+          if (serverlessRespawnTimerRef.current) {
+            window.clearTimeout(serverlessRespawnTimerRef.current);
+            serverlessRespawnTimerRef.current = null;
+          }
+          setRespawning(false);
+          setRespawnAtMs(0);
+          setRespawnRemainingSec(0);
+          setRespawnMessage('');
+          showToast('Session ended — military force locks & bans cleared.');
+        } else {
+          showToast('Fresh match session opened!');
+        }
+      } catch {
+        showToast('Unable to reach server for session control.');
+      }
+    },
+    [profile.isAdmin, profile.adminCode, showToast]
+  );
+
   const connectAndDeploy = useCallback(
-    (overrideProfile?: PlayerProfile) => {
+    async (overrideProfile?: PlayerProfile, bypassRulesCheck = false) => {
       const p = overrideProfile || profile;
+      const rulesAccepted = bypassRulesCheck || acceptedRules;
+      if (!p.isAdmin && !bypassRulesCheck) {
+        if (!p.fullName.trim()) {
+          setDeployError('Enter your full operative name before deploying.');
+          return;
+        }
+        if (!rulesAccepted) {
+          setDeployError(`Please accept the rule: "${SESSION_RULE_AGREEMENT}"`);
+          return;
+        }
+      }
+
+      setDeploying(true);
+      setDeployError('');
+
+      let resolvedName = p.isAdmin ? p.displayName : p.fullName;
+      try {
+        const regRes = await fetch('/api/session/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: resolvedName,
+            country: p.country,
+            isAdmin: p.isAdmin,
+            adminCode: p.adminCode,
+            acceptedRules: rulesAccepted,
+            deviceId: deviceIdRef.current,
+            hwSig: hwSigRef.current,
+          }),
+        });
+        const regData = (await regRes.json()) as {
+          ok?: boolean;
+          error?: string;
+          resolvedName?: string;
+          session?: MatchSessionInfo;
+        };
+        if (regData.session) {
+          setSessionInfo(regData.session);
+        }
+        if (!regRes.ok || !regData.ok) {
+          setDeployError(regData.error || 'Deployment rejected by session rules.');
+          setDeploying(false);
+          return;
+        }
+        if (typeof regData.resolvedName === 'string') {
+          resolvedName = regData.resolvedName;
+        }
+      } catch {
+        // Proceed when local server is warming; WS join still verifies authoritatively
+      }
+
+      setDeploying(false);
+
       if (document.activeElement instanceof HTMLElement) {
         document.activeElement.blur();
       }
+      if (serverlessRespawnTimerRef.current) {
+        window.clearTimeout(serverlessRespawnTimerRef.current);
+        serverlessRespawnTimerRef.current = null;
+      }
+      pendingDeadReportRef.current = null;
       setWinnerInfo(null);
       setActiveBlackbox(null);
       setRespawning(false);
+      setRespawnAtMs(0);
+      setRespawnRemainingSec(0);
+      setRespawnMessage('');
       setScore(0);
       setKills(0);
       setCardsCollected([]);
@@ -365,12 +585,10 @@ export default function App() {
       }
       wsConnectedRef.current = false;
 
-      // Immediately initialize local operative & random ground supply drops so serverless deployments (Vercel)
-      // work with zero delay while WebSocket connects if available.
       const fallbackId = `op_${crypto.randomUUID()}`;
       const localOp = createLocalOperativePlayer({
         id: fallbackId,
-        name: p.isAdmin ? p.displayName : p.fullName,
+        name: resolvedName,
         gender: p.gender,
         country: p.country,
         isAdmin: p.isAdmin,
@@ -396,6 +614,11 @@ export default function App() {
         satZoom: 1,
         fpvActive: false,
         companionActive: false,
+        dogActive: false,
+        dogHp: 0,
+        dogMaxHp: CHINA_ROBOT_DOG_MAX_HP,
+        dogSec: 0,
+        dyingActive: false,
         specialCooldownSec: 0,
         evilEyeCooldownSec: 0,
       }));
@@ -430,6 +653,9 @@ export default function App() {
               isAdmin: p.isAdmin,
               adminCode: p.adminCode,
               vehicleId: p.vehicleId,
+              acceptedRules: rulesAccepted,
+              deviceId: deviceIdRef.current,
+              hwSig: hwSigRef.current,
             })
           );
         };
@@ -443,311 +669,373 @@ export default function App() {
         };
 
         ws.onmessage = (ev) => {
-        let msg: Record<string, unknown>;
-        try {
-          msg = JSON.parse(ev.data);
-        } catch {
-          return;
-        }
-
-        if (msg.type === 'joined') {
-          const joinedPlayer = msg.player as NetworkPlayer;
-          localPlayerRef.current = joinedPlayer;
-          setLocalPlayerId(joinedPlayer.id);
-          setLocalWeaponId(joinedPlayer.weaponId || getDefaultWeaponForCountry(joinedPlayer.country));
-          pendingSpawnRef.current = {
-            x: joinedPlayer.x,
-            y: joinedPlayer.y,
-            z: joinedPlayer.z,
-            yaw: joinedPlayer.yaw,
-            isRespawn: false,
-          };
-          const st = msg.state as {
-            players: NetworkPlayer[];
-            mines: NetworkMine[];
-            pickups: NetworkPickup[];
-            companions?: NetworkCompanion[];
-            fpvDrones?: NetworkFpvDrone[];
-            killFeed: KillFeedItem[];
-          };
-          remotePlayersRef.current = st.players || [];
-          minesRef.current = st.mines || [];
-          pickupsRef.current = st.pickups || [];
-          companionsRef.current = st.companions || [];
-          fpvDronesRef.current = st.fpvDrones || [];
-          setKillFeed(st.killFeed || []);
-          return;
-        }
-
-        if (msg.type === 'state') {
-          const players = (msg.players as NetworkPlayer[]) || [];
-          remotePlayersRef.current = players;
-          minesRef.current = (msg.mines as NetworkMine[]) || [];
-          pickupsRef.current = (msg.pickups as NetworkPickup[]) || [];
-          companionsRef.current = (msg.companions as NetworkCompanion[]) || [];
-          fpvDronesRef.current = (msg.fpvDrones as NetworkFpvDrone[]) || [];
-          setKillFeed((msg.killFeed as KillFeedItem[]) || []);
-
-          const me = players.find((pl) => pl.id === localPlayerIdRef.current);
-          if (me) {
-            setScore(me.score);
-            setKills(me.kills);
-            setCardsCollected(me.cardsCollected);
-            setRespawning(!me.alive);
-          }
-          return;
-        }
-
-        if (msg.type === 'damaged') {
-          soundEngine.playHurt();
-          return;
-        }
-
-        if (msg.type === 'player_fired') {
-          if (msg.playerId !== localPlayerIdRef.current) {
-            netEventsRef.current.push({
-              kind: 'fire',
-              playerId: String(msg.playerId || ''),
-              weaponId: (msg.weaponId as WeaponId) || 'ak47',
-              vehicleId: (msg.vehicleId as VehicleId) || 'none',
-              isSecondary: Boolean(msg.isSecondary),
-              ox: Number(msg.ox) || 0,
-              oy: Number(msg.oy) || 0,
-              oz: Number(msg.oz) || 0,
-              dx: Number(msg.dx) || 0,
-              dy: Number(msg.dy) || 0,
-              dz: Number(msg.dz) || -1,
-            });
-          }
-          return;
-        }
-
-        if (msg.type === 'explosion') {
-          netEventsRef.current.push({
-            kind: 'explosion',
-            x: Number(msg.x) || 0,
-            y: Number(msg.y) || 0,
-            z: Number(msg.z) || 0,
-            radius: Number(msg.radius) || 6,
-          });
-          return;
-        }
-
-        if (msg.type === 'evil_eyes_cast') {
-          if (msg.casterId !== localPlayerIdRef.current) {
-            netEventsRef.current.push({
-              kind: 'evil_eyes_cast',
-              casterId: String(msg.casterId || ''),
-              ox: Number(msg.ox) || 0,
-              oy: Number(msg.oy) || 1.5,
-              oz: Number(msg.oz) || 0,
-              dx: Number(msg.dx) || 0,
-              dy: Number(msg.dy) || 0,
-              dz: Number(msg.dz) || -1,
-            });
-          }
-          return;
-        }
-
-        if (msg.type === 'player_frozen') {
-          netEventsRef.current.push({
-            kind: 'player_frozen',
-            targetId: String(msg.targetId || ''),
-            casterId: String(msg.casterId || ''),
-            frozenUntil: Number(msg.frozenUntil) || Date.now() + 10000,
-          });
-          if (msg.targetId === localPlayerIdRef.current) {
-            showToast('FROZEN BY EVIL EYES FOR 10 SECONDS!');
-          }
-          return;
-        }
-
-        if (msg.type === 'f35_airstrike') {
-          netEventsRef.current.push({
-            kind: 'f35_airstrike',
-            callerId: String(msg.callerId || ''),
-            tx: Number(msg.tx) || 0,
-            ty: Number(msg.ty) || 0,
-            tz: Number(msg.tz) || 0,
-            approachYaw: Number(msg.approachYaw) || 0,
-          });
-          if (msg.callerId === localPlayerIdRef.current) {
-            showToast('F-35 Lightning II Inbound on Target!');
-          }
-          return;
-        }
-
-        if (msg.type === 'cruise_missile_strike') {
-          netEventsRef.current.push({
-            kind: 'cruise_missile_strike',
-            callerId: String(msg.callerId || ''),
-            tx: Number(msg.tx) || 0,
-            ty: Number(msg.ty) || 0,
-            tz: Number(msg.tz) || 0,
-          });
-          if (msg.callerId === localPlayerIdRef.current) {
-            showToast('Kalibr Cruise Missile Inbound!');
-          }
-          return;
-        }
-
-        if (msg.type === 'companion_summoned') {
-          netEventsRef.current.push({
-            kind: 'companion_summoned',
-            ownerId: String(msg.ownerId || ''),
-          });
-          if (msg.ownerId === localPlayerIdRef.current) {
-            showToast('PLA Humanoid Fighter Deployed!');
-          }
-          return;
-        }
-
-        if (msg.type === 'fpv_started') {
-          const drone = msg.drone as NetworkFpvDrone;
-          netEventsRef.current.push({ kind: 'fpv_started', drone });
-          showToast('FPV Kamikaze Link Active — Body Hidden!');
-          return;
-        }
-
-        if (msg.type === 'fpv_ended') {
-          netEventsRef.current.push({ kind: 'fpv_ended', reason: String(msg.reason || 'detonated') });
-          if (msg.reason === 'detonated') {
-            showToast('FPV Kamikaze Detonated — Control Returned!');
-          } else if (msg.reason === 'timeout') {
-            showToast('FPV Battery Depleted — Control Returned!');
-          }
-          return;
-        }
-
-        if (msg.type === 'healed') {
-          soundEngine.playPickup();
-          showToast(`Restored health (${msg.source})`);
-          return;
-        }
-
-        if (msg.type === 'supply_collected') {
-          const supplyType = (msg.supplyType as NetworkPickup['type']) || 'armor';
-          const refillAll = Boolean(msg.refillAll);
-          netEventsRef.current.push({ kind: 'supply_collected', supplyType, refillAll });
-          soundEngine.playPickup();
-          if (supplyType === 'armor') {
-            showToast('Tactical Armor Restored (+100)!');
-          } else if (supplyType === 'ammo') {
-            showToast('Bullet & Mine Crate: Full Ammo Refilled!');
-          } else {
-            showToast('Medkit Package: Health Restored!');
-          }
-          return;
-        }
-
-        if (msg.type === 'respawn') {
-          setRespawning(false);
-          pendingSpawnRef.current = {
-            x: Number(msg.x) || 0,
-            y: Number(msg.y) || 0,
-            z: Number(msg.z) || 14,
-            yaw: Number(msg.yaw) || 0,
-            isRespawn: true,
-          };
-          return;
-        }
-
-        if (msg.type === 'blackbox_result') {
-          const ok = Boolean(msg.ok);
-          if (ok) {
-            soundEngine.playUnlockSuccess();
-            if (Array.isArray(msg.cardsCollected)) {
-              setCardsCollected(msg.cardsCollected as number[]);
-            }
-          }
-          if (blackboxResolverRef.current) {
-            blackboxResolverRef.current({
-              ok,
-              error: typeof msg.error === 'string' ? msg.error : undefined,
-            });
-            blackboxResolverRef.current = null;
-          }
-          return;
-        }
-
-        if (msg.type === 'whitebox_result') {
-          if (!msg.ok && typeof msg.error === 'string') {
-            showToast(msg.error);
-          }
-          return;
-        }
-
-        if (msg.type === 'whitebox_opened') {
-          const mw = msg.matchWinner as {
-            winnerId: string;
-            winnerName: string;
-            country: string;
-            score: number;
-            kills: number;
-          };
-          document.exitPointerLock?.();
-          soundEngine.playVictoryFanfare();
-          setWinnerInfo(mw);
-          setPhase('gameover');
-          document.body.dataset.state = 'gameover';
-
-          const me = remotePlayersRef.current.find((pl) => pl.id === localPlayerIdRef.current);
-          saveScoreRecord(
-            me?.score ?? scoreRef.current,
-            me?.kills ?? killsRef.current,
-            me?.cardsCollected.length ?? cardsRef.current.length,
-            mw.winnerId === localPlayerIdRef.current
-          );
-          return;
-        }
-
-        if (msg.type === 'highscores_reset') {
+          let msg: Record<string, unknown>;
           try {
-            localStorage.removeItem(LOCAL_SCORES_KEY);
+            msg = JSON.parse(ev.data);
           } catch {
-            // ignore
+            return;
           }
-          setHighScores([]);
-          return;
-        }
 
-        if (msg.type === 'match_reset') {
-          setWinnerInfo(null);
-          setCardsCollected([]);
-          setScore(0);
-          setKills(0);
-          setRespawning(false);
-          pendingSpawnRef.current = {
-            x: Number(msg.x) || 0,
-            y: Number(msg.y) || 0,
-            z: Number(msg.z) || 14,
-            yaw: Number(msg.yaw) || 0,
-          };
-          setPhase('playing');
-          document.body.dataset.state = 'playing';
-        }
+          if (msg.type === 'join_rejected') {
+            wsConnectedRef.current = false;
+            ws.close();
+            wsRef.current = null;
+            setDeployError(String(msg.error || 'Deployment blocked by session rules.'));
+            if (msg.session) {
+              setSessionInfo(msg.session as MatchSessionInfo);
+            }
+            setPhase('title');
+            document.body.dataset.state = 'title';
+            refreshSessionStatus();
+            return;
+          }
+
+          if (msg.type === 'joined') {
+            const joinedPlayer = msg.player as NetworkPlayer;
+            localPlayerRef.current = joinedPlayer;
+            setLocalPlayerId(joinedPlayer.id);
+            setLocalWeaponId(joinedPlayer.weaponId || getDefaultWeaponForCountry(joinedPlayer.country));
+            if (msg.session) {
+              setSessionInfo(msg.session as MatchSessionInfo);
+            }
+            pendingSpawnRef.current = {
+              x: joinedPlayer.x,
+              y: joinedPlayer.y,
+              z: joinedPlayer.z,
+              yaw: joinedPlayer.yaw,
+              isRespawn: false,
+            };
+            const st = msg.state as {
+              players: NetworkPlayer[];
+              mines: NetworkMine[];
+              pickups: NetworkPickup[];
+              companions?: NetworkCompanion[];
+              fpvDrones?: NetworkFpvDrone[];
+              killFeed: KillFeedItem[];
+            };
+            remotePlayersRef.current = st.players || [];
+            minesRef.current = st.mines || [];
+            pickupsRef.current = st.pickups || [];
+            companionsRef.current = st.companions || [];
+            fpvDronesRef.current = st.fpvDrones || [];
+            setKillFeed(st.killFeed || []);
+            return;
+          }
+
+          if (msg.type === 'state') {
+            const players = (msg.players as NetworkPlayer[]) || [];
+            remotePlayersRef.current = players;
+            minesRef.current = (msg.mines as NetworkMine[]) || [];
+            pickupsRef.current = (msg.pickups as NetworkPickup[]) || [];
+            companionsRef.current = (msg.companions as NetworkCompanion[]) || [];
+            fpvDronesRef.current = (msg.fpvDrones as NetworkFpvDrone[]) || [];
+            setKillFeed((msg.killFeed as KillFeedItem[]) || []);
+
+            const me = players.find((pl) => pl.id === localPlayerIdRef.current);
+            if (me) {
+              setScore(me.score);
+              setKills(me.kills);
+              setCardsCollected(me.cardsCollected);
+              setRespawning(!me.alive);
+            }
+            return;
+          }
+
+          if (msg.type === 'player_eliminated') {
+            if (msg.targetId === localPlayerIdRef.current) {
+              const resp = getCountryRespawnSpec(p.country);
+              const rAt = Number(msg.respawnAt) || Date.now() + resp.ms;
+              const rSec = Number(msg.respawnSec) || resp.seconds;
+              const rMsg = typeof msg.respawnMessage === 'string' ? msg.respawnMessage : resp.message;
+              setRespawnAtMs(rAt);
+              setRespawnRemainingSec(rSec);
+              setRespawnMessage(rMsg);
+              setRespawning(true);
+              refreshSessionStatus();
+            }
+            return;
+          }
+
+          if (msg.type === 'damaged') {
+            soundEngine.playHurt();
+            return;
+          }
+
+          if (msg.type === 'player_fired') {
+            if (msg.playerId !== localPlayerIdRef.current && msg.playerId !== `dog_${localPlayerIdRef.current}`) {
+              netEventsRef.current.push({
+                kind: 'fire',
+                playerId: String(msg.playerId || ''),
+                weaponId: (msg.weaponId as WeaponId) || 'ak47',
+                vehicleId: (msg.vehicleId as VehicleId) || 'none',
+                ammoVisualStyle: msg.ammoVisualStyle as VehicleAmmoVisualStyle | undefined,
+                fromDog: String(msg.playerId || '').startsWith('dog_') || Boolean(msg.fromDog),
+                isSecondary: Boolean(msg.isSecondary),
+                ox: Number(msg.ox) || 0,
+                oy: Number(msg.oy) || 0,
+                oz: Number(msg.oz) || 0,
+                dx: Number(msg.dx) || 0,
+                dy: Number(msg.dy) || 0,
+                dz: Number(msg.dz) || -1,
+              });
+            }
+            return;
+          }
+
+          if (msg.type === 'explosion') {
+            netEventsRef.current.push({
+              kind: 'explosion',
+              x: Number(msg.x) || 0,
+              y: Number(msg.y) || 0,
+              z: Number(msg.z) || 0,
+              radius: Number(msg.radius) || 6,
+              style: (msg.style as ExplosionStyle) || 'standard',
+            });
+            return;
+          }
+
+          if (msg.type === 'evil_eyes_cast') {
+            if (msg.casterId !== localPlayerIdRef.current) {
+              netEventsRef.current.push({
+                kind: 'evil_eyes_cast',
+                casterId: String(msg.casterId || ''),
+                ox: Number(msg.ox) || 0,
+                oy: Number(msg.oy) || 1.5,
+                oz: Number(msg.oz) || 0,
+                dx: Number(msg.dx) || 0,
+                dy: Number(msg.dy) || 0,
+                dz: Number(msg.dz) || -1,
+              });
+            }
+            return;
+          }
+
+          if (msg.type === 'player_frozen') {
+            netEventsRef.current.push({
+              kind: 'player_frozen',
+              targetId: String(msg.targetId || ''),
+              casterId: String(msg.casterId || ''),
+              frozenUntil: Number(msg.frozenUntil) || Date.now() + 10000,
+            });
+            if (msg.targetId === localPlayerIdRef.current) {
+              showToast('FROZEN BY EVIL EYES FOR 10 SECONDS!');
+            }
+            return;
+          }
+
+          if (msg.type === 'f35_airstrike') {
+            netEventsRef.current.push({
+              kind: 'f35_airstrike',
+              callerId: String(msg.callerId || ''),
+              tx: Number(msg.tx) || 0,
+              ty: Number(msg.ty) || 0,
+              tz: Number(msg.tz) || 0,
+              approachYaw: Number(msg.approachYaw) || 0,
+            });
+            if (msg.callerId === localPlayerIdRef.current) {
+              showToast('F-35 Lightning II Inbound on Target!');
+            }
+            return;
+          }
+
+          if (msg.type === 'cruise_missile_strike') {
+            netEventsRef.current.push({
+              kind: 'cruise_missile_strike',
+              callerId: String(msg.callerId || ''),
+              tx: Number(msg.tx) || 0,
+              ty: Number(msg.ty) || 0,
+              tz: Number(msg.tz) || 0,
+            });
+            if (msg.callerId === localPlayerIdRef.current) {
+              showToast('Kalibr Cruise Missile Inbound!');
+            }
+            return;
+          }
+
+          if (msg.type === 'dog_started') {
+            const dog = msg.dog as NetworkCompanion;
+            netEventsRef.current.push({ kind: 'dog_started', dog });
+            showToast('PLA 3D Robot Dog Deployed — Control in 3rd Person!');
+            return;
+          }
+
+          if (msg.type === 'dog_ended') {
+            netEventsRef.current.push({ kind: 'dog_ended', reason: String(msg.reason || 'recalled') });
+            if (msg.reason === 'destroyed') {
+              showToast('PLA Robot Dog Destroyed — Control Returned!');
+            } else if (msg.reason === 'timeout') {
+              showToast('PLA Robot Dog Battery Ended — Control Returned!');
+            } else {
+              showToast('PLA Robot Dog Recalled!');
+            }
+            return;
+          }
+
+          if (msg.type === 'fpv_started') {
+            const drone = msg.drone as NetworkFpvDrone;
+            netEventsRef.current.push({ kind: 'fpv_started', drone });
+            showToast('FPV Kamikaze Link Active — Body Hidden!');
+            return;
+          }
+
+          if (msg.type === 'fpv_ended') {
+            netEventsRef.current.push({ kind: 'fpv_ended', reason: String(msg.reason || 'detonated') });
+            if (msg.reason === 'detonated') {
+              showToast('FPV Kamikaze Detonated — Control Returned!');
+            } else if (msg.reason === 'timeout') {
+              showToast('FPV Battery Depleted — Control Returned!');
+            }
+            return;
+          }
+
+          if (msg.type === 'session_updated') {
+            if (msg.session) {
+              setSessionInfo(msg.session as MatchSessionInfo);
+            }
+            refreshSessionStatus();
+            if (msg.action === 'end') {
+              setRespawning(false);
+              setRespawnAtMs(0);
+              setRespawnRemainingSec(0);
+              setRespawnMessage('');
+              showToast('Admin ended the session — forces & bans unlocked!');
+            } else {
+              showToast('Admin started a fresh match session!');
+            }
+            return;
+          }
+
+          if (msg.type === 'healed') {
+            soundEngine.playPickup();
+            showToast(`Restored health (${msg.source})`);
+            return;
+          }
+
+          if (msg.type === 'supply_collected') {
+            const supplyType = (msg.supplyType as NetworkPickup['type']) || 'armor';
+            const refillAll = Boolean(msg.refillAll);
+            netEventsRef.current.push({ kind: 'supply_collected', supplyType, refillAll });
+            soundEngine.playPickup();
+            if (supplyType === 'armor') {
+              showToast('Tactical Armor Restored (+100)!');
+            } else if (supplyType === 'ammo') {
+              showToast('Bullet & Mine Crate: Full Ammo Refilled!');
+            } else {
+              showToast('Medkit Package: Health Restored!');
+            }
+            return;
+          }
+
+          if (msg.type === 'respawn') {
+            setRespawning(false);
+            setRespawnAtMs(0);
+            setRespawnRemainingSec(0);
+            setRespawnMessage('');
+            pendingSpawnRef.current = {
+              x: Number(msg.x) || 0,
+              y: Number(msg.y) || 0,
+              z: Number(msg.z) || 14,
+              yaw: Number(msg.yaw) || 0,
+              isRespawn: true,
+            };
+            refreshSessionStatus();
+            return;
+          }
+
+          if (msg.type === 'blackbox_result') {
+            const ok = Boolean(msg.ok);
+            if (ok) {
+              soundEngine.playUnlockSuccess();
+              if (Array.isArray(msg.cardsCollected)) {
+                setCardsCollected(msg.cardsCollected as number[]);
+              }
+            }
+            if (blackboxResolverRef.current) {
+              blackboxResolverRef.current({
+                ok,
+                error: typeof msg.error === 'string' ? msg.error : undefined,
+              });
+              blackboxResolverRef.current = null;
+            }
+            return;
+          }
+
+          if (msg.type === 'whitebox_result') {
+            if (!msg.ok && typeof msg.error === 'string') {
+              showToast(msg.error);
+            }
+            return;
+          }
+
+          if (msg.type === 'whitebox_opened') {
+            const mw = msg.matchWinner as {
+              winnerId: string;
+              winnerName: string;
+              country: string;
+              score: number;
+              kills: number;
+            };
+            document.exitPointerLock?.();
+            soundEngine.playVictoryFanfare();
+            setWinnerInfo(mw);
+            setPhase('gameover');
+            document.body.dataset.state = 'gameover';
+
+            const me = remotePlayersRef.current.find((pl) => pl.id === localPlayerIdRef.current);
+            saveScoreRecord(
+              me?.score ?? scoreRef.current,
+              me?.kills ?? killsRef.current,
+              me?.cardsCollected.length ?? cardsRef.current.length,
+              mw.winnerId === localPlayerIdRef.current
+            );
+            return;
+          }
+
+          if (msg.type === 'highscores_reset') {
+            try {
+              localStorage.removeItem(LOCAL_SCORES_KEY);
+            } catch {
+              // ignore
+            }
+            setHighScores([]);
+            return;
+          }
+
+          if (msg.type === 'match_reset') {
+            setWinnerInfo(null);
+            setCardsCollected([]);
+            setScore(0);
+            setKills(0);
+            setRespawning(false);
+            setRespawnAtMs(0);
+            setRespawnRemainingSec(0);
+            setRespawnMessage('');
+            pendingSpawnRef.current = {
+              x: Number(msg.x) || 0,
+              y: Number(msg.y) || 0,
+              z: Number(msg.z) || 14,
+              yaw: Number(msg.yaw) || 0,
+            };
+            setPhase('playing');
+            document.body.dataset.state = 'playing';
+          }
         };
       } catch {
         wsConnectedRef.current = false;
       }
     },
-    [profile, saveScoreRecord, showToast]
+    [acceptedRules, profile, refreshSessionStatus, saveScoreRecord, showToast]
   );
-
-  const localPlayerIdRef = useRef<string | null>(null);
-  localPlayerIdRef.current = localPlayerId;
-  const scoreRef = useRef(0);
-  scoreRef.current = score;
-  const killsRef = useRef(0);
-  killsRef.current = kills;
-  const cardsRef = useRef<number[]>([]);
-  cardsRef.current = cardsCollected;
 
   // ?autostart=1 support
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('autostart') === '1') {
-      connectAndDeploy();
+      setAcceptedRules(true);
+      const effectiveProfile = profile.fullName.trim()
+        ? profile
+        : { ...profile, fullName: 'Operative', displayName: 'Operative' };
+      connectAndDeploy(effectiveProfile, true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -784,24 +1072,53 @@ export default function App() {
     return false;
   }, []);
 
-  // HTTP-based Supabase arena multiplayer sync whenever WebSocket is unavailable (e.g. Vercel serverless)
+  // High-frequency HTTP-based Supabase arena sync whenever WebSocket is unavailable (Vercel serverless)
   useEffect(() => {
     if (phase !== 'playing') return;
     let cancelled = false;
     let inFlight = false;
 
-    const applyLocalDamage = (rawDmg: number, sourceLabel: string) => {
+    const applyLocalDamage = (rawDmg: number, sourceLabel: string, attackerId?: string) => {
       const me = localPlayerRef.current;
-      if (!me || !me.alive) return;
+      if (!me || !me.alive || rawDmg <= 0) return;
       const split = applyArmorDamageSplit(me.hp, me.armor ?? 0, rawDmg, me.vehicleId !== 'none');
       me.armor = split.nextArmor;
       me.hp = split.nextHp;
       soundEngine.playHurt();
       if (me.hp <= 0) {
         me.alive = false;
+        if (me.inRobotDog) {
+          me.inRobotDog = false;
+          companionsRef.current = companionsRef.current.filter((c) => c.ownerId !== me.id);
+          netEventsRef.current.push({ kind: 'dog_ended', reason: 'eliminated' });
+        }
+        const resp = getCountryRespawnSpec(me.country);
+        const rAt = Date.now() + resp.ms;
+        setRespawnAtMs(rAt);
+        setRespawnRemainingSec(resp.seconds);
+        setRespawnMessage(resp.message);
         setRespawning(true);
         showToast(`Eliminated by ${sourceLabel}`);
-        setTimeout(() => {
+        if (!me.isAdmin) {
+          pendingDeadReportRef.current = {
+            respawnMs: resp.ms,
+            respawnMessage: resp.message,
+            playerName: me.name,
+          };
+        }
+        queueArenaEvent('player_killed', {
+          killerId: attackerId || '',
+          victimId: me.id,
+          victimName: me.name || 'Operative',
+          wasVehicle: me.vehicleId !== 'none',
+          source: sourceLabel,
+        });
+
+        if (serverlessRespawnTimerRef.current) {
+          window.clearTimeout(serverlessRespawnTimerRef.current);
+        }
+        serverlessRespawnTimerRef.current = window.setTimeout(() => {
+          serverlessRespawnTimerRef.current = null;
           const cur = localPlayerRef.current;
           if (!cur || wsConnectedRef.current) return;
           const sp = pickInitialSpawn(cur.vehicleId);
@@ -812,10 +1129,17 @@ export default function App() {
           cur.x = sp.x;
           cur.y = sp.y;
           cur.z = sp.z;
+          cur.vx = 0;
+          cur.vy = 0;
+          cur.vz = 0;
           cur.yaw = sp.yaw;
+          cur.bankRoll = 0;
           setRespawning(false);
+          setRespawnAtMs(0);
+          setRespawnRemainingSec(0);
+          setRespawnMessage('');
           pendingSpawnRef.current = { ...sp, isRespawn: true };
-        }, 2800);
+        }, resp.ms);
       }
     };
 
@@ -825,12 +1149,20 @@ export default function App() {
       if (!me) return;
       inFlight = true;
       try {
-        const eventsOut = pendingArenaEventsRef.current.splice(0, 20);
+        const eventsOut = pendingArenaEventsRef.current.splice(0, 24);
+        const myCompanion = companionsRef.current.find((c) => c.ownerId === me.id) || null;
+        const deadReport = pendingDeadReportRef.current;
+        pendingDeadReportRef.current = null;
+
         const res = await fetch('/api/arena', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             player: me,
+            companion: myCompanion,
+            deviceId: deviceIdRef.current,
+            hwSig: hwSigRef.current,
+            deadReport,
             since: lastArenaSyncAtRef.current,
             events: eventsOut,
           }),
@@ -839,27 +1171,82 @@ export default function App() {
         const data = (await res.json()) as {
           serverTime?: number;
           players?: NetworkPlayer[];
+          companions?: NetworkCompanion[];
+          session?: MatchSessionInfo;
           events?: Array<{ id: string; kind: string; senderId: string; payload: Record<string, unknown> }>;
         };
         if (typeof data.serverTime === 'number') {
           lastArenaSyncAtRef.current = data.serverTime;
         }
+        if (data.session) {
+          setSessionInfo(data.session);
+        }
         if (Array.isArray(data.players)) {
           const others = data.players.filter((pl) => pl && pl.id !== me.id);
           remotePlayersRef.current = [me, ...others];
+        }
+        if (Array.isArray(data.companions)) {
+          const othersDogs = data.companions.filter((c) => c && c.ownerId !== me.id);
+          const ownLocal = companionsRef.current.find((c) => c.ownerId === me.id);
+          companionsRef.current = ownLocal && me.inRobotDog ? [ownLocal, ...othersDogs] : othersDogs;
         }
         if (Array.isArray(data.events)) {
           for (const ev of data.events) {
             if (!ev || seenArenaEventIdsRef.current.has(ev.id)) continue;
             seenArenaEventIdsRef.current.add(ev.id);
-            if (ev.senderId === me.id) continue;
             const p = ev.payload || {};
+
+            if (ev.kind === 'player_killed') {
+              const victimName = String(p.victimName || 'Operative');
+              const source = String(p.source || 'Combat');
+              const wasVehicle = Boolean(p.wasVehicle);
+              if (p.killerId === me.id && p.victimId !== me.id) {
+                me.kills += 1;
+                me.score += wasVehicle ? 350 : 100;
+                setKills(me.kills);
+                setScore(me.score);
+              }
+              const killerPl = remotePlayersRef.current.find((pl) => pl.id === p.killerId);
+              const kName = killerPl?.name || (p.killerId ? 'Operative' : '');
+              setKillFeed((prev) => [
+                {
+                  id: ev.id,
+                  text: kName
+                    ? `${kName} ${wasVehicle ? 'destroyed' : 'eliminated'} ${victimName} (${source})`
+                    : `${victimName} was eliminated (${source})`,
+                  timestamp: Date.now(),
+                  accent: wasVehicle ? 'vehicle' : 'kill',
+                },
+                ...prev.slice(0, 7),
+              ]);
+              continue;
+            }
+
+            if (ev.kind === 'admin_session') {
+              refreshSessionStatus();
+              if (p.action === 'end') {
+                if (serverlessRespawnTimerRef.current) {
+                  window.clearTimeout(serverlessRespawnTimerRef.current);
+                  serverlessRespawnTimerRef.current = null;
+                }
+                setRespawning(false);
+                setRespawnAtMs(0);
+                setRespawnRemainingSec(0);
+                setRespawnMessage('');
+                showToast('Admin ended the session — forces & bans cleared.');
+              }
+              continue;
+            }
+
+            if (ev.senderId === me.id) continue;
             if (ev.kind === 'fire') {
               netEventsRef.current.push({
                 kind: 'fire',
                 playerId: ev.senderId,
                 weaponId: (p.weaponId as WeaponId) || 'ak47',
                 vehicleId: (p.vehicleId as VehicleId) || 'none',
+                ammoVisualStyle: p.ammoVisualStyle as VehicleAmmoVisualStyle | undefined,
+                fromDog: Boolean(p.fromDog),
                 isSecondary: Boolean(p.isSecondary),
                 ox: Number(p.ox) || 0,
                 oy: Number(p.oy) || 0,
@@ -873,11 +1260,29 @@ export default function App() {
               const ey = Number(p.y) || 0;
               const ez = Number(p.z) || 0;
               const er = Number(p.radius) || 6;
-              netEventsRef.current.push({ kind: 'explosion', x: ex, y: ey, z: ez, radius: er });
+              const style = (p.style as ExplosionStyle) || 'standard';
+              netEventsRef.current.push({ kind: 'explosion', x: ex, y: ey, z: ez, radius: er, style });
               const dist = Math.hypot(me.x - ex, me.y - ey, me.z - ez);
               if (dist <= er && Number(p.damage) > 0) {
-                const falloff = Math.max(0.25, 1 - dist / Math.max(1, er));
-                applyLocalDamage(Math.round(Number(p.damage) * falloff), String(p.source || 'Explosion'));
+                const falloff = computeBlastFalloff(dist, er);
+                applyLocalDamage(
+                  Math.round(Number(p.damage) * falloff),
+                  String(p.source || 'Explosion'),
+                  String(p.attackerId || ev.senderId)
+                );
+              }
+              const ownDog = companionsRef.current.find((c) => c.ownerId === me.id);
+              if (ownDog && me.inRobotDog) {
+                const dDist = Math.hypot(ownDog.x - ex, ownDog.y - ey, ownDog.z - ez);
+                if (dDist <= er && Number(p.damage) > 0) {
+                  ownDog.hp = Math.max(0, ownDog.hp - Math.round(Number(p.damage) * computeBlastFalloff(dDist, er)));
+                  if (ownDog.hp <= 0) {
+                    me.inRobotDog = false;
+                    companionsRef.current = companionsRef.current.filter((c) => c.ownerId !== me.id);
+                    netEventsRef.current.push({ kind: 'dog_ended', reason: 'destroyed' });
+                    showToast('PLA Robot Dog Destroyed — Control Returned!');
+                  }
+                }
               }
             } else if (ev.kind === 'f35_airstrike') {
               netEventsRef.current.push({
@@ -917,10 +1322,39 @@ export default function App() {
                 frozenUntil,
               });
               showToast('FROZEN BY EVIL EYES FOR 10 SECONDS!');
-            } else if (ev.kind === 'fire_hit' && p.targetId === me.id) {
+            } else if (ev.kind === 'fire_hit') {
               const wId = (p.weaponId as WeaponId) || 'ak47';
-              const dmg = computeWeaponDamage(wId, me.vehicleId, 30);
-              applyLocalDamage(dmg, WEAPONS[wId]?.name || 'Hostile Fire');
+              const attackerVehicle = (p.vehicleId as VehicleId) || 'none';
+              const isSecondary = Boolean(p.isSecondary);
+              const fromDog = Boolean(p.fromDog);
+              const dmg = fromDog
+                ? me.vehicleId !== 'none'
+                  ? Math.round(CHINA_ROBOT_DOG_DAMAGE * 0.45)
+                  : CHINA_ROBOT_DOG_DAMAGE
+                : attackerVehicle !== 'none'
+                  ? computeVehicleWeaponDamage(attackerVehicle, isSecondary, me.vehicleId)
+                  : computeWeaponDamage(wId, me.vehicleId, 30);
+
+              if (p.targetId === me.id) {
+                const sourceName = fromDog
+                  ? 'PLA Robot Dog Turret'
+                  : attackerVehicle !== 'none'
+                    ? isSecondary
+                      ? `${VEHICLES[attackerVehicle].name} Missile`
+                      : VEHICLES[attackerVehicle].name
+                    : WEAPONS[wId]?.name || 'Hostile Fire';
+                applyLocalDamage(dmg, sourceName, String(p.attackerId || ev.senderId));
+              }
+              const ownDog = companionsRef.current.find((c) => c.ownerId === me.id);
+              if (ownDog && p.hitCompanionId === ownDog.id) {
+                ownDog.hp = Math.max(0, ownDog.hp - dmg);
+                if (ownDog.hp <= 0) {
+                  me.inRobotDog = false;
+                  companionsRef.current = companionsRef.current.filter((c) => c.ownerId !== me.id);
+                  netEventsRef.current.push({ kind: 'dog_ended', reason: 'destroyed' });
+                  showToast('PLA Robot Dog Destroyed — Control Returned!');
+                }
+              }
             } else if (ev.kind === 'mine_placed') {
               minesRef.current = [
                 ...minesRef.current.slice(-24),
@@ -940,13 +1374,13 @@ export default function App() {
       } finally {
         inFlight = false;
       }
-    }, 450);
+    }, 140);
 
     return () => {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [phase, showToast]);
+  }, [phase, queueArenaEvent, refreshSessionStatus, showToast]);
 
   const handleSubmitBlackboxKey = useCallback(
     async (boxId: number, key: string): Promise<{ ok: boolean; error?: string }> => {
@@ -1068,6 +1502,7 @@ export default function App() {
     >
       <GameCanvas
         phase={phase}
+        respawning={respawning}
         localPlayerId={localPlayerId}
         localVehicleId={profile.isAdmin ? profile.vehicleId : 'none'}
         localWeaponId={localWeaponId}
@@ -1094,7 +1529,11 @@ export default function App() {
           const me = localPlayerRef.current;
           const mw = {
             winnerId: me?.id || localPlayerIdRef.current || 'local',
-            winnerName: me?.name || (profile.isAdmin ? profile.displayName || 'Classified Unit' : abbreviatePlayerName(profile.fullName, false)),
+            winnerName:
+              me?.name ||
+              (profile.isAdmin
+                ? profile.displayName || 'Classified Unit'
+                : abbreviatePlayerName(profile.fullName, false)),
             country: profile.country,
             score: scoreRef.current + 1000,
             kills: killsRef.current,
@@ -1107,16 +1546,38 @@ export default function App() {
           document.body.dataset.state = 'gameover';
           saveScoreRecord(mw.score, mw.kills, cardsRef.current.length, true);
         }}
-        onSendMove={(x, y, z, yaw, pitch, weaponId, crouched, isLoud) => {
-          if (sendWs({ type: 'move', x, y, z, yaw, pitch, weaponId, crouched, isLoud })) return;
+        onSendMove={(x, y, z, yaw, pitch, weaponId, crouched, isLoud, vx, vy, vz, bankRoll) => {
+          if (
+            sendWs({
+              type: 'move',
+              x,
+              y,
+              z,
+              yaw,
+              pitch,
+              weaponId,
+              crouched,
+              isLoud,
+              vx,
+              vy,
+              vz,
+              bankRoll,
+            })
+          ) {
+            return;
+          }
           const me = localPlayerRef.current;
           if (!me) return;
           const now = Date.now();
           me.x = x;
           me.y = y;
           me.z = z;
+          me.vx = vx;
+          me.vy = vy;
+          me.vz = vz;
           me.yaw = yaw;
           me.pitch = pitch;
+          me.bankRoll = bankRoll;
           me.weaponId = weaponId;
           me.crouched = crouched;
           me.isLoud = isLoud;
@@ -1124,7 +1585,6 @@ export default function App() {
             me.frozenUntil = undefined;
           }
 
-          // Local Campfire healing & supply respawn & PLA Humanoid escort stepping
           respawnDueArenaPickups(pickupsRef.current, now);
           if (me.alive && me.hp < me.maxHp && now - lastCampfireHealRef.current >= 1000) {
             for (const p of pickupsRef.current) {
@@ -1138,16 +1598,7 @@ export default function App() {
             }
           }
 
-          const stepDt = Math.min(0.15, Math.max(0.016, (now - lastCompanionStepRef.current) / 1000));
-          lastCompanionStepRef.current = now;
-          companionsRef.current = companionsRef.current.filter(
-            (c) => c.hp > 0 && now < c.expiresAt
-          );
-          for (const comp of companionsRef.current) {
-            if (comp.ownerId === me.id) {
-              stepLocalCompanion(comp, me, remotePlayersRef.current, stepDt);
-            }
-          }
+          companionsRef.current = companionsRef.current.filter((c) => c.hp > 0 && now < c.expiresAt);
           if (!remotePlayersRef.current.some((pl) => pl.id === me.id)) {
             remotePlayersRef.current = [me, ...remotePlayersRef.current];
           }
@@ -1159,28 +1610,32 @@ export default function App() {
             vehicleId: localPlayerRef.current?.vehicleId || 'none',
           });
         }}
-        onSendFireHit={(weaponId, hitPlayerId, isSecondary, hitCompanionId) => {
+        onSendFireHit={(weaponId, hitPlayerId, isSecondary, hitCompanionId, fromDog) => {
           if (
             sendWs({
               type: 'fire_hit',
               weaponId,
               hitPlayerId,
               hitCompanionId,
+              fromDog: Boolean(fromDog),
               isSecondary: Boolean(isSecondary),
             })
           ) {
             return;
           }
-          if (hitPlayerId) {
+          if (hitPlayerId || hitCompanionId) {
             queueArenaEvent('fire_hit', {
+              attackerId: localPlayerRef.current?.id || 'local',
               targetId: hitPlayerId,
+              hitCompanionId,
               weaponId,
               vehicleId: localPlayerRef.current?.vehicleId || 'none',
+              fromDog: Boolean(fromDog),
               isSecondary: Boolean(isSecondary),
             });
           }
         }}
-        onSendExplosion={(x, y, z, radius, weaponId, isSecondary) => {
+        onSendExplosion={(x, y, z, radius, weaponId, isSecondary, style) => {
           if (
             sendWs({
               type: 'explosion_hit',
@@ -1190,18 +1645,34 @@ export default function App() {
               radius,
               weaponId,
               isSecondary: Boolean(isSecondary),
+              style,
             })
           ) {
             return;
           }
-          const dmg = computeWeaponDamage(weaponId, 'none', 8);
+          const me = localPlayerRef.current;
+          const vId = me?.vehicleId || 'none';
+          const vSpec = VEHICLES[vId];
+          const isVehicleBlast = vId !== 'none' && (Boolean(isSecondary) || vSpec.isKamikaze);
+          if (vId !== 'none' && !isSecondary && !vSpec.isKamikaze) {
+            return;
+          }
+          const dmg = isVehicleBlast
+            ? computeVehicleWeaponDamage(vId, Boolean(isSecondary), 'none')
+            : computeWeaponDamage(weaponId, 'none', 0);
           queueArenaEvent('explosion', {
+            attackerId: me?.id || 'local',
             x,
             y,
             z,
             radius,
             damage: dmg,
-            source: WEAPONS[weaponId]?.name || 'Explosion',
+            style: style || (vId !== 'none' ? vSpec.explosionStyle || 'standard' : 'standard'),
+            source: isVehicleBlast
+              ? Boolean(isSecondary)
+                ? `${vSpec.name} Missile`
+                : vSpec.name
+              : WEAPONS[weaponId]?.name || 'Explosion',
           });
         }}
         onPlaceMine={(x, z) => {
@@ -1247,13 +1718,16 @@ export default function App() {
               y: ty + 0.6,
               z: tz,
               radius: USA_F35_STRIKE_RADIUS,
+              style: 'standard',
             });
             queueArenaEvent('explosion', {
+              attackerId: callerId,
               x: tx,
               y: ty + 0.6,
               z: tz,
               radius: USA_F35_STRIKE_RADIUS,
               damage: USA_F35_STRIKE_DAMAGE,
+              style: 'standard',
               source: 'USA F-35 Strike',
             });
           }, 650);
@@ -1278,28 +1752,63 @@ export default function App() {
               y: ty + 0.8,
               z: tz,
               radius: RUSSIA_CRUISE_RADIUS,
+              style: 'standard',
             });
             queueArenaEvent('explosion', {
+              attackerId: callerId,
               x: tx,
               y: ty + 0.8,
               z: tz,
               radius: RUSSIA_CRUISE_RADIUS,
               damage: RUSSIA_CRUISE_DAMAGE,
+              style: 'standard',
               source: 'Kalibr Cruise Missile',
             });
           }, 1550);
         }}
-        onSummonChinaFighter={() => {
-          if (sendWs({ type: 'china_summon_fighter' })) return;
+        onSummonChinaDog={() => {
+          if (sendWs({ type: 'china_summon_dog' })) return;
           const me = localPlayerRef.current;
           if (!me) return;
-          const comp = createLocalCompanion(me);
-          companionsRef.current = [
-            ...companionsRef.current.filter((c) => c.ownerId !== me.id),
-            comp,
-          ];
-          netEventsRef.current.push({ kind: 'companion_summoned', ownerId: me.id });
-          showToast('PLA Humanoid Fighter Deployed!');
+          me.inRobotDog = true;
+          me.crouched = true;
+          const dog = createLocalCompanion(me);
+          companionsRef.current = [...companionsRef.current.filter((c) => c.ownerId !== me.id), dog];
+          showToast('PLA 3D Robot Dog Deployed — Control in 3rd Person!');
+        }}
+        onMoveChinaDog={(x, y, z, yaw, pitch, moving) => {
+          if (sendWs({ type: 'dog_move', x, y, z, yaw, pitch, moving })) return;
+          const me = localPlayerRef.current;
+          if (!me) return;
+          const dog = companionsRef.current.find((c) => c.ownerId === me.id);
+          if (dog) {
+            dog.x = x;
+            dog.y = y;
+            dog.z = z;
+            dog.yaw = yaw;
+            dog.pitch = pitch;
+            dog.moving = moving;
+          }
+        }}
+        onFireChinaDog={(payload) => {
+          if (sendWs({ type: 'dog_fire', ...payload })) return;
+          queueArenaEvent('fire', {
+            weaponId: 'qbz191',
+            vehicleId: 'none',
+            ammoVisualStyle: 'rifle',
+            fromDog: true,
+            isSecondary: false,
+            ...payload,
+          });
+        }}
+        onEndChinaDog={() => {
+          if (sendWs({ type: 'dog_end' })) return;
+          const me = localPlayerRef.current;
+          if (me) {
+            me.inRobotDog = false;
+            companionsRef.current = companionsRef.current.filter((c) => c.ownerId !== me.id);
+          }
+          showToast('PLA Robot Dog Recalled!');
         }}
         onLaunchUkFpv={() => {
           if (sendWs({ type: 'uk_launch_fpv' })) return;
@@ -1320,11 +1829,13 @@ export default function App() {
           if (!aborted) {
             const ty = Math.max(groundHeightAt(x, z) + 0.4, y);
             queueArenaEvent('explosion', {
+              attackerId: localPlayerRef.current?.id || 'local',
               x,
               y: ty,
               z,
               radius: 13,
-              damage: 115,
+              damage: 240,
+              style: 'standard',
               source: 'UK FPV Kamikaze',
             });
             showToast('FPV Kamikaze Detonated — Control Returned!');
@@ -1368,6 +1879,16 @@ export default function App() {
           muted={muted}
           onToggleMute={handleToggleMute}
           onResetHighScores={handleResetHighScores}
+          sessionInfo={sessionInfo}
+          acceptedRules={acceptedRules}
+          onChangeAcceptedRules={(val) => {
+            setAcceptedRules(val);
+            setDeployError('');
+          }}
+          deployError={deployError}
+          deploying={deploying}
+          onAdminStartSession={() => handleAdminSessionAction('start')}
+          onAdminEndSession={() => handleAdminSessionAction('end')}
         />
       )}
 
@@ -1390,6 +1911,8 @@ export default function App() {
           onSelectWeapon={setLocalWeaponId}
           touchInputRef={touchInputRef}
           respawning={respawning}
+          respawnRemainingSec={respawnRemainingSec}
+          respawnMessage={respawnMessage}
         />
       )}
 
@@ -1423,11 +1946,14 @@ export default function App() {
             setPhase('playing');
           }}
           onResetHighScores={handleResetHighScores}
+          onAdminStartSession={() => handleAdminSessionAction('start')}
+          onAdminEndSession={() => handleAdminSessionAction('end')}
           onResume={() => setPhase('playing')}
           onReturnTitle={() => {
             wsRef.current?.close();
             wsRef.current = null;
             setPhase('title');
+            refreshSessionStatus();
           }}
         />
       )}
@@ -1449,6 +1975,7 @@ export default function App() {
             wsRef.current?.close();
             wsRef.current = null;
             setPhase('title');
+            refreshSessionStatus();
           }}
         />
       )}

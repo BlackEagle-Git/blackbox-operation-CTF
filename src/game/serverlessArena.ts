@@ -1,8 +1,8 @@
 import {
   ARMOR_MAX,
-  CHINA_HUMANOID_DURATION_MS,
-  CHINA_HUMANOID_MAX_HP,
-  CHINA_HUMANOID_RANGE,
+  CHINA_ROBOT_DOG_DURATION_MS,
+  CHINA_ROBOT_DOG_MAX_HP,
+  CHINA_ROBOT_DOG_SPEED,
   getDefaultWeaponForCountry,
   VEHICLES,
 } from './rules.ts';
@@ -122,8 +122,12 @@ export function createLocalOperativePlayer(params: {
     x: spawn.x,
     y: spawn.y,
     z: spawn.z,
+    vx: 0,
+    vy: 0,
+    vz: 0,
     yaw: spawn.yaw,
     pitch: 0,
+    bankRoll: 0,
     crouched: false,
     isLoud: false,
     hp: vSpec.maxHp,
@@ -132,6 +136,7 @@ export function createLocalOperativePlayer(params: {
     maxArmor: ARMOR_MAX,
     alive: true,
     inFpvDrone: false,
+    inRobotDog: false,
     score: 0,
     kills: 0,
     cardsCollected: [],
@@ -183,11 +188,13 @@ export function respawnDueArenaPickups(pickups: NetworkPickup[], now = Date.now(
 }
 
 export function createLocalCompanion(owner: NetworkPlayer, now = Date.now()): NetworkCompanion {
-  const spawnX = owner.x + Math.cos(owner.yaw) * 2.2;
-  const spawnZ = owner.z - Math.sin(owner.yaw) * 2.2;
-  const resolved = resolvePlayerWorldCollision(spawnX, spawnZ, 0.55, ARENA_COLLIDERS);
+  const fwdX = -Math.sin(owner.yaw);
+  const fwdZ = -Math.cos(owner.yaw);
+  const spawnX = owner.x + fwdX * 2.2;
+  const spawnZ = owner.z + fwdZ * 2.2;
+  const resolved = resolvePlayerWorldCollision(spawnX, spawnZ, 0.52, ARENA_COLLIDERS);
   return {
-    id: `comp_${owner.id}`,
+    id: `dog_${owner.id}`,
     ownerId: owner.id,
     ownerName: owner.name || 'Operative',
     country: owner.country,
@@ -195,48 +202,49 @@ export function createLocalCompanion(owner: NetworkPlayer, now = Date.now()): Ne
     y: groundHeightAt(resolved.x, resolved.z),
     z: resolved.z,
     yaw: owner.yaw,
-    hp: CHINA_HUMANOID_MAX_HP,
-    maxHp: CHINA_HUMANOID_MAX_HP,
-    expiresAt: now + CHINA_HUMANOID_DURATION_MS,
+    pitch: 0,
+    hp: CHINA_ROBOT_DOG_MAX_HP,
+    maxHp: CHINA_ROBOT_DOG_MAX_HP,
+    expiresAt: now + CHINA_ROBOT_DOG_DURATION_MS,
+    moving: false,
   };
 }
 
-export function stepLocalCompanion(
-  comp: NetworkCompanion,
-  owner: NetworkPlayer,
-  hostilePlayers: NetworkPlayer[],
+export function stepRemoteRobotDog(
+  dog: { x: number; y: number; z: number; vy: number; yaw: number; moving: boolean },
+  input: { forward: number; strafe: number; boost: boolean; jumpPressed: boolean },
   dt: number
 ): void {
-  const flankX = owner.x + Math.cos(owner.yaw) * 2.5 - Math.sin(owner.yaw) * 1.4;
-  const flankZ = owner.z - Math.sin(owner.yaw) * 2.5 - Math.cos(owner.yaw) * 1.4;
-  const dxOwner = flankX - comp.x;
-  const dzOwner = flankZ - comp.z;
-  const distOwner = Math.hypot(dxOwner, dzOwner);
+  const fwdX = -Math.sin(dog.yaw);
+  const fwdZ = -Math.cos(dog.yaw);
+  const rightX = Math.cos(dog.yaw);
+  const rightZ = -Math.sin(dog.yaw);
 
-  if (distOwner > 2.2) {
-    const step = Math.min(distOwner, (distOwner > 18 ? 10.5 : 7.4) * dt);
-    const nextX = comp.x + (dxOwner / distOwner) * step;
-    const nextZ = comp.z + (dzOwner / distOwner) * step;
-    const resolved = resolvePlayerWorldCollision(nextX, nextZ, 0.55, ARENA_COLLIDERS);
-    comp.x = resolved.x;
-    comp.z = resolved.z;
-  }
-  comp.y = groundHeightAt(comp.x, comp.z);
+  const moveX = fwdX * input.forward + rightX * input.strafe;
+  const moveZ = fwdZ * input.forward + rightZ * input.strafe;
+  const mag = Math.hypot(moveX, moveZ);
+  const speed = input.boost ? CHINA_ROBOT_DOG_SPEED * 1.38 : CHINA_ROBOT_DOG_SPEED;
 
-  let bestTarget: NetworkPlayer | null = null;
-  let bestDist = CHINA_HUMANOID_RANGE;
-  for (const other of hostilePlayers) {
-    if (!other.alive || other.id === owner.id) continue;
-    const d = Math.hypot(other.x - comp.x, other.y - comp.y, other.z - comp.z);
-    if (d < bestDist) {
-      bestDist = d;
-      bestTarget = other;
-    }
-  }
-
-  if (bestTarget) {
-    comp.yaw = Math.atan2(-(bestTarget.x - comp.x), -(bestTarget.z - comp.z));
+  if (mag > 0.01) {
+    const step = Math.min(1, mag) * speed * dt;
+    const nextX = dog.x + (moveX / mag) * step;
+    const nextZ = dog.z + (moveZ / mag) * step;
+    const resolved = resolvePlayerWorldCollision(nextX, nextZ, 0.56, ARENA_COLLIDERS);
+    dog.x = resolved.x;
+    dog.z = resolved.z;
+    dog.moving = true;
   } else {
-    comp.yaw = owner.yaw;
+    dog.moving = false;
+  }
+
+  const gh = groundHeightAt(dog.x, dog.z);
+  if (input.jumpPressed && dog.y <= gh + 0.08) {
+    dog.vy = 7.4;
+  }
+  dog.vy -= 21 * dt;
+  dog.y += dog.vy * dt;
+  if (dog.y <= gh) {
+    dog.y = gh;
+    dog.vy = 0;
   }
 }

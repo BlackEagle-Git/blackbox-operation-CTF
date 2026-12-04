@@ -101,6 +101,34 @@ export async function ensureSchema(): Promise<void> {
             payload_json TEXT NOT NULL,
             created_at BIGINT NOT NULL
           );
+          CREATE TABLE IF NOT EXISTS game_sessions (
+            id TEXT PRIMARY KEY,
+            active INTEGER NOT NULL DEFAULT 1,
+            created_at BIGINT NOT NULL,
+            ended_at BIGINT NOT NULL DEFAULT 0
+          );
+          CREATE TABLE IF NOT EXISTS session_participants (
+            id SERIAL PRIMARY KEY,
+            session_id TEXT NOT NULL,
+            identity_hash TEXT NOT NULL,
+            ip_hash TEXT NOT NULL,
+            ua_hash TEXT NOT NULL,
+            device_hash TEXT NOT NULL,
+            hw_hash TEXT NOT NULL,
+            player_name TEXT NOT NULL,
+            country TEXT NOT NULL,
+            dead_until BIGINT NOT NULL DEFAULT 0,
+            respawn_message TEXT NOT NULL DEFAULT '',
+            banned INTEGER NOT NULL DEFAULT 0,
+            ban_reason TEXT NOT NULL DEFAULT '',
+            updated_at BIGINT NOT NULL
+          );
+          CREATE UNIQUE INDEX IF NOT EXISTS session_participants_sess_ident_idx
+            ON session_participants (session_id, identity_hash);
+          CREATE INDEX IF NOT EXISTS session_participants_ip_ua_idx
+            ON session_participants (session_id, ip_hash, ua_hash);
+          CREATE INDEX IF NOT EXISTS session_participants_device_idx
+            ON session_participants (session_id, device_hash);
         `);
       } catch (err) {
         global._schemaReadyPromise = undefined;

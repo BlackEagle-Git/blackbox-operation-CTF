@@ -70,6 +70,8 @@ interface GameHudProps {
   onSelectWeapon: (w: WeaponId) => void;
   touchInputRef: React.MutableRefObject<TouchInputState>;
   respawning: boolean;
+  respawnRemainingSec: number;
+  respawnMessage: string;
 }
 
 export function GameHud({
@@ -87,6 +89,8 @@ export function GameHud({
   onSelectWeapon,
   touchInputRef,
   respawning,
+  respawnRemainingSec,
+  respawnMessage,
 }: GameHudProps) {
   const [tacCursor, setTacCursor] = useState<{ x: number; y: number } | null>(null);
 
@@ -97,7 +101,7 @@ export function GameHud({
   const vehicleSpec = VEHICLES[hud.vehicleId];
   const showHitmarker = performance.now() - hud.hitmarkerAt < 180;
   const isSniperOpticActive =
-    hud.adsZoom && isSniperWeapon(hud.weaponId) && hud.vehicleId === 'none' && hud.tacMode === 'none' && !hud.fpvActive;
+    hud.adsZoom && isSniperWeapon(hud.weaponId) && hud.vehicleId === 'none' && hud.tacMode === 'none' && !hud.fpvActive && !hud.dogActive;
   const heading = getCompassHeading(hud.yaw);
   const onFoot = hud.vehicleId === 'none';
 
@@ -378,6 +382,36 @@ export function GameHud({
         </div>
       )}
 
+      {/* China PLA B1 3D Robot Dog Remote 3rd-Person HUD */}
+      {hud.dogActive && !respawning && (
+        <div
+          data-testid="robot-dog-hud"
+          className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-4"
+          style={{ boxShadow: 'inset 0 0 85px rgba(34, 211, 238, 0.22)' }}
+        >
+          <div className="self-center bg-[#09131c]/92 border border-cyan-400/60 px-4 py-1.5 rounded flex items-center gap-3 font-mono-tabular text-xs">
+            <Bot className="w-4 h-4 text-cyan-400 animate-pulse" />
+            <span className="font-bold text-cyan-300 tracking-wider">PLA 3D B1 ROBOT DOG · 3RD-PERSON REMOTE</span>
+            <span className="text-slate-400">·</span>
+            <span className="text-white">HP {hud.dogHp}/{hud.dogMaxHp}</span>
+            <span className="text-slate-400">·</span>
+            <span className="text-amber-300">LINK {hud.dogSec}s</span>
+          </div>
+
+          <div className="self-center flex items-center gap-2 pointer-events-auto mb-16">
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="dog-return-btn"
+              onClick={() => { touchInputRef.current.dogRecallPressed = true; }}
+              className="px-3.5 py-1.5 rounded bg-[#090f18]/90 hover:bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 text-xs font-display font-bold tracking-wider"
+            >
+              [LMB] Fire Turret · [G / ESC] Return to Operative
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* UK FPV Kamikaze Drone First-Person Goggle OSD */}
       {hud.fpvActive && !respawning && (
         <div
@@ -609,13 +643,17 @@ export function GameHud({
               </div>
             </div>
 
-            {hud.companionActive && !respawning && (
+            {(hud.companionActive || hud.dogActive) && !respawning && (
               <div
                 data-testid="companion-hud"
                 className="cryzen-hud-box px-2.5 py-1 rounded border-cyan-400/50 flex items-center gap-2 text-[11px] font-mono-tabular text-cyan-200"
               >
                 <Bot className="w-3.5 h-3.5 text-cyan-400" />
-                <span>PLA FIGHTER {hud.companionHp}/{hud.companionMaxHp} HP · {hud.companionSec}s</span>
+                <span>
+                  PLA ROBOT DOG {hud.dogActive ? hud.dogHp : hud.companionHp}/
+                  {hud.dogActive ? hud.dogMaxHp : hud.companionMaxHp} HP ·{' '}
+                  {hud.dogActive ? hud.dogSec : hud.companionSec}s
+                </span>
               </div>
             )}
 
@@ -697,8 +735,18 @@ export function GameHud({
         )}
 
         {respawning && (
-          <div className="mt-6 bg-black/85 border border-rose-500/60 px-4 py-2 rounded text-sm font-display font-bold text-rose-400">
-            ELIMINATED · RESPAWNING...
+          <div
+            data-testid="respawn-countdown-overlay"
+            className="mt-6 max-w-md text-center bg-black/90 border border-rose-500/70 px-5 py-3 rounded shadow-xl space-y-1"
+          >
+            <div className="text-base font-display font-bold text-rose-400 tracking-wider">
+              KIA · RESPAWNING IN {Math.max(1, respawnRemainingSec)}s
+            </div>
+            {respawnMessage && (
+              <div className="text-xs font-medium text-amber-300">
+                {respawnMessage}
+              </div>
+            )}
           </div>
         )}
 
@@ -945,7 +993,7 @@ export function GameHud({
                   touchInputRef.current.specialPressed = true;
                 }}
                 className={`flex flex-col items-center justify-center min-w-[50px] px-2 py-1 rounded border font-mono-tabular transition-colors ${
-                  hud.tacMode !== 'none' || hud.fpvActive
+                  hud.tacMode !== 'none' || hud.fpvActive || hud.dogActive
                     ? 'bg-amber-500 text-slate-950 border-amber-300'
                     : hud.specialCooldownSec === 0
                     ? 'bg-sky-950/90 border-sky-400 text-sky-200 hover:bg-sky-900/90'

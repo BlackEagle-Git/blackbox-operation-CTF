@@ -2,31 +2,36 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   abbreviatePlayerName,
+  applyArmorDamageSplit,
+  ARMOR_MAX,
   canUnlockWhitebox,
-  CHINA_HUMANOID_DURATION_MS,
-  CHINA_HUMANOID_MAX_HP,
+  CHINA_ROBOT_DOG_DAMAGE,
+  CHINA_ROBOT_DOG_DURATION_MS,
+  CHINA_ROBOT_DOG_MAX_HP,
+  computeBlastFalloff,
+  computeVehicleWeaponDamage,
   computeWeaponDamage,
   COUNTRY_SPECIAL_COOLDOWN_MS,
   EVIL_EYES_COOLDOWN_MS,
   EVIL_EYES_FREEZE_MS,
   getCompassHeading,
+  getCountryRespawnSpec,
   getCountrySpecialSpec,
   getCountryWeapons,
   getDefaultWeaponForCountry,
   getScopeZoomSpec,
   getVehicleChaseCameraOffset,
   getWeaponBallistics,
-  isOperativeLoud,
-  isSniperWeapon,
-  isThirdPersonVehicle,
-  applyArmorDamageSplit,
-  ARMOR_MAX,
   getWeaponInitialAmmo,
   getWeaponInitialReserve,
   getWeaponMaxReserve,
+  isOperativeLoud,
+  isSniperWeapon,
+  isThirdPersonVehicle,
   isWeaponAllowedForCountry,
   RUSSIA_CRUISE_DAMAGE,
   RUSSIA_CRUISE_RADIUS,
+  SESSION_RULE_AGREEMENT,
   UK_FPV_BLAST_DAMAGE,
   UK_FPV_MAX_DURATION_MS,
   USA_F35_STRIKE_DAMAGE,
@@ -49,24 +54,43 @@ import { BLACKBOX_CHALLENGES } from './cipherChallenges.ts';
 
 test('abbreviatePlayerName formats full names cleanly and allows empty for admin', () => {
   assert.equal(abbreviatePlayerName('debab mohammed'), 'Debab .M');
+  assert.equal(abbreviatePlayerName('Test .S'), 'Test .S');
   assert.equal(abbreviatePlayerName('  john   smith  '), 'John .S');
   assert.equal(abbreviatePlayerName('sara'), 'Sara');
   assert.equal(abbreviatePlayerName('', false), 'Operative');
   assert.equal(abbreviatePlayerName('   ', true), '');
 });
 
-test('weapon damage vs infantry and admin vehicles scales properly', () => {
+test('realistic weapon damage, snipers/RPG lethality, Batata power, and blast falloff', () => {
   const aaVsJet = computeWeaponDamage('aa', 'mig29', 40);
   const aaVsHuman = computeWeaponDamage('aa', 'none', 40);
   assert.ok(aaVsJet > aaVsHuman * 2.5, 'Stinger AA should deal massive bonus damage to aircraft');
 
+  // Snipers & RPGs are lethal (100%+) against humans on clean hits
+  assert.ok(computeWeaponDamage('svd', 'none', 40) >= 95);
+  assert.ok(computeWeaponDamage('awm', 'none', 40) >= 100);
+  assert.ok(computeWeaponDamage('barrett', 'none', 40) >= 115);
+  assert.ok(computeWeaponDamage('rpg', 'none', 25) >= 100);
+  assert.ok(computeWeaponDamage('nlaw', 'none', 25) >= 100);
+  assert.ok(computeWeaponDamage('pf89', 'none', 25) >= 100);
+
+  // Barrett vs helicopter deals serious heavy damage
   const barrettVsHeli = computeWeaponDamage('barrett', 'blackhawk', 50);
-  assert.ok(barrettVsHeli > 200);
+  assert.ok(barrettVsHeli > 240);
+
+  // Batata deals serious impact damage (58 base)
+  assert.equal(WEAPONS.potato.damage, 58);
+  assert.ok(computeWeaponDamage('potato', 'none', 10) >= 50);
+
+  // Blast core kills inside 45% radius with 100% multiplier
+  assert.equal(computeBlastFalloff(2, 20), 1.0);
+  assert.ok(computeBlastFalloff(15, 20) >= 0.35);
+  assert.equal(computeBlastFalloff(25, 20), 0);
 
   assert.ok(WEAPONS.ak47.damage > 0 && VEHICLES.su57.maxHp > VEHICLES.kamikaze_drone.maxHp);
 });
 
-test('country-specific arsenals isolate national weapons and give Algeria Russian weapons + infinite Batata + Evil Eyes', () => {
+test('country-specific arsenals isolate national weapons, 10s Evil Eyes, and country respawn rules', () => {
   assert.equal(getDefaultWeaponForCountry('usa'), 'm4');
   assert.equal(getDefaultWeaponForCountry('china'), 'qbz95');
   assert.equal(getDefaultWeaponForCountry('russia'), 'ak47');
@@ -92,8 +116,20 @@ test('country-specific arsenals isolate national weapons and give Algeria Russia
   assert.ok(dz.includes('potato'));
   assert.equal(WEAPONS.potato.infiniteAmmo, true);
 
-  assert.equal(EVIL_EYES_COOLDOWN_MS, 15 * 60 * 1000);
+  assert.equal(EVIL_EYES_COOLDOWN_MS, 10 * 1000);
   assert.equal(EVIL_EYES_FREEZE_MS, 10 * 1000);
+
+  assert.equal(getCountryRespawnSpec('usa').seconds, 60);
+  assert.equal(getCountryRespawnSpec('russia').seconds, 60);
+  assert.equal(getCountryRespawnSpec('uk').seconds, 60);
+  assert.equal(getCountryRespawnSpec('china').seconds, 30);
+  assert.equal(getCountryRespawnSpec('china').message, "they are 2 billion that's why you can respawn so fast");
+  assert.equal(getCountryRespawnSpec('algeria').seconds, 10);
+  assert.equal(getCountryRespawnSpec('algeria').message, 'because you love to make family and we raise kids a lot');
+  assert.equal(
+    SESSION_RULE_AGREEMENT,
+    "you can't quit the game session until it ends, choosing your military force is only once per session game"
+  );
 });
 
 test('whitebox requires all 20 unique military secret cards', () => {
@@ -109,15 +145,14 @@ test('world colliders model Djillali Liabes University with EEDIS Whitebox Lapto
   const colliders = getStructureColliders();
   assert.ok(colliders.length > 50);
 
-  // Verify walkable path through North Boulevard Gate -> CS Dept Portico -> CS/EEDIS Bridge -> EEDIS Lab -> Courtyard
   const waypoints = [
-    { x: 45, z: -57 },   // Center Boulevard gate
-    { x: 45, z: -45 },   // Dept. d'Informatique front portico door
-    { x: 53.7, z: -38.2 }, // CS-to-EEDIS bridge doorway
-    { x: 57.3, z: -38.2 }, // EEDIS West doorway
-    { x: 65.5, z: -31 },   // EEDIS South Amphitheater doorway
-    { x: 44.2, z: -31 },   // CS South Courtyard doorway
-    { x: UNIVERSITY_POS.x - 10, z: -24 }, // Landscaped courtyard
+    { x: 45, z: -57 },
+    { x: 45, z: -45 },
+    { x: 53.7, z: -38.2 },
+    { x: 57.3, z: -38.2 },
+    { x: 65.5, z: -31 },
+    { x: 44.2, z: -31 },
+    { x: UNIVERSITY_POS.x - 10, z: -24 },
   ];
   for (const wp of waypoints) {
     const res = resolvePlayerWorldCollision(wp.x, wp.z, 0.85, colliders);
@@ -138,23 +173,50 @@ test('world colliders model Djillali Liabes University with EEDIS Whitebox Lapto
   assert.equal(typeof groundHeightAt(0, 0), 'number');
 });
 
-test('all admin vehicles force third-person camera and aircraft missiles have wide impact scope', () => {
+test('all admin vehicles differentiate cannons vs missiles, Su-57 200% electric-blue blast, MQ-9 light drone, and kamikaze 100% kill', () => {
   assert.equal(isThirdPersonVehicle('none'), false);
   for (const vid of ['f35', 'mig29', 'su30', 'su57', 'blackhawk', 'armed_drone', 'kamikaze_drone', 'kamikaze_car'] as const) {
     assert.equal(isThirdPersonVehicle(vid), true);
     const offset = getVehicleChaseCameraOffset(vid);
     assert.ok(offset.back > 3 && offset.up > 1, `${vid} should have positive chase camera offsets`);
     if (!VEHICLES[vid].isKamikaze) {
+      assert.equal(VEHICLES[vid].splashRadius, 0, `${vid} primary cannon must not explode`);
       assert.ok(VEHICLES[vid].missileCapacity >= 2 && VEHICLES[vid].missileDamage > VEHICLES[vid].damage);
-      assert.ok(VEHICLES[vid].missileSplashRadius >= 19, `${vid} missile impact scope should be high (>=19m)`);
+    } else {
+      assert.ok(VEHICLES[vid].damage >= 200 && VEHICLES[vid].splashRadius >= 12);
     }
   }
-  assert.ok(VEHICLES.f35.missileSplashRadius >= 24 && VEHICLES.su57.missileSplashRadius >= 26);
+
+  // F-35 & Black Hawk match NATO missiles & heavy cannons
+  assert.equal(VEHICLES.blackhawk.ammoVisualStyle, 'nato');
+  assert.equal(VEHICLES.f35.ammoVisualStyle, 'nato');
+  assert.equal(VEHICLES.blackhawk.damage, VEHICLES.f35.damage);
+  assert.equal(VEHICLES.blackhawk.missileDamage, VEHICLES.f35.missileDamage);
+
+  // MiG-29 & Su-30 have Russian distinct visuals and match F-35/Black Hawk damage
+  assert.equal(VEHICLES.mig29.ammoVisualStyle, 'russian');
+  assert.equal(VEHICLES.su30.ammoVisualStyle, 'russian');
+  assert.equal(VEHICLES.mig29.damage, VEHICLES.f35.damage);
+  assert.equal(VEHICLES.su30.missileDamage, VEHICLES.f35.missileDamage);
+
+  // Su-57 missiles are 200% heavy electric-blue blasts; cannons match heavy aircraft
+  assert.equal(VEHICLES.su57.damage, VEHICLES.f35.damage);
+  assert.equal(VEHICLES.su57.missileDamage, VEHICLES.f35.missileDamage * 2);
+  assert.equal(VEHICLES.su57.explosionStyle, 'electric_blue');
+
+  // MQ-9 Armed Drone shoots rifle-like rounds + light 50% explosions (52 dmg)
+  assert.equal(VEHICLES.armed_drone.ammoVisualStyle, 'rifle');
+  assert.equal(VEHICLES.armed_drone.damage, 28);
+  assert.equal(VEHICLES.armed_drone.missileDamage, 52);
+
+  assert.equal(computeVehicleWeaponDamage('su57', true, 'none'), 480);
+  assert.equal(computeVehicleWeaponDamage('f35', false, 'none'), 58);
+
   assert.ok(getWeaponBallistics('barrett').muzzleSpeed > getWeaponBallistics('ak47').muzzleSpeed);
   assert.ok(getWeaponBallistics('potato').gravity > 10);
 });
 
-test('sniper optical scope zoom levels across national snipers, stealth noise logic, and compass heading', () => {
+test('sniper optical scope zoom levels, stealth noise logic, and compass heading', () => {
   for (const sniperId of ['awm', 'barrett', 'svd', 'qbu88'] as const) {
     assert.equal(isSniperWeapon(sniperId), true);
     assert.equal(getScopeZoomSpec(sniperId, 0).isSniperOptic, true);
@@ -189,22 +251,18 @@ test('sniper optical scope zoom levels across national snipers, stealth noise lo
 test('armor mitigation, limited weapon/mine reserves, and random supply nodes work correctly', () => {
   assert.equal(ARMOR_MAX, 100);
 
-  // Infantry with 100 armor absorbs 65% of incoming damage on armor
   const hit1 = applyArmorDamageSplit(100, 100, 40, false);
   assert.equal(hit1.nextArmor, 74);
   assert.equal(hit1.nextHp, 86);
 
-  // Exhausted armor spills remaining damage to HP
   const hit2 = applyArmorDamageSplit(100, 10, 40, false);
   assert.equal(hit2.nextArmor, 0);
   assert.equal(hit2.nextHp, 70);
 
-  // In vehicle, personal armor is untouched
   const hitVeh = applyArmorDamageSplit(150, 80, 30, true);
   assert.equal(hitVeh.nextArmor, 80);
   assert.equal(hitVeh.nextHp, 120);
 
-  // All weapons except potato start with limited starter rounds and 0 reserve until looted
   for (const wid of WEAPON_ORDER) {
     const initAmmo = getWeaponInitialAmmo(wid);
     const initRes = getWeaponInitialReserve(wid);
@@ -225,7 +283,6 @@ test('armor mitigation, limited weapon/mine reserves, and random supply nodes wo
     }
   }
 
-  // Supply drops cover 20+ distinct nodes around the map and pickRandomSupplyNode avoids occupied spots
   assert.ok(SUPPLY_DROP_NODES.length >= 20);
   const occupied = SUPPLY_DROP_NODES.slice(0, 6).map((n) => ({ x: n.x, z: n.z }));
   const picked = pickRandomSupplyNode(occupied);
@@ -233,9 +290,9 @@ test('armor mitigation, limited weapon/mine reserves, and random supply nodes wo
   assert.equal(collides, false);
 });
 
-test('national special abilities assign 30-minute cooldown to USA, Russia, China, UK and 15m to Algeria', () => {
-  assert.equal(COUNTRY_SPECIAL_COOLDOWN_MS, 30 * 60 * 1000);
-  assert.equal(EVIL_EYES_COOLDOWN_MS, 15 * 60 * 1000);
+test('national special abilities assign 10-minute cooldown to USA, Russia, China, UK and 10s to Algeria', () => {
+  assert.equal(COUNTRY_SPECIAL_COOLDOWN_MS, 10 * 60 * 1000);
+  assert.equal(EVIL_EYES_COOLDOWN_MS, 10 * 1000);
 
   const usa = getCountrySpecialSpec('usa');
   const ru = getCountrySpecialSpec('russia');
@@ -244,26 +301,21 @@ test('national special abilities assign 30-minute cooldown to USA, Russia, China
   const dz = getCountrySpecialSpec('algeria');
 
   assert.equal(usa.id, 'uav_f35');
-  assert.equal(usa.cooldownMs, 1800000);
+  assert.equal(usa.cooldownMs, 600000);
   assert.ok(USA_UAV_RADIUS >= 50 && USA_F35_STRIKE_DAMAGE >= 200);
 
   assert.equal(ru.id, 'sat_cruise');
-  assert.equal(ru.cooldownMs, 1800000);
+  assert.equal(ru.cooldownMs, 600000);
   assert.ok(RUSSIA_CRUISE_RADIUS >= 22 && RUSSIA_CRUISE_DAMAGE >= 240);
 
-  assert.equal(cn.id, 'humanoid_fighter');
-  assert.equal(cn.cooldownMs, 1800000);
-  assert.ok(CHINA_HUMANOID_MAX_HP >= 200 && CHINA_HUMANOID_DURATION_MS >= 60000);
+  assert.equal(cn.id, 'robot_dog');
+  assert.equal(cn.cooldownMs, 600000);
+  assert.ok(CHINA_ROBOT_DOG_MAX_HP >= 200 && CHINA_ROBOT_DOG_DURATION_MS >= 60000 && CHINA_ROBOT_DOG_DAMAGE >= 25);
 
   assert.equal(uk.id, 'fpv_kamikaze');
-  assert.equal(uk.cooldownMs, 1800000);
+  assert.equal(uk.cooldownMs, 600000);
   assert.ok(UK_FPV_BLAST_DAMAGE >= 200 && UK_FPV_MAX_DURATION_MS >= 30000);
 
   assert.equal(dz.id, 'evil_eyes');
-  assert.equal(dz.cooldownMs, 900000);
+  assert.equal(dz.cooldownMs, 10000);
 });
-
-
-
-
-

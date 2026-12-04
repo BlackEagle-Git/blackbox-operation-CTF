@@ -1,5 +1,5 @@
 import { relations } from 'drizzle-orm';
-import { integer, pgTable, serial, text, timestamp } from 'drizzle-orm/pg-core';
+import { bigint, integer, pgTable, serial, text, timestamp } from 'drizzle-orm/pg-core';
 
 export const users = pgTable('users', {
   id: serial('id').primaryKey(),
@@ -22,6 +22,30 @@ export const matchScores = pgTable('match_scores', {
   cardsCollected: integer('cards_collected').notNull().default(0),
   isWinner: integer('is_winner').notNull().default(0),
   createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const gameSessions = pgTable('game_sessions', {
+  id: text('id').primaryKey(),
+  active: integer('active').notNull().default(1),
+  createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+  endedAt: bigint('ended_at', { mode: 'number' }).notNull().default(0),
+});
+
+export const sessionParticipants = pgTable('session_participants', {
+  id: serial('id').primaryKey(),
+  sessionId: text('session_id').notNull(),
+  identityHash: text('identity_hash').notNull(),
+  ipHash: text('ip_hash').notNull(),
+  uaHash: text('ua_hash').notNull(),
+  deviceHash: text('device_hash').notNull(),
+  hwHash: text('hw_hash').notNull(),
+  playerName: text('player_name').notNull(),
+  country: text('country').notNull(),
+  deadUntil: bigint('dead_until', { mode: 'number' }).notNull().default(0),
+  respawnMessage: text('respawn_message').notNull().default(''),
+  banned: integer('banned').notNull().default(0),
+  banReason: text('ban_reason').notNull().default(''),
+  updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
 });
 
 export const usersRelations = relations(users, ({ many }) => ({

@@ -1,11 +1,27 @@
 import { useState } from 'react';
-import { Download, Shield, Smartphone, Trash2, Trophy, UserCheck, Volume2, VolumeX, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Download,
+  Lock,
+  Play,
+  Shield,
+  Smartphone,
+  Square,
+  Trash2,
+  Trophy,
+  UserCheck,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall.ts';
 import {
   abbreviatePlayerName,
   ADMIN_VEHICLES,
+  getCountryRespawnSpec,
   getCountrySpecialSpec,
   getCountryWeapons,
+  SESSION_RULE_AGREEMENT,
   SKINS,
   VEHICLES,
   WEAPONS,
@@ -14,6 +30,7 @@ import type {
   CountryCode,
   Gender,
   HighScoreEntry,
+  MatchSessionInfo,
   PlayerProfile,
   VehicleId,
 } from '../game/types.ts';
@@ -29,6 +46,13 @@ interface TitleScreenProps {
   muted: boolean;
   onToggleMute: () => void;
   onResetHighScores?: () => Promise<boolean>;
+  sessionInfo: MatchSessionInfo | null;
+  acceptedRules: boolean;
+  onChangeAcceptedRules: (accepted: boolean) => void;
+  deployError: string;
+  deploying?: boolean;
+  onAdminStartSession?: () => Promise<void>;
+  onAdminEndSession?: () => Promise<void>;
 }
 
 const COUNTRIES: Array<{ code: CountryCode; label: string }> = [
@@ -101,12 +125,20 @@ export function TitleScreen({
   muted,
   onToggleMute,
   onResetHighScores,
+  sessionInfo,
+  acceptedRules,
+  onChangeAcceptedRules,
+  deployError,
+  deploying,
+  onAdminStartSession,
+  onAdminEndSession,
 }: TitleScreenProps) {
   const [adminPassInput, setAdminPassInput] = useState(profile.adminCode || '');
   const [adminError, setAdminError] = useState('');
   const [verifyingAdmin, setVerifyingAdmin] = useState(false);
   const [confirmingReset, setConfirmingReset] = useState(false);
   const [resettingHall, setResettingHall] = useState(false);
+  const [sessionBusy, setSessionBusy] = useState(false);
   const [pwaDismissed, setPwaDismissed] = useState(false);
   const { canPromptInstall, isInstalled, isIOS, promptInstall } = usePWAInstall();
 
@@ -114,6 +146,10 @@ export function TitleScreen({
   const abbreviatedPreview = profile.isAdmin
     ? profile.displayName || '(Hidden Identity)'
     : abbreviatePlayerName(profile.fullName, false);
+  const lockedCountry = !profile.isAdmin ? sessionInfo?.lockedCountry ?? null : null;
+  const isBanned = !profile.isAdmin && Boolean(sessionInfo?.banned);
+  const sessionEnded = !profile.isAdmin && sessionInfo !== null && !sessionInfo.active;
+  const effectiveCountry = lockedCountry || profile.country;
 
   const handleNameChange = (val: string) => {
     const lower = val.trim().toLowerCase();
@@ -241,15 +277,22 @@ export function TitleScreen({
 
       {/* Main Content: Left Deployment Loadout + Calm Center Forest Vista + Right High Scores */}
       <div className="flex flex-col lg:flex-row items-stretch lg:items-end justify-between gap-6 my-auto py-4">
-        {/* Deployment Card (Cryzen.io sharp tactical style) */}
-        <div className="cryzen-panel pointer-events-auto w-full max-w-[410px] rounded p-5 space-y-4">
-          <div className="flex items-center justify-between border-b border-white/10 pb-3">
+        {/* Deployment Card */}
+        <div className="cryzen-panel pointer-events-auto w-full max-w-[420px] rounded p-5 space-y-3.5">
+          <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
             <div className="flex items-center gap-2">
               <h2 className="font-display text-lg font-bold tracking-wide text-white">
-                Operative Deployment
+                Operative Account
               </h2>
-              <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-400/40 font-mono-tabular text-[10px] font-bold text-amber-300">
-                v1.1.0
+              <span
+                data-testid="session-status-badge"
+                className={`px-1.5 py-0.5 rounded border font-mono-tabular text-[10px] font-bold ${
+                  sessionInfo?.active === false
+                    ? 'bg-rose-500/15 border-rose-400/50 text-rose-300'
+                    : 'bg-emerald-500/15 border-emerald-400/50 text-emerald-300'
+                }`}
+              >
+                {sessionInfo?.active === false ? 'SESSION ENDED' : 'MATCH LIVE'}
               </span>
             </div>
             <span className="font-mono-tabular text-xs text-amber-400">
@@ -297,16 +340,34 @@ export function TitleScreen({
             </div>
           )}
 
+          {isBanned && (
+            <div
+              data-testid="session-ban-alert"
+              className="bg-rose-950/75 border border-rose-500 rounded p-3 flex items-start gap-2.5 text-xs text-rose-200"
+            >
+              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+              <div>
+                <div className="font-bold text-rose-300 uppercase tracking-wide">Banned From Match Session</div>
+                <p className="mt-0.5 text-[11px] text-rose-200/90">
+                  {sessionInfo?.banReason ||
+                    'You attempted to create a new account while waiting for respawn / match end.'}
+                </p>
+              </div>
+            </div>
+          )}
+
           <div className="space-y-1.5">
             <label htmlFor="full-name-input" className="block text-xs font-medium text-slate-300">
-              Full Name (abbreviated in field)
+              {profile.isAdmin
+                ? 'Account Login (Admin)'
+                : 'Operative Account Name (displayed above your head)'}
             </label>
             <input
               id="full-name-input"
               type="text"
               value={profile.fullName}
               onChange={(e) => handleNameChange(e.target.value)}
-              placeholder="e.g. Debab Mohammed"
+              placeholder="Enter operative name (e.g. Debab Mohammed)"
               className="w-full bg-[#090c11] border border-white/15 rounded px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-500"
             />
           </div>
@@ -346,7 +407,7 @@ export function TitleScreen({
               </div>
               <div className="space-y-1">
                 <label htmlFor="admin-alias-input" className="block text-xs text-slate-300">
-                  Disguise Callsign (optional, leave empty to hide)
+                  Disguise Callsign (optional, leave empty to hide overhead name)
                 </label>
                 <input
                   id="admin-alias-input"
@@ -376,6 +437,48 @@ export function TitleScreen({
                   ))}
                 </select>
               </div>
+
+              {/* Admin Match Session Lifecycle Controls */}
+              {(onAdminStartSession || onAdminEndSession) && (
+                <div className="pt-1.5 border-t border-white/10 space-y-1.5">
+                  <div className="text-[11px] text-slate-400">Match Session Control</div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {onAdminStartSession && (
+                      <button
+                        type="button"
+                        data-testid="admin-start-session-btn"
+                        disabled={sessionBusy}
+                        onClick={async () => {
+                          setSessionBusy(true);
+                          await onAdminStartSession();
+                          setSessionBusy(false);
+                        }}
+                        className="flex items-center justify-center gap-1 px-2 py-1.5 rounded bg-emerald-500/20 border border-emerald-500/50 text-emerald-300 hover:bg-emerald-500/30 text-[11px] font-semibold"
+                      >
+                        <Play className="w-3 h-3" />
+                        <span>Create Session</span>
+                      </button>
+                    )}
+                    {onAdminEndSession && (
+                      <button
+                        type="button"
+                        data-testid="admin-end-session-btn"
+                        disabled={sessionBusy}
+                        onClick={async () => {
+                          setSessionBusy(true);
+                          await onAdminEndSession();
+                          setSessionBusy(false);
+                        }}
+                        className="flex items-center justify-center gap-1 px-2 py-1.5 rounded bg-rose-500/20 border border-rose-500/50 text-rose-300 hover:bg-rose-500/30 text-[11px] font-semibold"
+                      >
+                        <Square className="w-3 h-3" />
+                        <span>End Session</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {onResetHighScores && (
                 <div className="pt-1 border-t border-white/10 flex items-center justify-between gap-2">
                   <span className="text-[11px] text-slate-400">Hall of Operatives DB</span>
@@ -431,28 +534,41 @@ export function TitleScreen({
             ))}
           </div>
 
-          {/* Nation / Arm Flag Skin Selector */}
+          {/* Nation / Arm Flag Skin Selector (Locked once chosen per session for non-admins) */}
           <div className="space-y-1.5">
-            <span className="block text-xs font-medium text-slate-300">
-              Military Uniform &amp; National Arsenal
-            </span>
+            <div className="flex items-center justify-between text-xs font-medium text-slate-300">
+              <span>Military Uniform &amp; National Arsenal</span>
+              {lockedCountry && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-mono-tabular text-amber-300">
+                  <Lock className="w-3 h-3" />
+                  <span>LOCKED ({lockedCountry.toUpperCase()})</span>
+                </span>
+              )}
+            </div>
             <div className="grid grid-cols-5 gap-1.5">
-              {COUNTRIES.map((c) => (
-                <button
-                  key={c.code}
-                  type="button"
-                  onClick={() => onChangeProfile({ ...profile, country: c.code })}
-                  title={SKINS[c.code].label}
-                  className={`flex flex-col items-center gap-1 py-2 px-1 rounded border text-[11px] font-medium transition-colors ${
-                    profile.country === c.code
-                      ? 'bg-white/12 border-amber-500 text-white'
-                      : 'bg-[#090c11] border-white/10 text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <FlagIcon country={c.code} />
-                  <span>{c.label}</span>
-                </button>
-              ))}
+              {COUNTRIES.map((c) => {
+                const isSelected = effectiveCountry === c.code;
+                const isDisabled = Boolean(lockedCountry && lockedCountry !== c.code);
+                return (
+                  <button
+                    key={c.code}
+                    type="button"
+                    disabled={isDisabled}
+                    onClick={() => onChangeProfile({ ...profile, country: c.code })}
+                    title={isDisabled ? 'Military force locked for this game session' : SKINS[c.code].label}
+                    className={`flex flex-col items-center gap-1 py-2 px-1 rounded border text-[11px] font-medium transition-colors ${
+                      isSelected
+                        ? 'bg-white/12 border-amber-500 text-white'
+                        : isDisabled
+                        ? 'bg-[#090c11]/40 border-white/5 text-slate-600 cursor-not-allowed'
+                        : 'bg-[#090c11] border-white/10 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <FlagIcon country={c.code} />
+                    <span>{c.label}</span>
+                  </button>
+                );
+              })}
             </div>
             <div
               data-testid="country-arsenal-preview"
@@ -460,29 +576,67 @@ export function TitleScreen({
             >
               <span className="text-amber-400 font-semibold">Arsenal: </span>
               <span>
-                {getCountryWeapons(profile.country)
+                {getCountryWeapons(effectiveCountry)
                   .map((wId) => WEAPONS[wId].name)
                   .join(' · ')}
               </span>
               {(() => {
-                const sp = getCountrySpecialSpec(profile.country);
-                const mins = Math.round(sp.cooldownMs / 60000);
+                const sp = getCountrySpecialSpec(effectiveCountry);
+                const resp = getCountryRespawnSpec(effectiveCountry);
+                const cdLabel =
+                  sp.cooldownMs >= 60000
+                    ? `${Math.round(sp.cooldownMs / 60000)}m CD`
+                    : `${Math.round(sp.cooldownMs / 1000)}s CD`;
                 return (
-                  <div className="text-sky-300 font-medium pt-0.5">
-                    Special [G]: {sp.label} ({mins}m CD) · {sp.description}
-                  </div>
+                  <>
+                    <div className="text-sky-300 font-medium pt-0.5">
+                      Special [G]: {sp.label} ({cdLabel}) · {sp.description}
+                    </div>
+                    <div className="text-slate-400 text-[10px]">
+                      Respawn Countdown: {resp.seconds}s
+                      {resp.message ? ` — "${resp.message}"` : ''}
+                    </div>
+                  </>
                 );
               })()}
             </div>
           </div>
 
+          {!profile.isAdmin && (
+            <label className="flex items-start gap-2.5 bg-[#090c11] border border-white/12 rounded p-2.5 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                data-testid="session-rules-checkbox"
+                checked={acceptedRules}
+                onChange={(e) => onChangeAcceptedRules(e.target.checked)}
+                className="mt-0.5 w-4 h-4 accent-amber-500 rounded shrink-0"
+              />
+              <span className="text-[11px] leading-snug text-slate-200">
+                {SESSION_RULE_AGREEMENT}
+              </span>
+            </label>
+          )}
+
+          {deployError && (
+            <p data-testid="deploy-error-msg" className="text-xs font-medium text-rose-400">
+              {deployError}
+            </p>
+          )}
+
           <button
             type="button"
             data-start="true"
+            disabled={isBanned || sessionEnded || deploying}
             onClick={onDeploy}
-            className="w-full py-3 px-4 rounded bg-amber-500 hover:bg-amber-400 active:translate-y-px text-slate-950 font-display font-bold text-base tracking-wider uppercase transition-all"
+            className="w-full py-3 px-4 rounded bg-amber-500 hover:bg-amber-400 disabled:bg-slate-700 disabled:text-slate-400 active:translate-y-px text-slate-950 font-display font-bold text-base tracking-wider uppercase transition-all"
           >
-            Deploy to Forest
+            {deploying
+              ? 'Verifying Session...'
+              : isBanned
+              ? 'Banned From Session'
+              : sessionEnded
+              ? 'Waiting For Admin Session'
+              : 'Deploy to Forest'}
           </button>
         </div>
 

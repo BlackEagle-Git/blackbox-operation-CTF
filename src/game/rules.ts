@@ -10,7 +10,8 @@ export function abbreviatePlayerName(rawName: string, allowEmpty = false): strin
   if (parts.length === 1) {
     return first.slice(0, 18);
   }
-  const lastInitial = parts[parts.length - 1].charAt(0).toUpperCase();
+  const lastToken = parts[parts.length - 1].replace(/^\.+/, '');
+  const lastInitial = (lastToken || parts[parts.length - 1]).charAt(0).toUpperCase();
   return `${first.slice(0, 14)} .${lastInitial}`;
 }
 
@@ -52,27 +53,60 @@ export const SKINS: Record<CountryCode, SkinSpec> = {
   },
 };
 
-export const EVIL_EYES_COOLDOWN_MS = 15 * 60 * 1000; // 15 minutes
+export const SESSION_RULE_AGREEMENT =
+  "you can't quit the game session until it ends, choosing your military force is only once per session game";
+
+export const EVIL_EYES_COOLDOWN_MS = 10 * 1000; // 10 seconds for Algeria
 export const EVIL_EYES_FREEZE_MS = 10 * 1000; // 10 seconds petrification freeze
 export const EVIL_EYES_RANGE = 62;
 export const EVIL_EYES_SPEED = 32;
-export const COUNTRY_SPECIAL_COOLDOWN_MS = 30 * 60 * 1000; // 30 minutes for USA, Russia, China, UK
+export const COUNTRY_SPECIAL_COOLDOWN_MS = 10 * 60 * 1000; // 10 minutes for USA, Russia, China, UK
 export const USA_UAV_RADIUS = 58;
 export const USA_F35_STRIKE_RADIUS = 20;
-export const USA_F35_STRIKE_DAMAGE = 230;
+export const USA_F35_STRIKE_DAMAGE = 240;
 export const RUSSIA_CRUISE_RADIUS = 25;
 export const RUSSIA_CRUISE_DAMAGE = 260;
-export const CHINA_HUMANOID_DURATION_MS = 75 * 1000;
-export const CHINA_HUMANOID_MAX_HP = 240;
-export const CHINA_HUMANOID_RANGE = 78;
+export const CHINA_ROBOT_DOG_DURATION_MS = 75 * 1000;
+export const CHINA_ROBOT_DOG_MAX_HP = 240;
+export const CHINA_ROBOT_DOG_SPEED = 11.8;
+export const CHINA_ROBOT_DOG_DAMAGE = 30;
+export const CHINA_ROBOT_DOG_FIRE_RATE_MS = 155;
 export const UK_FPV_MAX_DURATION_MS = 45 * 1000;
 export const UK_FPV_BLAST_RADIUS = 13;
-export const UK_FPV_BLAST_DAMAGE = 225;
+export const UK_FPV_BLAST_DAMAGE = 240;
 export const UK_FPV_SPEED = 42;
 export const ARMOR_MAX = 100;
 
+export interface RespawnSpec {
+  seconds: number;
+  ms: number;
+  message: string;
+}
+
+export function getCountryRespawnSpec(country: CountryCode): RespawnSpec {
+  if (country === 'china') {
+    return {
+      seconds: 30,
+      ms: 30 * 1000,
+      message: "they are 2 billion that's why you can respawn so fast",
+    };
+  }
+  if (country === 'algeria') {
+    return {
+      seconds: 10,
+      ms: 10 * 1000,
+      message: 'because you love to make family and we raise kids a lot',
+    };
+  }
+  return {
+    seconds: 60,
+    ms: 60 * 1000,
+    message: '',
+  };
+}
+
 export interface CountrySpecialSpec {
-  id: 'uav_f35' | 'sat_cruise' | 'humanoid_fighter' | 'fpv_kamikaze' | 'evil_eyes';
+  id: 'uav_f35' | 'sat_cruise' | 'robot_dog' | 'fpv_kamikaze' | 'evil_eyes';
   label: string;
   shortTag: string;
   cooldownMs: number;
@@ -99,11 +133,11 @@ export function getCountrySpecialSpec(country: CountryCode): CountrySpecialSpec 
       };
     case 'china':
       return {
-        id: 'humanoid_fighter',
-        label: 'Humanoid Fighter',
-        shortTag: 'BOT',
+        id: 'robot_dog',
+        label: 'Remote Robot Dog',
+        shortTag: 'DOG',
         cooldownMs: COUNTRY_SPECIAL_COOLDOWN_MS,
-        description: 'Summon an autonomous PLA humanoid combat fighter to shoot beside you',
+        description: 'Control an armed 3D PLA Unitree B1 Robot Dog remotely in 3rd-person view',
       };
     case 'uk':
       return {
@@ -132,8 +166,8 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     name: 'AK-47',
     role: 'Russian Assault · 7.62×39mm',
     slot: 1,
-    damage: 29,
-    vehicleMultiplier: 0.72,
+    damage: 33,
+    vehicleMultiplier: 0.78,
     fireRateMs: 112,
     magSize: 30,
     reloadMs: 1650,
@@ -150,7 +184,7 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     name: 'AK-74M',
     role: 'Russian Service Rifle · 5.45mm',
     slot: 2,
-    damage: 25,
+    damage: 27,
     vehicleMultiplier: 0.68,
     fireRateMs: 94,
     magSize: 30,
@@ -168,8 +202,8 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     name: 'Saiga-12K',
     role: 'Russian Semi-Auto 12-Gauge',
     slot: 3,
-    damage: 16,
-    vehicleMultiplier: 0.6,
+    damage: 19,
+    vehicleMultiplier: 0.62,
     fireRateMs: 420,
     magSize: 8,
     reloadMs: 1850,
@@ -186,8 +220,8 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     name: 'SVD Dragunov',
     role: 'Russian Sniper · 7.62×54mmR',
     slot: 4,
-    damage: 94,
-    vehicleMultiplier: 1.4,
+    damage: 100,
+    vehicleMultiplier: 1.45,
     fireRateMs: 680,
     magSize: 10,
     reloadMs: 2100,
@@ -205,8 +239,8 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     name: 'RPG-7',
     role: 'Russian Anti-Armor Rocket',
     slot: 5,
-    damage: 145,
-    vehicleMultiplier: 2.5,
+    damage: 185,
+    vehicleMultiplier: 2.6,
     fireRateMs: 1400,
     magSize: 3,
     reloadMs: 2450,
@@ -223,8 +257,8 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     name: '9K38 Igla',
     role: 'Russian Anti-Aircraft SAM',
     slot: 6,
-    damage: 78,
-    vehicleMultiplier: 3.45,
+    damage: 105,
+    vehicleMultiplier: 3.6,
     fireRateMs: 1200,
     magSize: 4,
     reloadMs: 2250,
@@ -243,7 +277,7 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     name: 'M4A1',
     role: 'US SOCOM Carbine · 5.56mm',
     slot: 1,
-    damage: 25,
+    damage: 27,
     vehicleMultiplier: 0.68,
     fireRateMs: 90,
     magSize: 30,
@@ -261,8 +295,8 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     name: 'M16A4',
     role: 'USMC Precision Rifle · 5.56mm',
     slot: 2,
-    damage: 32,
-    vehicleMultiplier: 0.75,
+    damage: 31,
+    vehicleMultiplier: 0.74,
     fireRateMs: 135,
     magSize: 30,
     reloadMs: 1550,
@@ -279,7 +313,7 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     name: 'SCAR-H Mk17',
     role: 'US Heavy Battle Rifle · 7.62mm',
     slot: 3,
-    damage: 36,
+    damage: 38,
     vehicleMultiplier: 1.05,
     fireRateMs: 152,
     magSize: 20,
@@ -297,7 +331,7 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     name: 'M1014',
     role: 'USMC Tactical Shotgun · 12G',
     slot: 4,
-    damage: 16,
+    damage: 19,
     vehicleMultiplier: 0.62,
     fireRateMs: 430,
     magSize: 8,
@@ -315,8 +349,8 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     name: 'Barrett M82A1',
     role: 'US Anti-Materiel · .50 BMG',
     slot: 5,
-    damage: 112,
-    vehicleMultiplier: 2.25,
+    damage: 125,
+    vehicleMultiplier: 2.45,
     fireRateMs: 940,
     magSize: 10,
     reloadMs: 2400,
@@ -334,8 +368,8 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     name: 'FIM-92 Stinger',
     role: 'US Anti-Aircraft Interceptor',
     slot: 6,
-    damage: 80,
-    vehicleMultiplier: 3.45,
+    damage: 105,
+    vehicleMultiplier: 3.6,
     fireRateMs: 1200,
     magSize: 4,
     reloadMs: 2300,
@@ -390,7 +424,7 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     name: 'QBS-09',
     role: 'PLA Semi-Auto 12-Gauge',
     slot: 3,
-    damage: 16,
+    damage: 19,
     vehicleMultiplier: 0.62,
     fireRateMs: 440,
     magSize: 6,
@@ -408,7 +442,7 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     name: 'QBU-88',
     role: 'PLA Bullpup Sniper · 5.8mm Heavy',
     slot: 4,
-    damage: 95,
+    damage: 100,
     vehicleMultiplier: 1.45,
     fireRateMs: 690,
     magSize: 10,
@@ -427,8 +461,8 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     name: 'PF-89',
     role: 'Chinese Anti-Armor Rocket',
     slot: 5,
-    damage: 145,
-    vehicleMultiplier: 2.5,
+    damage: 185,
+    vehicleMultiplier: 2.6,
     fireRateMs: 1380,
     magSize: 3,
     reloadMs: 2400,
@@ -445,8 +479,8 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     name: 'QW-2 Vanguard',
     role: 'Chinese Anti-Aircraft SAM',
     slot: 6,
-    damage: 78,
-    vehicleMultiplier: 3.45,
+    damage: 105,
+    vehicleMultiplier: 3.6,
     fireRateMs: 1200,
     magSize: 4,
     reloadMs: 2250,
@@ -483,7 +517,7 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     name: 'L119A2',
     role: 'UK Special Forces Carbine',
     slot: 2,
-    damage: 26,
+    damage: 27,
     vehicleMultiplier: 0.7,
     fireRateMs: 88,
     magSize: 30,
@@ -501,7 +535,7 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     name: 'L128A1',
     role: 'British Forces Combat Shotgun',
     slot: 3,
-    damage: 16,
+    damage: 19,
     vehicleMultiplier: 0.62,
     fireRateMs: 430,
     magSize: 8,
@@ -519,8 +553,8 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     name: 'AWM (L115A3)',
     role: 'British Bolt Sniper · .338 Lapua',
     slot: 4,
-    damage: 102,
-    vehicleMultiplier: 1.45,
+    damage: 112,
+    vehicleMultiplier: 1.55,
     fireRateMs: 1080,
     magSize: 5,
     reloadMs: 2150,
@@ -538,8 +572,8 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     name: 'NLAW',
     role: 'British Anti-Tank Launcher',
     slot: 5,
-    damage: 155,
-    vehicleMultiplier: 2.65,
+    damage: 195,
+    vehicleMultiplier: 2.75,
     fireRateMs: 1420,
     magSize: 3,
     reloadMs: 2450,
@@ -556,8 +590,8 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     name: 'Starstreak HVM',
     role: 'British High-Velocity AA',
     slot: 6,
-    damage: 82,
-    vehicleMultiplier: 3.55,
+    damage: 110,
+    vehicleMultiplier: 3.75,
     fireRateMs: 1180,
     magSize: 4,
     reloadMs: 2250,
@@ -576,8 +610,8 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     name: 'SPAS-12',
     role: 'Breacher Shotgun · 12-Gauge',
     slot: 4,
-    damage: 16,
-    vehicleMultiplier: 0.6,
+    damage: 19,
+    vehicleMultiplier: 0.62,
     fireRateMs: 650,
     magSize: 8,
     reloadMs: 1900,
@@ -594,8 +628,8 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     name: 'Prox Mine',
     role: 'Anti-Vehicle / Trap Charge',
     slot: 7,
-    damage: 185,
-    vehicleMultiplier: 2.6,
+    damage: 240,
+    vehicleMultiplier: 2.8,
     fireRateMs: 700,
     magSize: 3,
     reloadMs: 2200,
@@ -610,17 +644,17 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
   potato: {
     id: 'potato',
     name: 'Batata (∞)',
-    role: 'Algerian Unlimited Throwable',
+    role: 'Algerian Heavy Impact Throwable',
     slot: 8,
-    damage: 28,
-    vehicleMultiplier: 0.45,
+    damage: 58,
+    vehicleMultiplier: 0.55,
     fireRateMs: 460,
     magSize: 999,
     reloadMs: 400,
-    spread: 0.015,
+    spread: 0.014,
     pellets: 1,
-    range: 75,
-    projectileSpeed: 34,
+    range: 82,
+    projectileSpeed: 40,
     splashRadius: 0,
     zoomFov: 66,
     color: '#b48342',
@@ -759,15 +793,17 @@ export const VEHICLES: Record<VehicleId, VehicleSpec> = {
     maxAltitude: 105,
     weaponName: '25mm GAU-22/A Cannon',
     secondaryWeaponName: 'AIM-120 / JDAM Salvo',
-    damage: 45,
-    missileDamage: 210,
-    fireRateMs: 85,
+    damage: 58,
+    missileDamage: 240,
+    fireRateMs: 92,
     missileCooldownMs: 3200,
     missileCapacity: 4,
-    splashRadius: 4.0,
-    missileSplashRadius: 26.0,
+    splashRadius: 0,
+    missileSplashRadius: 24.0,
     isKamikaze: false,
     scale: 1.42,
+    explosionStyle: 'standard',
+    ammoVisualStyle: 'nato',
   },
   mig29: {
     id: 'mig29',
@@ -783,15 +819,17 @@ export const VEHICLES: Record<VehicleId, VehicleSpec> = {
     maxAltitude: 98,
     weaponName: '30mm GSh-30-1 Cannon',
     secondaryWeaponName: 'R-73 / S-8 Rocket',
-    damage: 42,
-    missileDamage: 195,
+    damage: 58,
+    missileDamage: 240,
     fireRateMs: 95,
     missileCooldownMs: 3400,
     missileCapacity: 4,
-    splashRadius: 3.8,
+    splashRadius: 0,
     missileSplashRadius: 24.0,
     isKamikaze: false,
     scale: 1.4,
+    explosionStyle: 'standard',
+    ammoVisualStyle: 'russian',
   },
   su30: {
     id: 'su30',
@@ -807,15 +845,17 @@ export const VEHICLES: Record<VehicleId, VehicleSpec> = {
     maxAltitude: 102,
     weaponName: '30mm Twin Autocannon',
     secondaryWeaponName: 'Kh-29 Air-to-Ground',
-    damage: 44,
-    missileDamage: 225,
-    fireRateMs: 100,
-    missileCooldownMs: 3600,
+    damage: 58,
+    missileDamage: 240,
+    fireRateMs: 95,
+    missileCooldownMs: 3400,
     missileCapacity: 4,
-    splashRadius: 4.2,
-    missileSplashRadius: 28.0,
+    splashRadius: 0,
+    missileSplashRadius: 24.0,
     isKamikaze: false,
     scale: 1.5,
+    explosionStyle: 'standard',
+    ammoVisualStyle: 'russian',
   },
   su57: {
     id: 'su57',
@@ -830,16 +870,18 @@ export const VEHICLES: Record<VehicleId, VehicleSpec> = {
     minAltitude: 12,
     maxAltitude: 112,
     weaponName: '30mm 9A1-4071K Cannon',
-    secondaryWeaponName: 'Kh-59 Stealth Missile',
-    damage: 48,
-    missileDamage: 230,
-    fireRateMs: 88,
+    secondaryWeaponName: 'Kh-59 Electric-Blue Stealth Missile',
+    damage: 58,
+    missileDamage: 480,
+    fireRateMs: 90,
     missileCooldownMs: 3100,
     missileCapacity: 4,
-    splashRadius: 4.2,
-    missileSplashRadius: 28.0,
+    splashRadius: 0,
+    missileSplashRadius: 32.0,
     isKamikaze: false,
     scale: 1.45,
+    explosionStyle: 'electric_blue',
+    ammoVisualStyle: 'su57',
   },
   blackhawk: {
     id: 'blackhawk',
@@ -853,17 +895,19 @@ export const VEHICLES: Record<VehicleId, VehicleSpec> = {
     turnRate: 1.9,
     minAltitude: 4.5,
     maxAltitude: 72,
-    weaponName: 'Dual M134 Minigun',
+    weaponName: 'Dual M134 Heavy Cannon',
     secondaryWeaponName: 'Hydra-70 Rocket Pod',
-    damage: 24,
-    missileDamage: 165,
-    fireRateMs: 68,
-    missileCooldownMs: 2800,
+    damage: 58,
+    missileDamage: 240,
+    fireRateMs: 92,
+    missileCooldownMs: 3000,
     missileCapacity: 4,
-    splashRadius: 2.5,
-    missileSplashRadius: 19.0,
+    splashRadius: 0,
+    missileSplashRadius: 24.0,
     isKamikaze: false,
     scale: 1.38,
+    explosionStyle: 'standard',
+    ammoVisualStyle: 'nato',
   },
   armed_drone: {
     id: 'armed_drone',
@@ -877,17 +921,19 @@ export const VEHICLES: Record<VehicleId, VehicleSpec> = {
     turnRate: 2.6,
     minAltitude: 4.5,
     maxAltitude: 78,
-    weaponName: '20mm Turret Cannon',
-    secondaryWeaponName: 'AGM-114 Hellfire',
-    damage: 34,
-    missileDamage: 185,
-    fireRateMs: 190,
+    weaponName: '5.56mm Light Pod Rifle',
+    secondaryWeaponName: 'AGM-114 Light Warhead',
+    damage: 28,
+    missileDamage: 52,
+    fireRateMs: 115,
     missileCooldownMs: 3600,
     missileCapacity: 2,
-    splashRadius: 3.2,
-    missileSplashRadius: 20.0,
+    splashRadius: 0,
+    missileSplashRadius: 12.0,
     isKamikaze: false,
     scale: 0.96,
+    explosionStyle: 'standard',
+    ammoVisualStyle: 'rifle',
   },
   kamikaze_drone: {
     id: 'kamikaze_drone',
@@ -903,8 +949,8 @@ export const VEHICLES: Record<VehicleId, VehicleSpec> = {
     maxAltitude: 65,
     weaponName: 'C4 Warhead Detonation',
     secondaryWeaponName: 'Impact Fuse',
-    damage: 185,
-    missileDamage: 185,
+    damage: 240,
+    missileDamage: 240,
     fireRateMs: 500,
     missileCooldownMs: 0,
     missileCapacity: 0,
@@ -912,6 +958,7 @@ export const VEHICLES: Record<VehicleId, VehicleSpec> = {
     missileSplashRadius: 12.0,
     isKamikaze: true,
     scale: 0.68,
+    explosionStyle: 'standard',
   },
   kamikaze_car: {
     id: 'kamikaze_car',
@@ -927,8 +974,8 @@ export const VEHICLES: Record<VehicleId, VehicleSpec> = {
     maxAltitude: 0,
     weaponName: 'Remote Satchel Detonation',
     secondaryWeaponName: 'Turbo Dash',
-    damage: 190,
-    missileDamage: 190,
+    damage: 240,
+    missileDamage: 240,
     fireRateMs: 500,
     missileCooldownMs: 0,
     missileCapacity: 0,
@@ -936,8 +983,17 @@ export const VEHICLES: Record<VehicleId, VehicleSpec> = {
     missileSplashRadius: 12.0,
     isKamikaze: true,
     scale: 0.58,
+    explosionStyle: 'standard',
   },
 };
+
+export function computeBlastFalloff(dist: number, radius: number): number {
+  const safeR = Math.max(1, radius);
+  if (dist <= safeR * 0.45) return 1.0;
+  if (dist >= safeR) return 0;
+  const t = (dist - safeR * 0.45) / (safeR * 0.55);
+  return Math.max(0.35, 1 - t * 0.65);
+}
 
 export function computeWeaponDamage(
   weaponId: WeaponId,
@@ -954,9 +1010,26 @@ export function computeWeaponDamage(
     weaponId === 'l128a1';
   const falloff = isShotgun
     ? Math.max(0.25, 1 - distance / spec.range)
+    : spec.isSniper
+    ? Math.max(0.78, 1 - (distance / spec.range) * 0.22)
     : Math.max(0.55, 1 - (distance / spec.range) * 0.45);
   const mult = targetVehicle === 'none' ? 1 : spec.vehicleMultiplier;
   return Math.round(base * falloff * mult);
+}
+
+export function computeVehicleWeaponDamage(
+  attackerVehicleId: VehicleId,
+  isSecondary: boolean,
+  targetVehicle: VehicleId
+): number {
+  const vSpec = VEHICLES[attackerVehicleId];
+  if (!vSpec || attackerVehicleId === 'none') return 0;
+  const base = isSecondary ? vSpec.missileDamage : vSpec.damage;
+  if (targetVehicle === 'none' || isSecondary || vSpec.isKamikaze) {
+    return base;
+  }
+  // Vehicle cannon bullets vs enemy airframes scale cleanly against hull armor
+  return Math.round(base * (targetVehicle === 'kamikaze_drone' || targetVehicle === 'kamikaze_car' ? 1.25 : 0.9));
 }
 
 export function canUnlockWhitebox(collectedCardIds: number[]): boolean {
@@ -1034,7 +1107,7 @@ export function getWeaponBallistics(weaponId: WeaponId): BallisticProfile {
     case 'starstreak':
       return { muzzleSpeed: 104, gravity: 0.7, tracerColor: 0x38bdf8, tracerLength: 1.5, tracerRadius: 0.075 };
     case 'potato':
-      return { muzzleSpeed: 34, gravity: 16.5, tracerColor: 0xd9a05b, tracerLength: 0.3, tracerRadius: 0.12 };
+      return { muzzleSpeed: 40, gravity: 15.0, tracerColor: 0xd9a05b, tracerLength: 0.34, tracerRadius: 0.13 };
     default:
       return { muzzleSpeed: 0, gravity: 0, tracerColor: 0xef4444, tracerLength: 0, tracerRadius: 0 };
   }
