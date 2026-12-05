@@ -1,4 +1,4 @@
-import type { CountryCode, SkinSpec, VehicleId, VehicleSpec, WeaponId, WeaponSpec } from './types.ts';
+import type { CountryCode, PeekStance, SkinSpec, VehicleId, VehicleSpec, WeaponId, WeaponSpec } from './types.ts';
 
 export function abbreviatePlayerName(rawName: string, allowEmpty = false): string {
   const trimmed = rawName.trim().replace(/\s+/g, ' ');
@@ -220,8 +220,8 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     name: 'SVD Dragunov',
     role: 'Russian Sniper · 7.62×54mmR',
     slot: 4,
-    damage: 100,
-    vehicleMultiplier: 1.45,
+    damage: 75,
+    vehicleMultiplier: 1.9,
     fireRateMs: 680,
     magSize: 10,
     reloadMs: 2100,
@@ -239,7 +239,7 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     name: 'RPG-7',
     role: 'Russian Anti-Armor Rocket',
     slot: 5,
-    damage: 185,
+    damage: 215,
     vehicleMultiplier: 2.6,
     fireRateMs: 1400,
     magSize: 3,
@@ -349,8 +349,8 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     name: 'Barrett M82A1',
     role: 'US Anti-Materiel · .50 BMG',
     slot: 5,
-    damage: 125,
-    vehicleMultiplier: 2.45,
+    damage: 95,
+    vehicleMultiplier: 2.85,
     fireRateMs: 940,
     magSize: 10,
     reloadMs: 2400,
@@ -442,8 +442,8 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     name: 'QBU-88',
     role: 'PLA Bullpup Sniper · 5.8mm Heavy',
     slot: 4,
-    damage: 100,
-    vehicleMultiplier: 1.45,
+    damage: 75,
+    vehicleMultiplier: 1.9,
     fireRateMs: 690,
     magSize: 10,
     reloadMs: 2050,
@@ -461,7 +461,7 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     name: 'PF-89',
     role: 'Chinese Anti-Armor Rocket',
     slot: 5,
-    damage: 185,
+    damage: 215,
     vehicleMultiplier: 2.6,
     fireRateMs: 1380,
     magSize: 3,
@@ -553,8 +553,8 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     name: 'AWM (L115A3)',
     role: 'British Bolt Sniper · .338 Lapua',
     slot: 4,
-    damage: 112,
-    vehicleMultiplier: 1.55,
+    damage: 88,
+    vehicleMultiplier: 1.95,
     fireRateMs: 1080,
     magSize: 5,
     reloadMs: 2150,
@@ -572,7 +572,7 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     name: 'NLAW',
     role: 'British Anti-Tank Launcher',
     slot: 5,
-    damage: 195,
+    damage: 225,
     vehicleMultiplier: 2.75,
     fireRateMs: 1420,
     magSize: 3,
@@ -752,6 +752,8 @@ export const ADMIN_VEHICLES: VehicleId[] = [
   'armed_drone',
   'kamikaze_drone',
   'kamikaze_car',
+  't90',
+  'nuclear_truck',
 ];
 
 export const VEHICLES: Record<VehicleId, VehicleSpec> = {
@@ -985,22 +987,92 @@ export const VEHICLES: Record<VehicleId, VehicleSpec> = {
     scale: 0.58,
     explosionStyle: 'standard',
   },
+  t90: {
+    id: 't90',
+    name: 'T-90 Panzer',
+    category: 'ground',
+    maxHp: 880,
+    speed: 14,
+    minSpeed: -7.5,
+    cruiseSpeed: 13.5,
+    maxSpeed: 19.5,
+    turnRate: 1.55,
+    minAltitude: 0,
+    maxAltitude: 0,
+    weaponName: '12.7mm Kord Coax MG',
+    secondaryWeaponName: '125mm 3OF26 HE-Frag Shell',
+    damage: 58,
+    missileDamage: 280,
+    fireRateMs: 110,
+    missileCooldownMs: 2600,
+    missileCapacity: 1,
+    splashRadius: 0,
+    missileSplashRadius: 14.0,
+    isKamikaze: false,
+    scale: 1.0,
+    explosionStyle: 'standard',
+    ammoVisualStyle: 'russian',
+  },
+  nuclear_truck: {
+    id: 'nuclear_truck',
+    name: 'Russian Nuclear Handler',
+    category: 'ground',
+    maxHp: 1150,
+    speed: 11.5,
+    minSpeed: -6.5,
+    cruiseSpeed: 11.5,
+    maxSpeed: 17.5,
+    turnRate: 1.05,
+    minAltitude: 0,
+    maxAltitude: 0,
+    weaponName: '12.7mm Cab Defense MG',
+    secondaryWeaponName: 'RS-24 ICBM Nuclear Launch [SAT]',
+    damage: 42,
+    missileDamage: 1000,
+    fireRateMs: 140,
+    missileCooldownMs: 999999,
+    missileCapacity: 1,
+    splashRadius: 0,
+    missileSplashRadius: 82.0,
+    isKamikaze: false,
+    scale: 1.0,
+    explosionStyle: 'standard',
+    ammoVisualStyle: 'russian',
+  },
 };
 
 export function computeBlastFalloff(dist: number, radius: number): number {
   const safeR = Math.max(1, radius);
-  if (dist <= safeR * 0.45) return 1.0;
+  const coreRadius = safeR * 0.22;
+  if (dist <= coreRadius) return 1.0;
   if (dist >= safeR) return 0;
-  const t = (dist - safeR * 0.45) / (safeR * 0.55);
-  return Math.max(0.35, 1 - t * 0.65);
+  const t = (dist - coreRadius) / (safeR - coreRadius);
+  return Math.max(0.15, 1.0 - t * 0.85);
+}
+
+export const SNIPER_LETHAL_HEADSHOT_DAMAGE = 300;
+export const OTHER_SNIPER_DAMAGE = 75;
+
+export function isLethalHeadshotSniper(weaponId: WeaponId): boolean {
+  return weaponId === 'awm' || weaponId === 'barrett';
 }
 
 export function computeWeaponDamage(
   weaponId: WeaponId,
   targetVehicle: VehicleId,
-  distance: number
+  distance: number,
+  isHeadshot = false
 ): number {
   const spec = WEAPONS[weaponId];
+  // AWM and Barrett (.50) headshots cause immediate death (even through full 100 armor)
+  if (targetVehicle === 'none' && isHeadshot && isLethalHeadshotSniper(weaponId)) {
+    return SNIPER_LETHAL_HEADSHOT_DAMAGE;
+  }
+  // Other snipers (SVD Dragunov, QBU-88) deal 75% player health damage, never instant 1-shot death
+  if (targetVehicle === 'none' && spec.isSniper && !isLethalHeadshotSniper(weaponId)) {
+    return OTHER_SNIPER_DAMAGE;
+  }
+
   const base = spec.damage;
   const isShotgun =
     weaponId === 'shotgun' ||
@@ -1011,10 +1083,11 @@ export function computeWeaponDamage(
   const falloff = isShotgun
     ? Math.max(0.25, 1 - distance / spec.range)
     : spec.isSniper
-    ? Math.max(0.78, 1 - (distance / spec.range) * 0.22)
+    ? Math.max(0.84, 1 - (distance / spec.range) * 0.16)
     : Math.max(0.55, 1 - (distance / spec.range) * 0.45);
+  const headshotMult = targetVehicle === 'none' && isHeadshot && !spec.isSniper && spec.splashRadius === 0 ? 1.5 : 1;
   const mult = targetVehicle === 'none' ? 1 : spec.vehicleMultiplier;
-  return Math.round(base * falloff * mult);
+  return Math.round(base * falloff * mult * headshotMult);
 }
 
 export function computeVehicleWeaponDamage(
@@ -1030,6 +1103,74 @@ export function computeVehicleWeaponDamage(
   }
   // Vehicle cannon bullets vs enemy airframes scale cleanly against hull armor
   return Math.round(base * (targetVehicle === 'kamikaze_drone' || targetVehicle === 'kamikaze_car' ? 1.25 : 0.9));
+}
+
+export const WWIII_VERSION_LABEL = '1.2.0';
+export const WWIII_RELEASE_TAG = 'WWIII';
+export const WWIII_NUKE_KILL_RADIUS = 82;
+export const WWIII_NUKE_FLIGHT_MS = 3400;
+export const WWIII_RADIATION_INTERVAL_MS = 1000;
+export const WWIII_RADIATION_HP_DRAIN = 6;
+export const WWIII_RADIATION_SCORE_DELTA = -1;
+export const WWIII_CORNER_HP_RATIO = 0.5;
+
+export function computeVehicleCrushDamage(
+  vehicleId: VehicleId,
+  speed: number,
+  alignmentNorm = 1
+): number {
+  const absSpeed = Math.abs(speed);
+  const normAlign = Math.max(0.2, Math.min(1, alignmentNorm));
+  if (vehicleId === 't90') {
+    // T-90 Panzer direct hull contact deals full 100% lethal crush regardless of armor
+    return absSpeed >= 0.4 ? 260 : 0;
+  }
+  if (vehicleId === 'nuclear_truck') {
+    if (absSpeed < 0.8) return 0;
+    const speedFactor = Math.min(1, absSpeed / 7.5);
+    const crushIntensity = Math.min(1, 0.3 + speedFactor * 0.45 + normAlign * 0.35);
+    if (crushIntensity >= 0.82) {
+      return 250; // Direct full crush = 100% lethal even through full armor
+    }
+    return Math.max(30, Math.round(crushIntensity * 145));
+  }
+  return 0;
+}
+
+export function applyWwiiiNuclearHit(
+  hp: number,
+  armor: number,
+  distFromBlast: number,
+  killRadius = WWIII_NUKE_KILL_RADIUS
+): { killedImmediately: boolean; nextHp: number; nextArmor: number } {
+  if (distFromBlast <= killRadius) {
+    return { killedImmediately: true, nextHp: 0, nextArmor: 0 };
+  }
+  // Far-corner survivors watch the nuclear blast and suffer an immediate 50% hit
+  const nextHp = hp > 0 ? Math.max(1, Math.round(hp * WWIII_CORNER_HP_RATIO)) : 0;
+  const nextArmor = armor > 0 ? Math.round(armor * WWIII_CORNER_HP_RATIO) : 0;
+  return { killedImmediately: nextHp <= 0, nextHp, nextArmor };
+}
+
+export function stepWwiiiRadiationTick(
+  hp: number,
+  score: number,
+  alive: boolean
+): { nextHp: number; nextScore: number; diedFromRadiation: boolean } {
+  if (!alive || hp <= 0) {
+    return { nextHp: 0, nextScore: score, diedFromRadiation: false };
+  }
+  const nextHp = Math.max(0, hp - WWIII_RADIATION_HP_DRAIN);
+  const nextScore = score + WWIII_RADIATION_SCORE_DELTA;
+  return {
+    nextHp,
+    nextScore,
+    diedFromRadiation: nextHp <= 0,
+  };
+}
+
+export function isPickupAllowedInWwiii(type: 'medkit' | 'ammo' | 'armor' | 'campfire'): boolean {
+  return type === 'ammo';
 }
 
 export function canUnlockWhitebox(collectedCardIds: number[]): boolean {
@@ -1051,6 +1192,12 @@ export function getVehicleChaseCameraOffset(vehicleId: VehicleId): {
   }
   if (vehicleId === 'blackhawk') {
     return { back: 12.2, up: 3.8, lookAhead: 24 };
+  }
+  if (vehicleId === 't90') {
+    return { back: 10.6, up: 4.4, lookAhead: 24 };
+  }
+  if (vehicleId === 'nuclear_truck') {
+    return { back: 14.8, up: 5.8, lookAhead: 26 };
   }
   if (vehicleId === 'armed_drone' || vehicleId === 'kamikaze_drone') {
     return { back: 4.5, up: 1.75, lookAhead: 15 };
@@ -1208,6 +1355,91 @@ export function getPingStatusTone(pingMs: number | null | undefined): TelemetryT
   if (pingMs < 70) return 'good';
   if (pingMs <= 150) return 'warn';
   return 'bad';
+}
+
+export const PEEK_DOUBLE_TAP_WINDOW_MS = 340;
+
+export interface PeekInputState {
+  stance: PeekStance;
+  lastTapSide: 'left' | 'right' | null;
+  lastTapAt: number;
+}
+
+export function createInitialPeekState(): PeekInputState {
+  return {
+    stance: 'none',
+    lastTapSide: null,
+    lastTapAt: 0,
+  };
+}
+
+export function resolvePeekSideFromCode(code: string): 'left' | 'right' | null {
+  // KeyQ is physical Q on QWERTY and A on AZERTY; KeyE is physical E on both layouts
+  if (code === 'KeyQ') return 'left';
+  if (code === 'KeyE') return 'right';
+  return null;
+}
+
+export function normalizePeekStance(raw: unknown): PeekStance {
+  if (
+    raw === 'peek_left' ||
+    raw === 'peek_right' ||
+    raw === 'blind_left' ||
+    raw === 'blind_right'
+  ) {
+    return raw;
+  }
+  return 'none';
+}
+
+export function isBlindFireStance(stance: PeekStance): boolean {
+  return stance === 'blind_left' || stance === 'blind_right';
+}
+
+export function getPeekStanceSide(stance: PeekStance): -1 | 0 | 1 {
+  if (stance === 'peek_left' || stance === 'blind_left') return -1;
+  if (stance === 'peek_right' || stance === 'blind_right') return 1;
+  return 0;
+}
+
+export function canUseBlindFireCornerCamera(country: CountryCode, stance: PeekStance): boolean {
+  return (country === 'usa' || country === 'russia') && isBlindFireStance(stance);
+}
+
+export function stepPeekStateOnTap(
+  state: PeekInputState,
+  side: 'left' | 'right',
+  nowMs: number,
+  doubleTapWindowMs = PEEK_DOUBLE_TAP_WINDOW_MS
+): PeekInputState {
+  const isDoubleTap =
+    state.lastTapSide === side &&
+    state.lastTapAt > 0 &&
+    nowMs - state.lastTapAt <= doubleTapWindowMs;
+  const sameSidePeek: PeekStance = side === 'left' ? 'peek_left' : 'peek_right';
+  const sameSideBlind: PeekStance = side === 'left' ? 'blind_left' : 'blind_right';
+  const oppositeBlind: PeekStance = side === 'left' ? 'blind_right' : 'blind_left';
+
+  if (state.stance === sameSideBlind) {
+    if (isDoubleTap) {
+      return { stance: 'none', lastTapSide: null, lastTapAt: 0 };
+    }
+    return { stance: sameSideBlind, lastTapSide: side, lastTapAt: nowMs };
+  }
+
+  if (state.stance === oppositeBlind) {
+    return { stance: sameSidePeek, lastTapSide: side, lastTapAt: nowMs };
+  }
+
+  if (isDoubleTap) {
+    return { stance: sameSideBlind, lastTapSide: null, lastTapAt: 0 };
+  }
+
+  if (state.stance === sameSidePeek) {
+    return { stance: 'none', lastTapSide: side, lastTapAt: nowMs };
+  }
+
+  return { stance: sameSidePeek, lastTapSide: side, lastTapAt: nowMs };
 }
 
 

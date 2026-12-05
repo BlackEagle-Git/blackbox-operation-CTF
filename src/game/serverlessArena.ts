@@ -146,9 +146,13 @@ export function createLocalOperativePlayer(params: {
 export function applyLocalSupplyPickup(
   pickup: NetworkPickup,
   player: NetworkPlayer,
-  now = Date.now()
+  now = Date.now(),
+  wwiiiActive = false
 ): { collected: boolean; refillAll: boolean } {
   if (!pickup.active || player.vehicleId !== 'none') {
+    return { collected: false, refillAll: false };
+  }
+  if (wwiiiActive && pickup.type !== 'ammo') {
     return { collected: false, refillAll: false };
   }
 
@@ -168,9 +172,21 @@ export function applyLocalSupplyPickup(
   return { collected: true, refillAll };
 }
 
-export function respawnDueArenaPickups(pickups: NetworkPickup[], now = Date.now()): boolean {
+export function respawnDueArenaPickups(
+  pickups: NetworkPickup[],
+  now = Date.now(),
+  wwiiiActive = false
+): boolean {
   let changed = false;
   for (const p of pickups) {
+    if (wwiiiActive && p.type !== 'ammo') {
+      if (p.active) {
+        p.active = false;
+        p.respawnAt = 0;
+        changed = true;
+      }
+      continue;
+    }
     if (p.type !== 'campfire' && !p.active && p.respawnAt > 0 && now >= p.respawnAt) {
       const occupied = pickups
         .filter((other) => other.id !== p.id && other.type !== 'campfire' && other.active)

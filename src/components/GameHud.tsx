@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowLeft,
   ArrowRight,
@@ -30,13 +31,20 @@ import {
   getCountryWeapons,
   getFpsStatusTone,
   getPingStatusTone,
-  isSniperWeapon,
   type TelemetryTone,
+  isSniperWeapon,
   VEHICLES,
   WEAPONS,
 } from '../game/rules.ts';
 import type { HudLiveSnapshot, TouchInputState } from './GameCanvas.tsx';
-import type { CountryCode, KillFeedItem, NetworkCompanion, NetworkPlayer, WeaponId } from '../game/types.ts';
+import type {
+  CountryCode,
+  KillFeedItem,
+  NetworkCompanion,
+  NetworkPlayer,
+  WeaponId,
+  WwiiiState,
+} from '../game/types.ts';
 
 function getToneTextClass(tone: TelemetryTone): string {
   if (tone === 'good') return 'text-emerald-400';
@@ -85,6 +93,7 @@ interface GameHudProps {
   respawning: boolean;
   respawnRemainingSec: number;
   respawnMessage: string;
+  wwiiiState?: WwiiiState;
 }
 
 export function GameHud({
@@ -105,8 +114,11 @@ export function GameHud({
   respawning,
   respawnRemainingSec,
   respawnMessage,
+  wwiiiState,
 }: GameHudProps) {
   const [tacCursor, setTacCursor] = useState<{ x: number; y: number } | null>(null);
+  const wwiiiActive = Boolean(wwiiiState?.active);
+  const wwiiiLaunching = Boolean(wwiiiState?.launching);
 
   const hpPct = Math.max(0, Math.min(100, Math.round((hud.hp / Math.max(1, hud.maxHp)) * 100)));
   const countryWeapons = getCountryWeapons(hud.country);
@@ -121,12 +133,67 @@ export function GameHud({
 
   return (
     <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-3 md:p-5">
+      {/* WWIII Orange-Red Radiation Perimeter Vignette */}
+      {wwiiiActive && (
+        <div
+          data-testid="wwiii-radiation-vignette"
+          className="fixed inset-0 pointer-events-none"
+          style={{ boxShadow: 'inset 0 0 120px rgba(234, 88, 12, 0.34)' }}
+        />
+      )}
+
       {/* Critical Low HP vignette */}
       {hpPct <= 30 && !respawning && (
         <div
           className="fixed inset-0 pointer-events-none"
           style={{ boxShadow: 'inset 0 0 110px rgba(239, 68, 68, 0.55)' }}
         />
+      )}
+
+      {/* Incoming ICBM Nuclear Missile Warning */}
+      {wwiiiLaunching && (
+        <div
+          data-testid="wwiii-launch-alert"
+          className="fixed top-12 left-1/2 -translate-x-1/2 z-30 pointer-events-none bg-rose-950/95 border-2 border-amber-400 px-5 py-1.5 rounded shadow-xl flex items-center gap-2.5 text-xs sm:text-sm font-display font-bold text-amber-300 tracking-wider animate-pulse whitespace-nowrap"
+        >
+          <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+          <span>RS-24 NUCLEAR ICBM INBOUND — BRACE FOR DETONATION</span>
+        </div>
+      )}
+
+      {/* USA & Russia Exclusive Weapon-Mounted Corner Camera Square (Blind-Fire PiP) */}
+      {hud.weaponCamActive && !respawning && (
+        <div
+          data-testid="weapon-corner-cam"
+          className="fixed right-4 top-20 sm:top-24 z-20 pointer-events-none flex flex-col items-end gap-1"
+        >
+          <div className="bg-[#090f18]/90 border border-emerald-400/60 px-2 py-0.5 rounded-t flex items-center gap-2 text-[10px] font-mono-tabular text-emerald-300">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+            <span className="font-bold">
+              {hud.country === 'russia' ? 'RU' : 'US'} RAIL-CAM ·{' '}
+              {hud.peekMode === 'blind_left' ? 'LEFT CORNER' : 'RIGHT CORNER'}
+            </span>
+          </div>
+          <div
+            id="weapon-corner-cam-feed"
+            data-testid="weapon-corner-cam-feed"
+            className="relative w-36 h-36 sm:w-[188px] sm:h-[188px] border-2 border-emerald-400/80 shadow-[0_0_24px_rgba(16,185,129,0.22)] bg-transparent"
+          >
+            {/* Corner brackets & tactical bore-sight reticle over live WebGL PiP feed */}
+            <svg viewBox="0 0 100 100" className="w-full h-full">
+              <path d="M4 16 V4 H16 M84 4 H96 V16 M4 84 V96 H16 M84 96 H96 V84" fill="none" stroke="#34d399" strokeWidth="2.2" />
+              <circle cx="50" cy="50" r="10" fill="none" stroke="rgba(52, 211, 153, 0.65)" strokeWidth="1" strokeDasharray="3 2" />
+              <line x1="50" y1="35" x2="50" y2="45" stroke="#34d399" strokeWidth="1.2" />
+              <line x1="50" y1="55" x2="50" y2="65" stroke="#34d399" strokeWidth="1.2" />
+              <line x1="35" y1="50" x2="45" y2="50" stroke="#34d399" strokeWidth="1.2" />
+              <line x1="55" y1="50" x2="65" y2="50" stroke="#34d399" strokeWidth="1.2" />
+              <circle cx="50" cy="50" r="1.4" fill="#ef4444" />
+            </svg>
+            <span className="absolute bottom-1 right-1.5 bg-black/75 px-1 rounded text-[9px] font-mono-tabular text-emerald-300">
+              {hud.peekMode === 'blind_left' ? '[QQ / AA] EXIT' : '[EE] EXIT'}
+            </span>
+          </div>
+        </div>
       )}
 
       {/* USA UAV Support & Russia Orbital Satellite Live Overhead Strike Interface */}
@@ -164,11 +231,15 @@ export function GameHud({
                 <div className="font-display text-xs sm:text-sm font-bold tracking-wider text-white">
                   {hud.tacMode === 'usa_uav'
                     ? 'USA UAV LOCAL RECON — CLICK TARGET FOR F-35 AIRSTRIKE'
+                    : hud.tacMode === 'admin_nuke_sat'
+                    ? 'ADMIN NUCLEAR COMMAND — CLICK TARGET TO LAUNCH RS-24 ICBM'
                     : 'RUSSIA ORBITAL SATELLITE — CLICK MAP TARGET FOR KALIBR CRUISE MISSILE'}
                 </div>
                 <div className="text-[11px] font-mono-tabular text-slate-300">
                   {hud.tacMode === 'usa_uav'
                     ? `CENTERED AT (${hud.x}, ${hud.z}) · 58m STRIKE ZONE · AUTOMATIC F-35 FLYBY`
+                    : hud.tacMode === 'admin_nuke_sat'
+                    ? 'FULL 280m × 280m SATELLITE TARGETING · 3RD-PERSON ICBM CHASE · WWIII FALLOUT'
                     : 'FULL 280m × 280m SATELLITE COVERAGE · PRECISION CRUISE MISSILE WARHEAD'}
                 </div>
               </div>
@@ -202,14 +273,14 @@ export function GameHud({
                 <div className="w-px h-full bg-rose-400/20" />
                 <div className="h-px w-full bg-rose-400/20 absolute" />
                 <span className="absolute -bottom-6 text-[10px] font-mono-tabular text-rose-300 bg-black/75 px-2 py-0.5 rounded">
-                  ORBITAL SAT-CAM · ZOOM {hud.satZoom.toFixed(1)}x · CENTER ({hud.satX}, {hud.satZ})
+                  {hud.tacMode === 'admin_nuke_sat' ? 'NUCLEAR SAT-CAM' : 'ORBITAL SAT-CAM'} · ZOOM {hud.satZoom.toFixed(1)}x · CENTER ({hud.satX}, {hud.satZ})
                 </span>
               </div>
             )}
           </div>
 
-          {/* Russia Orbital Satellite Zoom & 4-Way Pan Console */}
-          {hud.tacMode === 'russia_sat' && (
+          {/* Russia & Admin Nuclear Orbital Satellite Zoom & 4-Way Pan Console */}
+          {(hud.tacMode === 'russia_sat' || hud.tacMode === 'admin_nuke_sat') && (
             <div
               data-testid="sat-optics-panel"
               onClick={(e) => e.stopPropagation()}
@@ -383,13 +454,19 @@ export function GameHud({
                 className={`w-9 h-9 ${hud.tacMode === 'usa_uav' ? 'text-sky-300' : 'text-rose-400'}`}
               />
               <span className="mt-1 bg-black/85 border border-white/20 px-1.5 py-0.5 rounded text-[9px] font-mono-tabular text-amber-300 whitespace-nowrap">
-                {hud.tacMode === 'usa_uav' ? 'CLICK: CALL F-35' : 'CLICK: LAUNCH CRUISE MISSILE'}
+                {hud.tacMode === 'usa_uav'
+                  ? 'CLICK: CALL F-35'
+                  : hud.tacMode === 'admin_nuke_sat'
+                  ? 'CLICK: LAUNCH NUCLEAR ICBM'
+                  : 'CLICK: LAUNCH CRUISE MISSILE'}
               </span>
             </div>
           )}
 
           <div className="self-center bg-[#090f18]/90 border border-white/15 px-4 py-1.5 rounded text-[11px] font-mono-tabular text-slate-300">
-            {hud.tacMode === 'russia_sat'
+            {hud.tacMode === 'admin_nuke_sat'
+              ? '[WASD / Arrows] Move · [Wheel / +/-] Zoom · [Click] Launch RS-24 Nuclear ICBM · [RMB / ESC] Abort'
+              : hud.tacMode === 'russia_sat'
               ? '[WASD / Arrows] Move · [Wheel / +/-] Zoom · [Click] Launch Cruise Missile · [RMB / ESC] Abort'
               : 'Click anywhere on the live aerial feed to designate impact coordinates · [RMB / ESC] Abort'}
           </div>
@@ -643,9 +720,16 @@ export function GameHud({
           <div className="space-y-2">
             <div className="cryzen-hud-box px-2 py-1 sm:px-3 sm:py-1.5 rounded flex items-center gap-2 sm:gap-3">
               <div>
-                <div className="text-[9px] sm:text-[10px] uppercase tracking-wider text-slate-400">Cards</div>
-                <div className="font-mono-tabular text-sm sm:text-lg font-bold text-amber-400 leading-tight whitespace-nowrap">
-                  {cardsCollected.length} / 20
+                <div className="text-[9px] sm:text-[10px] uppercase tracking-wider text-slate-400">
+                  {wwiiiActive ? 'Mission' : 'Cards'}
+                </div>
+                <div
+                  data-testid="hud-mission-status"
+                  className={`font-mono-tabular text-sm sm:text-lg font-bold leading-tight whitespace-nowrap ${
+                    wwiiiActive ? 'text-rose-400' : 'text-amber-400'
+                  }`}
+                >
+                  {wwiiiActive ? 'DISMISSED' : `${cardsCollected.length} / 20`}
                 </div>
               </div>
               <div className="h-6 sm:h-7 w-px bg-white/12" />
@@ -656,6 +740,16 @@ export function GameHud({
                 </div>
               </div>
             </div>
+
+            {wwiiiActive && (
+              <div
+                data-testid="wwiii-radiation-banner"
+                className="cryzen-hud-box px-2.5 py-1 rounded border-orange-500/70 bg-orange-950/85 flex items-center gap-2 text-[10px] sm:text-[11px] font-mono-tabular text-orange-200"
+              >
+                <AlertTriangle className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+                <span>WWIII RADIATION · -1 SCORE/S · AMMO ONLY · NO RESPAWN</span>
+              </div>
+            )}
 
             {(hud.companionActive || hud.dogActive) && !respawning && (
               <div
@@ -781,23 +875,27 @@ export function GameHud({
             className="mt-6 max-w-md text-center bg-black/90 border border-rose-500/70 px-5 py-3 rounded shadow-xl space-y-1"
           >
             <div className="text-base font-display font-bold text-rose-400 tracking-wider">
-              KIA · RESPAWNING IN {Math.max(1, respawnRemainingSec)}s
+              {wwiiiActive || respawnRemainingSec <= 0
+                ? 'KIA · WWIII FALLOUT — NO RESPAWN'
+                : `KIA · RESPAWNING IN ${Math.max(1, respawnRemainingSec)}s`}
             </div>
-            {respawnMessage && (
+            {(wwiiiActive || respawnMessage) && (
               <div className="text-xs font-medium text-amber-300">
-                {respawnMessage}
+                {wwiiiActive
+                  ? 'Nuclear radiation eliminated respawn. Match ends once remaining corner survivors perish.'
+                  : respawnMessage}
               </div>
             )}
           </div>
         )}
 
-        {!respawning && hud.tacMode === 'none' && !hud.fpvActive && hud.nearbyBlackbox && (
+        {!wwiiiActive && !respawning && hud.tacMode === 'none' && !hud.fpvActive && hud.nearbyBlackbox && (
           <div className="mt-8 bg-[#0d1117]/95 border border-amber-500/70 px-3.5 py-1.5 rounded text-xs font-semibold text-amber-300">
             Press [E] to Inspect {hud.nearbyBlackbox.codeName}
           </div>
         )}
 
-        {!respawning && hud.tacMode === 'none' && !hud.fpvActive && hud.nearWhitebox && (
+        {!wwiiiActive && !respawning && hud.tacMode === 'none' && !hud.fpvActive && hud.nearWhitebox && (
           <div className="mt-8 bg-[#0d1117]/95 border border-white/70 px-3.5 py-1.5 rounded text-xs font-semibold text-white">
             Press [E] to Open Whitebox Laptop in EEDIS Lab ({cardsCollected.length}/20 Cards)
           </div>
@@ -917,9 +1015,9 @@ export function GameHud({
 
         <div className="flex items-end justify-between gap-2 sm:gap-4">
           {/* Bottom-Left: HP Bar, Stamina & Stealth/Flashlight Gear Status */}
-          <div className="cryzen-hud-box p-2.5 sm:p-3 rounded w-44 sm:w-56 md:w-64 space-y-1.5 sm:space-y-2">
-            <div className="flex items-baseline justify-between">
-              <span className="text-[10px] sm:text-[11px] uppercase tracking-wider text-slate-400 truncate pr-1">
+          <div className="cryzen-hud-box p-2.5 sm:p-3 rounded w-52 sm:w-64 md:w-72 space-y-1.5 sm:space-y-2">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-[10px] sm:text-[11px] uppercase tracking-wider text-slate-300 truncate">
                 {hud.vehicleId !== 'none' ? vehicleSpec.name : 'Vitality'}
               </span>
               <span className="font-mono-tabular text-base sm:text-xl font-bold text-white whitespace-nowrap">
@@ -963,6 +1061,24 @@ export function GameHud({
                       {hud.crouched ? 'CROUCH [C]' : hud.isStealthed ? 'STEALTH' : 'EXPOSED'}
                     </span>
                   </span>
+                  {hud.peekMode !== 'none' && (
+                    <span
+                      data-testid="peek-stance-badge"
+                      className={
+                        hud.peekMode === 'blind_left' || hud.peekMode === 'blind_right'
+                          ? 'text-emerald-300 font-bold'
+                          : 'text-sky-300 font-bold'
+                      }
+                    >
+                      {hud.peekMode === 'peek_left'
+                        ? 'PEEK L'
+                        : hud.peekMode === 'peek_right'
+                        ? 'PEEK R'
+                        : hud.peekMode === 'blind_left'
+                        ? 'BLIND L [QQ]'
+                        : 'BLIND R [EE]'}
+                    </span>
+                  )}
                   <span className="flex items-center gap-1">
                     <Flashlight className={`w-3 h-3 ${hud.flashlightOn ? 'text-amber-300' : 'text-slate-500'}`} />
                     <span>[F]</span>
@@ -1075,12 +1191,20 @@ export function GameHud({
                       [RMB / G] {vehicleSpec.secondaryWeaponName}
                     </div>
                     <div className="flex items-center justify-end gap-2 font-mono-tabular text-sm font-bold text-white">
-                      {hud.missileAmmo < hud.missileMax && (
-                        <span className="text-[10px] text-slate-400">{hud.missileReloadPct}%</span>
+                      {hud.vehicleId === 'nuclear_truck' ? (
+                        <span className={wwiiiActive || wwiiiLaunching || hud.missileAmmo <= 0 ? 'text-rose-400' : 'text-amber-300'}>
+                          {wwiiiLaunching ? 'IN FLIGHT' : wwiiiActive || hud.missileAmmo <= 0 ? 'DETONATED' : '1 ARMED [SAT]'}
+                        </span>
+                      ) : (
+                        <>
+                          {hud.missileAmmo < hud.missileMax && (
+                            <span className="text-[10px] text-slate-400">{hud.missileReloadPct}%</span>
+                          )}
+                          <span className="text-sky-300">
+                            {hud.missileAmmo} / {hud.missileMax}
+                          </span>
+                        </>
                       )}
-                      <span className="text-sky-300">
-                        {hud.missileAmmo} / {hud.missileMax}
-                      </span>
                     </div>
                   </div>
                 )}

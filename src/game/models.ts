@@ -1,8 +1,9 @@
 import * as THREE from 'three';
-import { SKINS } from './rules.ts';
-import type { CountryCode, Gender, VehicleId, WeaponId } from './types.ts';
+import { getPeekStanceSide, isBlindFireStance, SKINS } from './rules.ts';
+import type { CountryCode, Gender, PeekStance, VehicleId, WeaponId } from './types.ts';
 import {
   createAircraftLiveryTexture,
+  createApocalypticSkyDomeTexture,
   createBarkTexture,
   createCamoTexture,
   createContactShadowTexture,
@@ -129,11 +130,13 @@ export function createOperativeMesh(gender: Gender, country: CountryCode): THREE
   leftArm.name = 'armL';
   leftArm.position.set(-shoulderW * 0.54, 1.14, -0.06);
   leftArm.rotation.x = -0.35;
+  leftArm.userData.restX = -shoulderW * 0.54;
 
   const rightArm = new THREE.Mesh(armGeo, uniformMat);
   rightArm.name = 'armR';
   rightArm.position.set(shoulderW * 0.54, 1.14, -0.14);
   rightArm.rotation.x = -0.75;
+  rightArm.userData.restX = shoulderW * 0.54;
 
   const flagTex = getCountryFlagTexture(country);
   const flagPatch = new THREE.Mesh(
@@ -147,18 +150,22 @@ export function createOperativeMesh(gender: Gender, country: CountryCode): THREE
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.17, 16, 14), skinMat);
   head.position.y = 1.62;
   head.castShadow = true;
+  head.userData.hitZone = 'head';
 
   const helmet = new THREE.Mesh(
     new THREE.SphereGeometry(0.198, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.6),
     vestMat
   );
   helmet.position.y = 1.65;
+  helmet.userData.hitZone = 'head';
 
   const nvgMount = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.07, 0.06), bootMat);
   nvgMount.position.set(0, 1.72, -0.19);
+  nvgMount.userData.hitZone = 'head';
 
   const visor = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.078, 0.08), visorMat);
   visor.position.set(0, 1.63, -0.15);
+  visor.userData.hitZone = 'head';
 
   group.add(
     torso,
@@ -225,18 +232,77 @@ export function createOperativeMesh(gender: Gender, country: CountryCode): THREE
   muzzle.name = 'muzzle';
   muzzle.position.set(0.18, 1.15, -1.14);
 
-  group.add(rifleBody, rifleBarrel, rifleMag, rifleScope, muzzle, getShadowDisc(0.62));
+  const rifleRig = new THREE.Group();
+  rifleRig.name = 'rifleRig';
+  rifleRig.add(rifleBody, rifleBarrel, rifleMag, rifleScope, muzzle);
+
+  group.add(rifleRig, getShadowDisc(0.62));
   return group;
 }
 
-export function animateOperativeWalk(group: THREE.Group, walkPhase: number, moving: boolean): void {
+export function animateOperativeWalk(
+  group: THREE.Group,
+  walkPhase: number,
+  moving: boolean,
+  peekMode: PeekStance = 'none'
+): void {
   const legL = group.getObjectByName('legL');
   const legR = group.getObjectByName('legR');
   const armL = group.getObjectByName('armL');
+  const armR = group.getObjectByName('armR');
+  const rifleRig = group.getObjectByName('rifleRig');
+
   const swing = moving ? Math.sin(walkPhase) * 0.58 : 0;
   if (legL) legL.rotation.x += (swing - legL.rotation.x) * 0.28;
   if (legR) legR.rotation.x += (-swing - legR.rotation.x) * 0.28;
-  if (armL) armL.rotation.x += (-0.35 - swing * 0.38 - armL.rotation.x) * 0.25;
+
+  const side = getPeekStanceSide(peekMode);
+  const isBlind = isBlindFireStance(peekMode);
+  const restArmLX = typeof armL?.userData?.restX === 'number' ? armL.userData.restX : -0.32;
+  const restArmRX = typeof armR?.userData?.restX === 'number' ? armR.userData.restX : 0.32;
+
+  if (isBlind && side !== 0) {
+    // Blind-fire around corner: torso stays tucked behind cover while arms & rifle reach laterally out
+    if (armL) {
+      const targetLX = side * 0.42 + (side < 0 ? -0.06 : 0.14);
+      armL.position.x += (targetLX - armL.position.x) * 0.28;
+      armL.position.z += (-0.28 - armL.position.z) * 0.28;
+      armL.rotation.x += (-0.98 - armL.rotation.x) * 0.28;
+      armL.rotation.z += (-side * 0.85 - armL.rotation.z) * 0.28;
+    }
+    if (armR) {
+      const targetRX = side * 0.48 + (side < 0 ? 0.08 : 0.14);
+      armR.position.x += (targetRX - armR.position.x) * 0.28;
+      armR.position.z += (-0.34 - armR.position.z) * 0.28;
+      armR.rotation.x += (-1.04 - armR.rotation.x) * 0.28;
+      armR.rotation.z += (-side * 0.92 - armR.rotation.z) * 0.28;
+    }
+    if (rifleRig) {
+      rifleRig.position.x += (side * 0.58 - rifleRig.position.x) * 0.28;
+      rifleRig.position.y += (0.04 - rifleRig.position.y) * 0.28;
+      rifleRig.position.z += (-0.2 - rifleRig.position.z) * 0.28;
+      rifleRig.rotation.z += (-side * 0.36 - rifleRig.rotation.z) * 0.28;
+    }
+  } else {
+    if (armL) {
+      armL.position.x += (restArmLX - armL.position.x) * 0.25;
+      armL.position.z += (-0.06 - armL.position.z) * 0.25;
+      armL.rotation.x += (-0.35 - swing * 0.38 - armL.rotation.x) * 0.25;
+      armL.rotation.z += (0 - armL.rotation.z) * 0.25;
+    }
+    if (armR) {
+      armR.position.x += (restArmRX - armR.position.x) * 0.25;
+      armR.position.z += (-0.14 - armR.position.z) * 0.25;
+      armR.rotation.x += (-0.75 - armR.rotation.x) * 0.25;
+      armR.rotation.z += (0 - armR.rotation.z) * 0.25;
+    }
+    if (rifleRig) {
+      rifleRig.position.x += (0 - rifleRig.position.x) * 0.25;
+      rifleRig.position.y += (0 - rifleRig.position.y) * 0.25;
+      rifleRig.position.z += (0 - rifleRig.position.z) * 0.25;
+      rifleRig.rotation.z += (0 - rifleRig.rotation.z) * 0.25;
+    }
+  }
 }
 
 export function createNameplateSprite(
@@ -1779,6 +1845,272 @@ export function createVehicleMesh(vehicleId: VehicleId): THREE.Group {
   }
 
   // =========================================================================
+  // 5b. T-90 PANZER MAIN BATTLE TANK (Composite Russian hull, Kontakt-5 ERA,
+  //     twin track skirts, 12 roadwheels, rotating turret, 125mm smoothbore cannon,
+  //     Shtora-1 red IR dazzler eyes, roof 12.7mm Kord HMG & external fuel drums)
+  // =========================================================================
+  if (vehicleId === 't90') {
+    const armorGreen = new THREE.MeshPhysicalMaterial({
+      color: 0x3b4a33,
+      roughness: 0.62,
+      metalness: 0.36,
+      clearcoat: 0.16,
+    });
+    const darkArmor = new THREE.MeshStandardMaterial({
+      color: 0x262f23,
+      roughness: 0.56,
+      metalness: 0.48,
+    });
+    const trackRubber = new THREE.MeshStandardMaterial({
+      color: 0x15181c,
+      roughness: 0.88,
+      metalness: 0.18,
+    });
+    const shtoraRed = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+    const headlightMat = new THREE.MeshBasicMaterial({ color: 0xfef3c7 });
+
+    // Lower armored hull tub
+    const hull = new THREE.Mesh(new THREE.BoxGeometry(2.55, 0.82, 5.45), armorGreen);
+    hull.position.set(0, 0.72, 0.05);
+    hull.castShadow = true;
+
+    // Sloped front glacis plate + Kontakt-5 ERA bricks
+    const glacis = new THREE.Mesh(new THREE.BoxGeometry(2.45, 0.24, 1.55), armorGreen);
+    glacis.position.set(0, 0.92, -2.35);
+    glacis.rotation.x = 0.42;
+    glacis.castShadow = true;
+    for (let row = 0; row < 2; row++) {
+      for (let col = -3; col <= 3; col++) {
+        const era = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.14, 0.42), darkArmor);
+        era.position.set(col * 0.33, 0.96 - row * 0.18, -2.15 - row * 0.48);
+        era.rotation.x = 0.42;
+        g.add(era);
+      }
+    }
+
+    // Track sponsons, armored rubber side skirts & 12 steel roadwheels
+    const roadWheelGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.36, 14);
+    roadWheelGeo.rotateZ(Math.PI / 2);
+    const hubGeo = new THREE.CylinderGeometry(0.14, 0.14, 0.39, 10);
+    hubGeo.rotateZ(Math.PI / 2);
+    for (const sx of [-1.36, 1.36]) {
+      const trackBelt = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.74, 5.75), trackRubber);
+      trackBelt.position.set(sx, 0.42, 0.05);
+      trackBelt.castShadow = true;
+      const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.56, 5.55), darkArmor);
+      skirt.position.set(sx + (sx < 0 ? -0.25 : 0.25), 0.78, 0.05);
+      g.add(trackBelt, skirt);
+
+      for (let wi = 0; wi < 6; wi++) {
+        const wGroup = new THREE.Group();
+        wGroup.name = `wheel${(sx < 0 ? 0 : 6) + wi}`;
+        wGroup.position.set(sx, 0.36, -2.1 + wi * 0.84);
+        wGroup.add(new THREE.Mesh(roadWheelGeo, gunmetal), new THREE.Mesh(hubGeo, armorGreen));
+        g.add(wGroup);
+      }
+    }
+
+    // Rear external fuel drums + engine deck grille
+    for (const sx of [-0.62, 0.62]) {
+      const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.95, 12), darkArmor);
+      drum.rotation.z = Math.PI / 2;
+      drum.position.set(sx, 0.96, 2.86);
+      g.add(drum);
+    }
+    for (const hx of [-0.95, 0.95]) {
+      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.14, 0.1), headlightMat);
+      lamp.position.set(hx, 1.06, -2.72);
+      g.add(lamp);
+    }
+
+    // Rotating Armored Turret Pivot (tracks aim yaw)
+    const turretPivot = new THREE.Group();
+    turretPivot.name = 'turretPivot';
+    turretPivot.position.set(0, 1.32, -0.15);
+
+    const turretCore = new THREE.Mesh(new THREE.CylinderGeometry(1.18, 1.42, 0.68, 8), armorGreen);
+    turretCore.castShadow = true;
+    // Arrowhead Kontakt-5 turret cheeks
+    for (const sx of [-0.72, 0.72]) {
+      const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.56, 0.96), darkArmor);
+      cheek.position.set(sx, 0.02, -0.95);
+      cheek.rotation.y = sx > 0 ? -0.45 : 0.45;
+      turretPivot.add(cheek);
+
+      // Signature T-90 Shtora-1 red IR electro-optical jammer eyes
+      const dazzler = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.2, 0.2), shtoraRed);
+      dazzler.position.set(sx * 0.78, 0.08, -1.42);
+      turretPivot.add(dazzler);
+    }
+
+    // 125mm 2A46M-5 Smoothbore Main Gun + Thermal Sleeve + Bore Evacuator
+    const barrelPivot = new THREE.Group();
+    barrelPivot.name = 'barrelPivot';
+    barrelPivot.position.set(0, 0.04, -1.15);
+    const mantlet = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.34, 0.48), darkArmor);
+    const cannonTube = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.098, 4.4, 14), armorGreen);
+    cannonTube.rotation.x = Math.PI / 2;
+    cannonTube.position.set(0, 0, -2.25);
+    cannonTube.castShadow = true;
+    const evacuator = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.56, 14), darkArmor);
+    evacuator.rotation.x = Math.PI / 2;
+    evacuator.position.set(0, 0, -2.45);
+    const muzzleTip = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.09, 0.24, 12), gunmetal);
+    muzzleTip.rotation.x = Math.PI / 2;
+    muzzleTip.position.set(0, 0, -4.45);
+
+    const muzzle = new THREE.Object3D();
+    muzzle.name = 'muzzle';
+    muzzle.position.set(0.32, 0.05, -0.45);
+
+    const missileMuzzle = new THREE.Object3D();
+    missileMuzzle.name = 'missileMuzzle';
+    missileMuzzle.position.set(0, 0, -4.65);
+
+    barrelPivot.add(mantlet, cannonTube, evacuator, muzzleTip, muzzle, missileMuzzle);
+
+    // Commander Cupola + Roof 12.7mm Kord HMG
+    const cupola = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.4, 0.28, 12), darkArmor);
+    cupola.position.set(0.45, 0.46, 0.25);
+    const kordBody = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.72), gunmetal);
+    kordBody.position.set(0.45, 0.74, -0.02);
+    const kordBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.026, 0.85, 8), gunmetal);
+    kordBarrel.rotation.x = Math.PI / 2;
+    kordBarrel.position.set(0.45, 0.74, -0.75);
+
+    turretPivot.add(turretCore, barrelPivot, cupola, kordBody, kordBarrel);
+    g.add(turretPivot, getShadowDisc(3.8));
+    return g;
+  }
+
+  // =========================================================================
+  // 5c. RUSSIAN NUCLEAR WEAPON HANDLER (MZKT-79221 8x8 TEL Launcher Truck
+  //     carrying RS-24 Topol-M Strategic Nuclear ICBM inside hydraulic cradle)
+  // =========================================================================
+  if (vehicleId === 'nuclear_truck') {
+    const telGreen = new THREE.MeshPhysicalMaterial({
+      color: 0x354531,
+      roughness: 0.64,
+      metalness: 0.3,
+      clearcoat: 0.14,
+    });
+    const chassisSteel = new THREE.MeshStandardMaterial({
+      color: 0x1c2128,
+      roughness: 0.52,
+      metalness: 0.7,
+    });
+    const tireMat = new THREE.MeshStandardMaterial({
+      color: 0x121417,
+      roughness: 0.9,
+      metalness: 0.1,
+    });
+    const icbmWhite = new THREE.MeshPhysicalMaterial({
+      color: 0xe2e8f0,
+      roughness: 0.34,
+      metalness: 0.32,
+      clearcoat: 0.35,
+    });
+    const redHazard = new THREE.MeshBasicMaterial({ color: 0xdc2626 });
+    const amberBeacon = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+
+    // Heavy 9.2m 8x8 TEL Frame Chassis
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(2.55, 0.58, 9.2), chassisSteel);
+    frame.position.set(0, 1.02, 0.1);
+    frame.castShadow = true;
+
+    const frontBumper = new THREE.Mesh(new THREE.BoxGeometry(2.78, 0.48, 0.45), chassisSteel);
+    frontBumper.position.set(0, 0.98, -4.65);
+
+    // Split Twin Forward Armored Driver/Commander Cabs flanking front engine bay
+    for (const sx of [-0.9, 0.9]) {
+      const cab = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.55, 2.35), telGreen);
+      cab.position.set(sx, 2.02, -3.35);
+      cab.castShadow = true;
+      const glass = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.62, 0.12), heliGlassMat);
+      glass.position.set(sx, 2.25, -4.52);
+      g.add(cab, glass);
+    }
+    const centerHood = new THREE.Mesh(new THREE.BoxGeometry(0.84, 1.15, 2.2), telGreen);
+    centerHood.position.set(0, 1.82, -3.3);
+    const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 0.18, 10), amberBeacon);
+    beacon.position.set(-0.9, 2.88, -3.65);
+
+    // Heavy Rear Engine Cooling Compartment + 4 Hydraulic Outrigger Jacks
+    const engineDeck = new THREE.Mesh(new THREE.BoxGeometry(2.65, 1.15, 2.45), telGreen);
+    engineDeck.position.set(0, 1.84, 3.25);
+    engineDeck.castShadow = true;
+    for (const jz of [-1.2, 4.1]) {
+      for (const sx of [-1.36, 1.36]) {
+        const jack = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 1.05, 8), chassisSteel);
+        jack.position.set(sx, 0.65, jz);
+        g.add(jack);
+      }
+    }
+
+    // 8 Giant Off-Road Tires (Front 4 steerable in steerFL / steerFR!)
+    const bigTireGeo = new THREE.CylinderGeometry(0.68, 0.68, 0.5, 16);
+    bigTireGeo.rotateZ(Math.PI / 2);
+    const bigHubGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.54, 12);
+    bigHubGeo.rotateZ(Math.PI / 2);
+    const axleZ = [-3.35, -1.35, 1.55, 3.45];
+    axleZ.forEach((az, axIdx) => {
+      for (const sx of [-1.32, 1.32]) {
+        const wGroup = new THREE.Group();
+        wGroup.name = `wheel${axIdx * 2 + (sx < 0 ? 0 : 1)}`;
+        wGroup.add(new THREE.Mesh(bigTireGeo, tireMat), new THREE.Mesh(bigHubGeo, telGreen));
+        if (axIdx === 0) {
+          const steerPivot = new THREE.Group();
+          steerPivot.name = sx < 0 ? 'steerFL' : 'steerFR';
+          steerPivot.position.set(sx, 0.68, az);
+          steerPivot.add(wGroup);
+          g.add(steerPivot);
+        } else {
+          wGroup.position.set(sx, 0.68, az);
+          g.add(wGroup);
+        }
+      }
+    });
+
+    // Dorsal Hydraulic Missile Cradle carrying massive Nuclear ICBM
+    const cradle = new THREE.Group();
+    cradle.name = 'missileCradle';
+    cradle.position.set(0, 2.15, 3.7);
+
+    const launcherTube = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.66, 6.2, 16), telGreen);
+    launcherTube.rotation.x = Math.PI / 2;
+    launcherTube.position.set(0, 0.25, -3.2);
+    launcherTube.castShadow = true;
+
+    const icbmBody = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.48, 2.2, 16), icbmWhite);
+    icbmBody.rotation.x = Math.PI / 2;
+    icbmBody.position.set(0, 0.25, -6.95);
+    icbmBody.name = 'icbmWarheadVisual';
+
+    const hazardBand = new THREE.Mesh(new THREE.CylinderGeometry(0.47, 0.47, 0.24, 16), redHazard);
+    hazardBand.rotation.x = Math.PI / 2;
+    hazardBand.position.set(0, 0.25, -7.45);
+    hazardBand.name = 'icbmHazardBand';
+
+    const icbmNose = new THREE.Mesh(new THREE.ConeGeometry(0.46, 1.55, 16), chassisSteel);
+    icbmNose.rotation.x = -Math.PI / 2;
+    icbmNose.position.set(0, 0.25, -8.82);
+    icbmNose.name = 'icbmNoseVisual';
+
+    cradle.add(launcherTube, icbmBody, hazardBand, icbmNose);
+
+    const muzzle = new THREE.Object3D();
+    muzzle.name = 'muzzle';
+    muzzle.position.set(0.9, 2.95, -3.4);
+
+    const missileMuzzle = new THREE.Object3D();
+    missileMuzzle.name = 'missileMuzzle';
+    missileMuzzle.position.set(0, 3.4, -3.8);
+
+    g.add(frame, frontBumper, centerHood, beacon, engineDeck, cradle, muzzle, missileMuzzle, getShadowDisc(5.6));
+    return g;
+  }
+
+  // =========================================================================
   // 6. KAMIKAZE RC BOT (Rugged 4x4 Tactical UGV with steerable front wheels)
   // =========================================================================
   const chassis = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.22, 1.32), oliveMat);
@@ -2102,6 +2434,257 @@ export function createCruiseMissileMesh(): THREE.Group {
 
   g.add(body, nose, stripe, wing, finV, finH, exhaust);
   return g;
+}
+
+export function createNuclearMissileMesh(): THREE.Group {
+  const g = new THREE.Group();
+  const bodyMat = new THREE.MeshPhysicalMaterial({
+    color: 0xe2e8f0,
+    roughness: 0.28,
+    metalness: 0.45,
+    clearcoat: 0.4,
+  });
+  const warheadMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.35, metalness: 0.72 });
+  const redBandMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.35 });
+  const glowMat = new THREE.MeshBasicMaterial({ color: 0xfb923c });
+  const coreGlowMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.46, 5.2, 16), bodyMat);
+  body.rotation.x = Math.PI / 2;
+  const band1 = new THREE.Mesh(new THREE.CylinderGeometry(0.43, 0.43, 0.38, 16), redBandMat);
+  band1.rotation.x = Math.PI / 2;
+  band1.position.z = 1.6;
+  const band2 = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.28, 16), redBandMat);
+  band2.rotation.x = Math.PI / 2;
+  band2.position.z = -1.4;
+
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.42, 1.85, 16), warheadMat);
+  nose.rotation.x = Math.PI / 2;
+  nose.position.z = 3.52;
+
+  const finV = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.55, 0.82), warheadMat);
+  finV.position.z = -2.15;
+  const finH = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.08, 0.82), warheadMat);
+  finH.position.z = -2.15;
+
+  const outerPlume = new THREE.Mesh(new THREE.ConeGeometry(0.55, 3.6, 12), glowMat);
+  outerPlume.rotation.x = -Math.PI / 2;
+  outerPlume.position.z = -4.35;
+  const innerPlume = new THREE.Mesh(new THREE.ConeGeometry(0.28, 2.4, 10), coreGlowMat);
+  innerPlume.rotation.x = -Math.PI / 2;
+  innerPlume.position.z = -3.75;
+
+  g.add(body, band1, band2, nose, finV, finH, outerPlume, innerPlume);
+  return g;
+}
+
+export interface MushroomCloudRig {
+  group: THREE.Group;
+  flashSphere: THREE.Mesh;
+  fireball: THREE.Mesh;
+  stem: THREE.Mesh;
+  capDome: THREE.Mesh;
+  capTorus: THREE.Mesh;
+  shockRing: THREE.Mesh;
+  flashLight: THREE.PointLight;
+  active: boolean;
+  startedAt: number;
+}
+
+export function createMushroomCloudRig(): MushroomCloudRig {
+  const group = new THREE.Group();
+  group.visible = false;
+
+  const flashMat = new THREE.MeshBasicMaterial({
+    color: 0xfff7ed,
+    transparent: true,
+    opacity: 0.95,
+    depthWrite: false,
+  });
+  const fireballMat = new THREE.MeshBasicMaterial({
+    color: 0xf97316,
+    transparent: true,
+    opacity: 0.92,
+    depthWrite: false,
+  });
+  const stemMat = new THREE.MeshBasicMaterial({
+    color: 0x9a3412,
+    transparent: true,
+    opacity: 0.84,
+    depthWrite: false,
+  });
+  const capMat = new THREE.MeshBasicMaterial({
+    color: 0xea580c,
+    transparent: true,
+    opacity: 0.88,
+    depthWrite: false,
+  });
+  const torusMat = new THREE.MeshBasicMaterial({
+    color: 0xfbbf24,
+    transparent: true,
+    opacity: 0.82,
+    depthWrite: false,
+  });
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: 0xfdba74,
+    transparent: true,
+    opacity: 0.78,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+
+  const flashSphere = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 16), flashMat);
+  const fireball = new THREE.Mesh(new THREE.SphereGeometry(1, 22, 16), fireballMat);
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 1.15, 1, 16, 1, false), stemMat);
+  const capDome = new THREE.Mesh(new THREE.SphereGeometry(1, 22, 16), capMat);
+  const capTorus = new THREE.Mesh(new THREE.TorusGeometry(1, 0.42, 12, 24), torusMat);
+  capTorus.rotation.x = Math.PI / 2;
+
+  const shockRing = new THREE.Mesh(new THREE.RingGeometry(0.84, 1.0, 36), ringMat);
+  shockRing.rotation.x = -Math.PI / 2;
+  shockRing.position.y = 1.4;
+
+  const flashLight = new THREE.PointLight(0xff7b29, 0, 320, 1.1);
+  flashLight.position.set(0, 26, 0);
+
+  group.add(flashSphere, fireball, stem, capDome, capTorus, shockRing, flashLight);
+  return {
+    group,
+    flashSphere,
+    fireball,
+    stem,
+    capDome,
+    capTorus,
+    shockRing,
+    flashLight,
+    active: false,
+    startedAt: 0,
+  };
+}
+
+export function animateMushroomCloudRig(rig: MushroomCloudRig, now: number): void {
+  if (!rig.active) {
+    rig.group.visible = false;
+    return;
+  }
+  const age = Math.max(0, (now - rig.startedAt) / 1000);
+  const duration = 9.5;
+  if (age >= duration) {
+    rig.active = false;
+    rig.group.visible = false;
+    return;
+  }
+  rig.group.visible = true;
+  const p = age / duration;
+
+  // 1. Prompt blinding flash sphere (0 .. 1.4s)
+  const flashP = Math.min(1, age / 1.4);
+  const flashScale = 12 + flashP * 75;
+  rig.flashSphere.scale.setScalar(flashScale);
+  rig.flashSphere.position.y = 10 + flashP * 18;
+  (rig.flashSphere.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.95 * (1 - flashP));
+
+  // 2. Ground shockwave expanding across full arena
+  const waveP = Math.min(1, age / 2.6);
+  rig.shockRing.scale.setScalar(6 + waveP * 255);
+  (rig.shockRing.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.82 * (1 - waveP));
+
+  // 3. Rising nuclear fireball & towering column stem (visible from all map corners)
+  const rise = 1 - Math.pow(1 - Math.min(1, age / 4.2), 2.2);
+  const fadeOut = p > 0.65 ? Math.max(0, (1 - p) / 0.35) : 1;
+  const topY = 14 + rise * 78;
+
+  rig.fireball.position.y = 14 + rise * 42;
+  rig.fireball.scale.set(16 + rise * 18, 14 + rise * 20, 16 + rise * 18);
+  (rig.fireball.material as THREE.MeshBasicMaterial).opacity = 0.86 * fadeOut * (1 - p * 0.45);
+
+  const stemH = Math.max(4, topY - 4);
+  rig.stem.position.y = stemH * 0.5;
+  rig.stem.scale.set(7.5 + rise * 5.5, stemH, 7.5 + rise * 5.5);
+  (rig.stem.material as THREE.MeshBasicMaterial).opacity = 0.78 * fadeOut;
+
+  // 4. Rolling toroidal mushroom cloud crown
+  const capRadius = 14 + rise * 34;
+  rig.capDome.position.y = topY + 6;
+  rig.capDome.scale.set(capRadius, capRadius * 0.52, capRadius);
+  (rig.capDome.material as THREE.MeshBasicMaterial).opacity = 0.85 * fadeOut;
+
+  rig.capTorus.position.y = topY + 2;
+  rig.capTorus.scale.setScalar(capRadius * 0.82);
+  (rig.capTorus.material as THREE.MeshBasicMaterial).opacity = 0.8 * fadeOut;
+
+  rig.flashLight.intensity = age < 2.2 ? 140 * (1 - age / 2.2) : 25 * fadeOut;
+}
+
+export function createCrowFlockMesh(count = 42): THREE.Group {
+  const flock = new THREE.Group();
+  flock.visible = false;
+  const featherMat = new THREE.MeshStandardMaterial({
+    color: 0x111317,
+    roughness: 0.75,
+    metalness: 0.15,
+  });
+  const beakMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.55 });
+  const bodyGeo = new THREE.ConeGeometry(0.14, 0.78, 6);
+  bodyGeo.rotateX(Math.PI / 2);
+  const beakGeo = new THREE.ConeGeometry(0.05, 0.22, 5);
+  beakGeo.rotateX(Math.PI / 2);
+  const wingGeo = new THREE.BoxGeometry(0.68, 0.03, 0.26);
+  wingGeo.translate(0.34, 0, 0);
+  const wingGeoL = new THREE.BoxGeometry(0.68, 0.03, 0.26);
+  wingGeoL.translate(-0.34, 0, 0);
+
+  for (let i = 0; i < count; i++) {
+    const bird = new THREE.Group();
+    const body = new THREE.Mesh(bodyGeo, featherMat);
+    const beak = new THREE.Mesh(beakGeo, beakMat);
+    beak.position.z = 0.44;
+    const wingR = new THREE.Mesh(wingGeo, featherMat);
+    wingR.name = 'wingR';
+    const wingL = new THREE.Mesh(wingGeoL, featherMat);
+    wingL.name = 'wingL';
+    bird.add(body, beak, wingR, wingL);
+    const scale = 0.9 + (i % 4) * 0.18;
+    bird.scale.setScalar(scale);
+    bird.userData = {
+      orbitR: 22 + ((i * 19.7) % 105),
+      alt: 14 + ((i * 7.3) % 34),
+      speed: 0.16 + (i % 7) * 0.032,
+      dir: i % 2 === 0 ? 1 : -1,
+      phase: i * 1.37,
+      flapSpeed: 6.2 + (i % 5) * 1.15,
+    };
+    flock.add(bird);
+  }
+  return flock;
+}
+
+export function animateCrowFlock(flock: THREE.Group, timeSec: number): void {
+  if (!flock.visible) return;
+  for (const child of flock.children) {
+    const u = child.userData as {
+      orbitR: number;
+      alt: number;
+      speed: number;
+      dir: number;
+      phase: number;
+      flapSpeed: number;
+    };
+    if (!u || typeof u.orbitR !== 'number') continue;
+    const ang = u.phase + timeSec * u.speed * u.dir;
+    const x = Math.cos(ang) * u.orbitR;
+    const z = Math.sin(ang) * u.orbitR;
+    const y = u.alt + Math.sin(timeSec * 1.1 + u.phase) * 2.2;
+    child.position.set(x, y, z);
+    // Point bird along velocity tangent
+    const tangentYaw = Math.atan2(-Math.sin(ang) * u.dir, Math.cos(ang) * u.dir);
+    child.rotation.y = tangentYaw;
+    const flap = Math.sin(timeSec * u.flapSpeed + u.phase * 2.0) * 0.58;
+    const wR = child.getObjectByName('wingR');
+    const wL = child.getObjectByName('wingL');
+    if (wR) wR.rotation.z = flap;
+    if (wL) wL.rotation.z = -flap;
+  }
 }
 
 export function createBlackboxMesh(): THREE.Group {
@@ -2742,13 +3325,16 @@ export function buildForestWorld(
   const { map: stoneMap, normalMap: stoneNormal } = createStoneTexture(maxAnisotropy);
   const barkTex = createBarkTexture(maxAnisotropy);
   const skyTex = createSkyDomeTexture();
+  const apocalypticSkyTex = createApocalypticSkyDomeTexture();
 
   const worldCollidableMeshes: THREE.Object3D[] = [];
+  const structureGroups: Array<{ group: THREE.Group; baseY: number }> = [];
 
-  // Daylight Atmospheric Sky Dome
+  // Daylight Atmospheric Sky Dome (swaps seamlessly to apocalyptic orange-red on WWIII detonation)
+  const skyMat = new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false });
   const skyDome = new THREE.Mesh(
     new THREE.SphereGeometry(330, 28, 18),
-    new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false })
+    skyMat
   );
   scene.add(skyDome);
 
@@ -2923,6 +3509,7 @@ export function buildForestWorld(
     }
 
     scene.add(sg);
+    structureGroups.push({ group: sg, baseY });
     worldCollidableMeshes.push(sg);
   }
 
@@ -3072,7 +3659,75 @@ export function buildForestWorld(
   scene.add(fallenLogs);
   worldCollidableMeshes.push(fallenLogs);
 
-  // 20 Hidden Blackboxes
+  // Pre-allocated Burned Graveyard Tree Limbs (hidden until WWIII nuclear blast)
+  const graveyardBranchCount = 150;
+  const graveyardBranchGeo = new THREE.CylinderGeometry(0.05, 0.16, 2.8, 5);
+  graveyardBranchGeo.rotateZ(0.88);
+  graveyardBranchGeo.translate(0.95, 2.95, 0);
+  const graveyardBranchMat = new THREE.MeshStandardMaterial({
+    color: 0x1e1612,
+    roughness: 0.96,
+    metalness: 0.02,
+  });
+  const graveyardBranches = new THREE.InstancedMesh(
+    graveyardBranchGeo,
+    graveyardBranchMat,
+    graveyardBranchCount * 2
+  );
+  graveyardBranches.visible = false;
+  let gbIdx = 0;
+  for (let i = 0; i < Math.min(placed, graveyardBranchCount); i++) {
+    trunks.getMatrixAt(i, dummy.matrix);
+    dummy.matrix.decompose(dummy.position, dummy.quaternion, dummy.scale);
+    for (let b = 0; b < 2; b++) {
+      dummy.rotation.y += b * 2.1 + 0.5;
+      dummy.updateMatrix();
+      graveyardBranches.setMatrixAt(gbIdx++, dummy.matrix);
+    }
+  }
+  graveyardBranches.count = gbIdx;
+  graveyardBranches.computeBoundingSphere();
+  scene.add(graveyardBranches);
+
+  // Pre-allocated Crushed Building Rubble Slabs (University, EEDIS Lab, Houses, Bunkers, Ruins)
+  const rubbleCount = 180;
+  const rubbleGeo = new THREE.DodecahedronGeometry(1.15, 0);
+  const rubbleMat = new THREE.MeshStandardMaterial({
+    color: 0x3b302a,
+    roughness: 0.94,
+    metalness: 0.06,
+  });
+  const rubbleGroup = new THREE.InstancedMesh(rubbleGeo, rubbleMat, rubbleCount);
+  rubbleGroup.visible = false;
+  let rIdx = 0;
+  for (const s of STRUCTURES) {
+    if (s.kind === 'whitebox' || s.kind === 'cave') continue;
+    const chunks = s.kind === 'university' ? 76 : 9;
+    const spreadW = s.width * 0.48;
+    const spreadD = s.depth * 0.48;
+    const baseY = s.kind === 'university' ? UNIVERSITY_BASE_Y : groundHeightAt(s.x, s.z);
+    for (let c = 0; c < chunks && rIdx < rubbleCount; c++) {
+      const rx = s.x + Math.sin(rIdx * 3.7) * spreadW;
+      const rz = s.z + Math.cos(rIdx * 5.3) * spreadD;
+      dummy.position.set(rx, baseY + 0.35, rz);
+      dummy.rotation.set(rIdx * 0.7, rIdx * 1.1, rIdx * 0.45);
+      dummy.scale.set(0.95 + (rIdx % 4) * 0.45, 0.32 + (rIdx % 3) * 0.14, 0.85 + (rIdx % 5) * 0.35);
+      dummy.updateMatrix();
+      rubbleGroup.setMatrixAt(rIdx++, dummy.matrix);
+    }
+  }
+  rubbleGroup.count = rIdx;
+  rubbleGroup.computeBoundingSphere();
+  scene.add(rubbleGroup);
+
+  // Pre-allocated WWIII Crows & Ravens Flock + Reusable Mushroom Cloud Rig
+  const crowFlock = createCrowFlockMesh(42);
+  scene.add(crowFlock);
+
+  const mushroomRig = createMushroomCloudRig();
+  scene.add(mushroomRig.group);
+
+  // 20 Hidden Blackboxes (dismissed automatically during WWIII)
   const blackboxMeshes = new Map<number, THREE.Group>();
   for (const box of BLACKBOX_CHALLENGES) {
     const bm = createBlackboxMesh();
@@ -3081,5 +3736,56 @@ export function buildForestWorld(
     blackboxMeshes.set(box.id, bm);
   }
 
-  return { blackboxMeshes, worldCollidableMeshes, skyDome };
+  let falloutActive = false;
+  const applyWorldFallout = (active: boolean) => {
+    if (falloutActive === active) return;
+    falloutActive = active;
+
+    // 1. Orange-Red Post-Nuclear Sky & Scorched Terrain
+    skyMat.map = active ? apocalypticSkyTex : skyTex;
+    skyMat.needsUpdate = true;
+    terrainMat.color.setHex(active ? 0x6b4b38 : 0xffffff);
+
+    // 2. Burned Graveyard Trees replace living forest canopy & shrubs
+    crownsLow.visible = !active;
+    crownsMid.visible = !active;
+    crownsTop.visible = !active;
+    shrubs.visible = !active;
+    trunks.count = active ? Math.min(placed, 130) : placed;
+    trunkMat.color.setHex(active ? 0x1b1512 : 0xffffff);
+    graveyardBranches.visible = active;
+
+    // 3. Crush all buildings (Djillali Liabes University, EEDIS Lab, houses, bunkers, watchtowers)
+    if (active) {
+      universityCampus.scale.set(1, 0.055, 1);
+      universityCampus.position.y = UNIVERSITY_BASE_Y + 0.04;
+      for (const entry of structureGroups) {
+        entry.group.scale.set(1.03, 0.075, 1.03);
+        entry.group.position.y = entry.baseY + 0.04;
+      }
+    } else {
+      universityCampus.scale.set(1, 1, 1);
+      universityCampus.position.y = UNIVERSITY_BASE_Y;
+      for (const entry of structureGroups) {
+        entry.group.scale.set(1, 1, 1);
+        entry.group.position.y = entry.baseY;
+      }
+    }
+    rubbleGroup.visible = active;
+
+    // 4. Dismiss all 20 Blackboxes & summon circling Crows/Ravens
+    for (const bm of blackboxMeshes.values()) {
+      bm.visible = !active;
+    }
+    crowFlock.visible = active;
+  };
+
+  return {
+    blackboxMeshes,
+    worldCollidableMeshes,
+    skyDome,
+    crowFlock,
+    mushroomRig,
+    applyWorldFallout,
+  };
 }

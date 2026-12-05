@@ -1,10 +1,45 @@
 import type { VehicleId, WeaponId } from './types.ts';
 
+export const AWM_SAMPLE_URL = '/assets/aistudio/awm_279cf047.mp3';
+export const BARRETT_SAMPLE_URL = '/assets/aistudio/barell_52eda80a.mp3';
+
+export interface WeaponSampleSpec {
+  url: string;
+  offsetSec: number;
+  durationSec: number;
+  gain: number;
+}
+
+export function getWeaponAudioSampleSpec(weaponId: WeaponId): WeaponSampleSpec | null {
+  if (weaponId === 'awm') {
+    return {
+      url: AWM_SAMPLE_URL,
+      offsetSec: 0.04,
+      durationSec: 1.52,
+      gain: 1.05,
+    };
+  }
+  if (weaponId === 'barrett') {
+    return {
+      url: BARRETT_SAMPLE_URL,
+      offsetSec: 0.038,
+      durationSec: 1.92,
+      gain: 1.12,
+    };
+  }
+  return null;
+}
+
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private dryGain: GainNode | null = null;
-  private reverbGain: GainNode | null = null;
+  private reverbNode: ConvolverNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+  private pinkNoiseBuffer: AudioBuffer | null = null;
+  private saturatorCurve: Float32Array<ArrayBuffer> | null = null;
+  private rawSamplePromises = new Map<string, Promise<ArrayBuffer | null>>();
+  private decodedSamples = new Map<string, AudioBuffer>();
+  private decodingUrls = new Set<string>();
   public muted = false;
 
   // Continuous Vehicle Engine / Rotor Synthesizer Nodes
@@ -20,6 +55,54 @@ class SoundEngine {
   private vehicleLfo: OscillatorNode | null = null;
   private vehicleLfoGain: GainNode | null = null;
 
+  constructor() {
+    if (typeof window !== 'undefined' && typeof fetch === 'function') {
+      void this.prefetchRawSample(AWM_SAMPLE_URL);
+      void this.prefetchRawSample(BARRETT_SAMPLE_URL);
+    }
+  }
+
+  private prefetchRawSample(url: string): Promise<ArrayBuffer | null> {
+    const existing = this.rawSamplePromises.get(url);
+    if (existing) return existing;
+    const p = fetch(url)
+      .then((res) => (res.ok ? res.arrayBuffer() : null))
+      .catch(() => null);
+    this.rawSamplePromises.set(url, p);
+    return p;
+  }
+
+  private ensureSampleDecoded(ctx: AudioContext, url: string) {
+    if (this.decodedSamples.has(url) || this.decodingUrls.has(url)) return;
+    this.decodingUrls.add(url);
+    void this.prefetchRawSample(url).then(async (raw) => {
+      if (!raw) {
+        this.decodingUrls.delete(url);
+        return;
+      }
+      try {
+        const decoded = await ctx.decodeAudioData(raw.slice(0));
+        this.decodedSamples.set(url, decoded);
+      } catch {
+        // Fallback handles undecodable/offline environments gracefully
+      } finally {
+        this.decodingUrls.delete(url);
+      }
+    });
+  }
+
+  private buildSaturatorCurve(drive = 3.2): Float32Array<ArrayBuffer> {
+    if (this.saturatorCurve) return this.saturatorCurve;
+    const n = 1024;
+    const curve = new Float32Array(new ArrayBuffer(n * 4));
+    for (let i = 0; i < n; i++) {
+      const x = (i * 2) / n - 1;
+      curve[i] = Math.tanh(x * drive);
+    }
+    this.saturatorCurve = curve;
+    return curve;
+  }
+
   private ensureContext(): AudioContext | null {
     if (this.muted || typeof window === 'undefined') return null;
     if (!this.ctx) {
@@ -30,60 +113,77 @@ class SoundEngine {
       const ctx = new AudioCtx();
       this.ctx = ctx;
 
-      // Master compressor prevents clipping while maximizing ballistic punch
+      // Master dynamics limiter prevents clipping while keeping realistic firearm punch
       const comp = ctx.createDynamicsCompressor();
-      comp.threshold.value = -14;
-      comp.knee.value = 10;
-      comp.ratio.value = 8;
-      comp.attack.value = 0.002;
-      comp.release.value = 0.14;
+      comp.threshold.value = -12;
+      comp.knee.value = 8;
+      comp.ratio.value = 10;
+      comp.attack.value = 0.0015;
+      comp.release.value = 0.12;
       comp.connect(ctx.destination);
 
       const dry = ctx.createGain();
-      dry.gain.value = 0.92;
+      dry.gain.value = 0.94;
       dry.connect(comp);
       this.dryGain = dry;
 
-      // Procedural forest canyon impulse response
-      const irLen = Math.floor(ctx.sampleRate * 1.35);
+      // Outdoor forest/canyon acoustic reflection impulse response
+      const irLen = Math.floor(ctx.sampleRate * 1.45);
       const irBuf = ctx.createBuffer(2, irLen, ctx.sampleRate);
       for (let ch = 0; ch < 2; ch++) {
         const data = irBuf.getChannelData(ch);
         let lp = 0;
         for (let i = 0; i < irLen; i++) {
           const t = i / ctx.sampleRate;
-          const env = Math.exp(-t * 3.8);
+          const env = Math.exp(-t * 3.4);
           const raw = (Math.random() * 2 - 1) * env;
-          lp = lp * 0.72 + raw * 0.28;
-          data[i] = lp * 0.45;
+          lp = lp * 0.78 + raw * 0.22;
+          data[i] = lp * 0.42;
         }
-        for (const tapSec of [0.045, 0.092, 0.155, 0.23]) {
-          const idx = Math.floor((tapSec + ch * 0.012) * ctx.sampleRate);
-          if (idx < irLen) data[idx] += 0.35 * (1 - tapSec * 2.5);
+        for (const tapSec of [0.052, 0.11, 0.185, 0.29]) {
+          const idx = Math.floor((tapSec + ch * 0.015) * ctx.sampleRate);
+          if (idx < irLen) data[idx] += 0.28 * (1 - tapSec * 2.1);
         }
       }
 
       const convolver = ctx.createConvolver();
       convolver.buffer = irBuf;
       const wet = ctx.createGain();
-      wet.gain.value = 0.38;
+      wet.gain.value = 0.34;
       convolver.connect(wet);
       wet.connect(comp);
-      this.reverbGain = convolver as unknown as GainNode;
+      this.reverbNode = convolver;
 
-      // Shared 2-second looping white noise buffer
-      const nLen = Math.floor(ctx.sampleRate * 2.0);
+      // Shared 2.5s white noise buffer
+      const nLen = Math.floor(ctx.sampleRate * 2.5);
       const nBuf = ctx.createBuffer(1, nLen, ctx.sampleRate);
       const nData = nBuf.getChannelData(0);
       for (let i = 0; i < nLen; i++) {
         nData[i] = Math.random() * 2 - 1;
       }
       this.noiseBuffer = nBuf;
+
+      // Shared 2.5s warm pink/brown-weighted noise buffer for ballistic body & explosions
+      const pBuf = ctx.createBuffer(1, nLen, ctx.sampleRate);
+      const pData = pBuf.getChannelData(0);
+      let b0 = 0;
+      let b1 = 0;
+      let b2 = 0;
+      for (let i = 0; i < nLen; i++) {
+        const white = Math.random() * 2 - 1;
+        b0 = 0.997 * b0 + white * 0.045;
+        b1 = 0.985 * b1 + white * 0.08;
+        b2 = 0.95 * b2 + white * 0.14;
+        pData[i] = Math.max(-1, Math.min(1, (b0 + b1 + b2 + white * 0.18) * 0.55));
+      }
+      this.pinkNoiseBuffer = pBuf;
     }
 
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
+    this.ensureSampleDecoded(this.ctx, AWM_SAMPLE_URL);
+    this.ensureSampleDecoded(this.ctx, BARRETT_SAMPLE_URL);
     return this.ctx;
   }
 
@@ -91,6 +191,50 @@ class SoundEngine {
     this.muted = muted;
     if (muted) {
       this.stopVehicleAudio();
+    }
+  }
+
+  private playWeaponSample(spec: WeaponSampleSpec, gainScale = 1): boolean {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.dryGain) return false;
+
+    const buffer = this.decodedSamples.get(spec.url);
+    const totalGain = Math.max(0.02, Math.min(1.35, spec.gain * gainScale));
+
+    if (buffer) {
+      const t0 = ctx.currentTime;
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      src.playbackRate.value = 1 + (Math.random() - 0.5) * 0.035;
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.linearRampToValueAtTime(totalGain, t0 + 0.003);
+
+      src.connect(g);
+      g.connect(this.dryGain);
+      if (this.reverbNode && gainScale > 0.15) {
+        const wetSend = ctx.createGain();
+        wetSend.gain.value = 0.16 * gainScale;
+        g.connect(wetSend);
+        wetSend.connect(this.reverbNode);
+      }
+
+      const safeOffset = Math.min(spec.offsetSec, Math.max(0, buffer.duration - 0.1));
+      const safeDur = Math.min(spec.durationSec, Math.max(0.1, buffer.duration - safeOffset));
+      src.start(t0, safeOffset, safeDur);
+      return true;
+    }
+
+    // Immediate HTMLAudio fallback if decoded buffer is still warming up on very first click
+    try {
+      const audio = new Audio(spec.url);
+      audio.volume = Math.max(0.05, Math.min(1, totalGain));
+      audio.currentTime = spec.offsetSec;
+      void audio.play().catch(() => {});
+      return true;
+    } catch {
+      return false;
     }
   }
 
@@ -103,7 +247,6 @@ class SoundEngine {
     master.gain.value = 0.0001;
     master.connect(this.dryGain);
 
-    // Filtered continuous jet / rotor noise stream
     const nSrc = ctx.createBufferSource();
     nSrc.buffer = this.noiseBuffer;
     nSrc.loop = true;
@@ -117,7 +260,6 @@ class SoundEngine {
     nFilter.connect(nGain);
     nGain.connect(master);
 
-    // Turbine / Prop / Electric Drive Oscillators
     const osc1 = ctx.createOscillator();
     osc1.type = 'sawtooth';
     osc1.frequency.value = 120;
@@ -134,7 +276,6 @@ class SoundEngine {
     osc2.connect(osc2Gain);
     osc2Gain.connect(master);
 
-    // Helicopter Blade-Slap LFO modulating rotor noise gain
     const lfo = ctx.createOscillator();
     lfo.type = 'sine';
     lfo.frequency.value = 13;
@@ -172,7 +313,6 @@ class SoundEngine {
       this.stopVehicleAudio();
       return;
     }
-    // Avoid creating an AudioContext until user has interacted at least once, unless resuming works
     if (!this.ensureVehicleLoop() || !this.ctx || !this.vehicleMasterGain) return;
 
     const now = this.ctx.currentTime;
@@ -182,7 +322,6 @@ class SoundEngine {
     this.vehicleMasterGain.gain.setTargetAtTime(0.45, now, tau);
 
     if (vehicleId === 'f35' || vehicleId === 'mig29' || vehicleId === 'su30' || vehicleId === 'su57') {
-      // Jet Turbine Roar + Compressor Whine + Afterburner Rumble
       this.vehicleNoiseFilter!.type = 'lowpass';
       this.vehicleNoiseFilter!.Q.setTargetAtTime(afterburner ? 1.8 : 1.0, now, tau);
       this.vehicleNoiseFilter!.frequency.setTargetAtTime(
@@ -202,7 +341,6 @@ class SoundEngine {
 
       this.vehicleLfoGain!.gain.setTargetAtTime(0, now, tau);
     } else if (vehicleId === 'blackhawk') {
-      // Helicopter Rotor Blade-Slap ("thup-thup-thup") + Turboshaft Whine
       this.vehicleNoiseFilter!.type = 'lowpass';
       this.vehicleNoiseFilter!.Q.setTargetAtTime(1.4, now, tau);
       this.vehicleNoiseFilter!.frequency.setTargetAtTime(240 + spd * 180, now, tau);
@@ -219,7 +357,6 @@ class SoundEngine {
       this.vehicleOsc2!.frequency.setTargetAtTime(52 + spd * 14, now, tau);
       this.vehicleOsc2Gain!.gain.setTargetAtTime(0.055, now, tau);
     } else if (vehicleId === 'armed_drone' || vehicleId === 'kamikaze_drone') {
-      // Multi-rotor / Pusher UAV Prop Buzz
       const baseHz = vehicleId === 'kamikaze_drone' ? 215 : 138;
       this.vehicleNoiseFilter!.type = 'bandpass';
       this.vehicleNoiseFilter!.Q.setTargetAtTime(1.2, now, tau);
@@ -235,8 +372,25 @@ class SoundEngine {
       this.vehicleOsc2Gain!.gain.setTargetAtTime(0.02 + spd * 0.015, now, tau);
 
       this.vehicleLfoGain!.gain.setTargetAtTime(0, now, tau);
+    } else if (vehicleId === 't90' || vehicleId === 'nuclear_truck') {
+      // Heavy tracked tank V12 turbine-diesel / 8x8 TEL heavy diesel rumble
+      const isTruck = vehicleId === 'nuclear_truck';
+      this.vehicleNoiseFilter!.type = 'lowpass';
+      this.vehicleNoiseFilter!.Q.setTargetAtTime(1.1, now, tau);
+      this.vehicleNoiseFilter!.frequency.setTargetAtTime(140 + spd * 220, now, tau);
+      this.vehicleNoiseGain!.gain.setTargetAtTime(0.08 + spd * 0.14, now, tau);
+
+      this.vehicleOsc1!.type = 'sawtooth';
+      this.vehicleOsc1!.frequency.setTargetAtTime((isTruck ? 42 : 54) + spd * 44, now, tau);
+      this.vehicleOsc1Gain!.gain.setTargetAtTime(0.048 + spd * 0.04, now, tau);
+
+      this.vehicleOsc2!.type = 'triangle';
+      this.vehicleOsc2!.frequency.setTargetAtTime((isTruck ? 84 : 108) + spd * 68, now, tau);
+      this.vehicleOsc2Gain!.gain.setTargetAtTime(0.028 + spd * 0.025, now, tau);
+
+      this.vehicleLfo!.frequency.setTargetAtTime(6.5 + spd * 9.0, now, tau);
+      this.vehicleLfoGain!.gain.setTargetAtTime(isTruck ? 0.015 : 0.03 * spd, now, tau);
     } else {
-      // Ground UGV Electric Motor Whine
       this.vehicleNoiseFilter!.type = 'bandpass';
       this.vehicleNoiseFilter!.frequency.setTargetAtTime(280 + spd * 360, now, tau);
       this.vehicleNoiseGain!.gain.setTargetAtTime(0.02 + spd * 0.07, now, tau);
@@ -274,18 +428,21 @@ class SoundEngine {
     q?: number;
     reverbSend?: number;
     playbackRate?: number;
+    usePink?: boolean;
+    saturate?: boolean;
   }) {
     const ctx = this.ensureContext();
-    if (!ctx || !this.noiseBuffer || !this.dryGain) return;
+    const buf = opts.usePink ? this.pinkNoiseBuffer : this.noiseBuffer;
+    if (!ctx || !buf || !this.dryGain) return;
 
     const t0 = ctx.currentTime + (opts.delay || 0);
     const src = ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
-    src.playbackRate.value = (opts.playbackRate ?? 1) * (1 + (Math.random() - 0.5) * 0.08);
+    src.buffer = buf;
+    src.playbackRate.value = (opts.playbackRate ?? 1) * (1 + (Math.random() - 0.5) * 0.07);
 
     const filter = ctx.createBiquadFilter();
     filter.type = opts.filterType;
-    filter.Q.value = opts.q ?? 0.8;
+    filter.Q.value = opts.q ?? 0.75;
     filter.frequency.setValueAtTime(opts.freqStart, t0);
     if (opts.freqEnd && opts.freqEnd !== opts.freqStart) {
       filter.frequency.exponentialRampToValueAtTime(Math.max(40, opts.freqEnd), t0 + opts.duration);
@@ -293,21 +450,56 @@ class SoundEngine {
 
     const g = ctx.createGain();
     g.gain.setValueAtTime(0.0001, t0);
-    g.gain.linearRampToValueAtTime(opts.gain, t0 + Math.min(0.004, opts.duration * 0.15));
+    g.gain.linearRampToValueAtTime(opts.gain, t0 + Math.min(0.002, opts.duration * 0.12));
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + opts.duration);
 
-    src.connect(filter);
-    filter.connect(g);
+    if (opts.saturate) {
+      const shaper = ctx.createWaveShaper();
+      shaper.curve = this.buildSaturatorCurve(3.4);
+      shaper.oversample = '2x';
+      src.connect(filter);
+      filter.connect(shaper);
+      shaper.connect(g);
+    } else {
+      src.connect(filter);
+      filter.connect(g);
+    }
+
     g.connect(this.dryGain);
 
-    if (opts.reverbSend && opts.reverbSend > 0 && this.reverbGain) {
+    if (opts.reverbSend && opts.reverbSend > 0 && this.reverbNode) {
       const send = ctx.createGain();
       send.gain.value = opts.reverbSend;
       g.connect(send);
-      send.connect(this.reverbGain as unknown as AudioNode);
+      send.connect(this.reverbNode);
     }
 
-    src.start(t0, Math.random() * 0.5, opts.duration + 0.02);
+    src.start(t0, Math.random() * 0.75, opts.duration + 0.02);
+  }
+
+  /**
+   * Short, sub-bass chamber pressure thump (NO pitch sweep — prevents cartoonish "piw/pwing" zaps).
+   */
+  private scheduleChamberThump(freqHz: number, duration: number, gainVal: number, delay = 0) {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.dryGain) return;
+    const t0 = ctx.currentTime + delay;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    const jitter = 1 + (Math.random() * 2 - 1) * 0.035;
+
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freqHz * jitter, t0);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(24, freqHz * 0.74 * jitter), t0 + duration);
+
+    gain.gain.setValueAtTime(0.001, t0);
+    gain.gain.linearRampToValueAtTime(gainVal, t0 + 0.002);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
+
+    osc.connect(gain);
+    gain.connect(this.dryGain);
+    osc.start(t0);
+    osc.stop(t0 + duration + 0.01);
   }
 
   private playTone(
@@ -323,7 +515,7 @@ class SoundEngine {
     const t0 = ctx.currentTime + delay;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
-    const jitter = 1 + (Math.random() * 2 - 1) * 0.05;
+    const jitter = 1 + (Math.random() * 2 - 1) * 0.04;
 
     osc.type = type;
     osc.frequency.setValueAtTime(freqStart * jitter, t0);
@@ -341,116 +533,276 @@ class SoundEngine {
   private playMechClick(delay: number, pitch = 3400, gain = 0.08) {
     this.scheduleNoiseBurst({
       delay,
-      duration: 0.024,
+      duration: 0.019,
       gain,
       filterType: 'bandpass',
       freqStart: pitch,
-      freqEnd: pitch * 0.72,
-      q: 3.5,
-      reverbSend: 0.05,
+      freqEnd: pitch * 0.85,
+      q: 4.0,
+      reverbSend: 0.04,
     });
   }
 
-  public playMissileLaunch() {
-    // Crisp igniter snap + sweeping supersonic rocket motor roar
-    this.playTone(170, 52, 0.14, 'triangle', 0.34);
-    this.playTone(620, 1480, 0.28, 'sine', 0.09, 0.02);
+  private scheduleBallisticReport(opts: {
+    scale: number;
+    crackFreq: number;
+    crackDur: number;
+    crackGain: number;
+    bodyStartFreq: number;
+    bodyEndFreq: number;
+    bodyDur: number;
+    bodyGain: number;
+    thumpHz: number;
+    thumpDur: number;
+    thumpGain: number;
+    reverb: number;
+    boltDelay?: number;
+    boltPitch?: number;
+  }) {
+    const s = Math.max(0.04, Math.min(1.2, opts.scale));
+    // 1. Saturated supersonic muzzle transient (instantaneous crack, zero synth tone)
     this.scheduleNoiseBurst({
-      duration: 0.62,
-      gain: 0.58,
+      duration: opts.crackDur,
+      gain: opts.crackGain * s,
       filterType: 'bandpass',
-      freqStart: 2500,
-      freqEnd: 310,
-      q: 0.65,
-      reverbSend: 0.68,
+      freqStart: opts.crackFreq,
+      freqEnd: opts.crackFreq * 0.65,
+      q: 0.7,
+      reverbSend: opts.reverb * 0.75 * s,
+      saturate: true,
+    });
+    // 2. Concussive propellant report & canyon echo tail (pink-weighted broadband)
+    this.scheduleNoiseBurst({
+      duration: opts.bodyDur,
+      gain: opts.bodyGain * s,
+      filterType: 'lowpass',
+      freqStart: opts.bodyStartFreq,
+      freqEnd: opts.bodyEndFreq,
+      q: 0.8,
+      reverbSend: opts.reverb * s,
+      usePink: true,
+      saturate: true,
+    });
+    // 3. Chest-kick pressure thump (tight non-laser low impulse)
+    this.scheduleChamberThump(opts.thumpHz, opts.thumpDur, opts.thumpGain * s);
+
+    if (opts.boltDelay !== undefined && opts.boltDelay > 0) {
+      this.playMechClick(opts.boltDelay, opts.boltPitch || 3400, 0.065 * s);
+    }
+  }
+
+  public playMissileLaunch(gainScale = 1) {
+    const s = Math.max(0.06, Math.min(1.15, gainScale));
+    // Mechanical tube primer snap + heavy backblast pressure + rocket motor burn (no rising laser whistle!)
+    this.playMechClick(0, 1950, 0.14 * s);
+    this.scheduleChamberThump(72, 0.11, 0.42 * s);
+    this.scheduleNoiseBurst({
+      duration: 0.22,
+      gain: 0.62 * s,
+      filterType: 'lowpass',
+      freqStart: 1350,
+      freqEnd: 110,
+      reverbSend: 0.65 * s,
+      usePink: true,
+      saturate: true,
     });
     this.scheduleNoiseBurst({
-      duration: 0.24,
-      gain: 0.44,
-      filterType: 'lowpass',
-      freqStart: 1200,
-      freqEnd: 160,
-      reverbSend: 0.55,
+      delay: 0.02,
+      duration: 0.68,
+      gain: 0.52 * s,
+      filterType: 'bandpass',
+      freqStart: 1900,
+      freqEnd: 340,
+      q: 0.55,
+      reverbSend: 0.68 * s,
+      usePink: true,
     });
   }
 
-  public playWeaponFire(weaponId: WeaponId, vehicleId: VehicleId) {
+  public playWeaponFire(weaponId: WeaponId, vehicleId: VehicleId, gainScale = 1) {
+    const s = Math.max(0.04, Math.min(1.2, gainScale));
+
     if (vehicleId !== 'none') {
       if (vehicleId === 'kamikaze_drone' || vehicleId === 'kamikaze_car') {
-        this.playExplosion();
+        this.playExplosion(1.1 * s);
         return;
       }
       if (vehicleId === 'blackhawk') {
-        // M134 rotary minigun crisp high-RPM burst
-        this.scheduleNoiseBurst({
-          duration: 0.052,
-          gain: 0.36,
-          filterType: 'bandpass',
-          freqStart: 2100,
-          freqEnd: 460,
-          q: 0.85,
-          reverbSend: 0.38,
+        // M134 7.62mm rotary minigun crisp percussive burst
+        this.scheduleBallisticReport({
+          scale: s,
+          crackFreq: 2400,
+          crackDur: 0.012,
+          crackGain: 0.42,
+          bodyStartFreq: 2100,
+          bodyEndFreq: 260,
+          bodyDur: 0.055,
+          bodyGain: 0.36,
+          thumpHz: 84,
+          thumpDur: 0.022,
+          thumpGain: 0.22,
+          reverb: 0.36,
         });
-        this.playTone(148, 62, 0.044, 'sawtooth', 0.18);
       } else if (vehicleId === 'f35') {
-        // GAU-22/A 25mm high-rate stealth fighter rotary cannon
-        this.scheduleNoiseBurst({
-          duration: 0.022,
-          gain: 0.46,
-          filterType: 'highpass',
-          freqStart: 1450,
-          reverbSend: 0.48,
+        // GAU-22/A 25mm high-RPM rotary cannon
+        this.scheduleBallisticReport({
+          scale: s,
+          crackFreq: 1850,
+          crackDur: 0.016,
+          crackGain: 0.5,
+          bodyStartFreq: 2400,
+          bodyEndFreq: 170,
+          bodyDur: 0.095,
+          bodyGain: 0.44,
+          thumpHz: 74,
+          thumpDur: 0.032,
+          thumpGain: 0.3,
+          reverb: 0.48,
         });
-        this.scheduleNoiseBurst({
-          duration: 0.11,
-          gain: 0.36,
-          filterType: 'lowpass',
-          freqStart: 2600,
-          freqEnd: 210,
-          reverbSend: 0.5,
+      } else if (vehicleId === 'armed_drone') {
+        // MQ-9 pod 5.56mm burst
+        this.scheduleBallisticReport({
+          scale: s,
+          crackFreq: 2700,
+          crackDur: 0.011,
+          crackGain: 0.44,
+          bodyStartFreq: 3200,
+          bodyEndFreq: 320,
+          bodyDur: 0.085,
+          bodyGain: 0.34,
+          thumpHz: 94,
+          thumpDur: 0.02,
+          thumpGain: 0.2,
+          reverb: 0.38,
         });
-        this.playTone(128, 44, 0.08, 'sawtooth', 0.24);
+      } else if (vehicleId === 't90' || vehicleId === 'nuclear_truck') {
+        // 12.7mm Kord heavy defense MG
+        this.scheduleBallisticReport({
+          scale: s,
+          crackFreq: 1750,
+          crackDur: 0.02,
+          crackGain: 0.56,
+          bodyStartFreq: 2100,
+          bodyEndFreq: 135,
+          bodyDur: 0.14,
+          bodyGain: 0.52,
+          thumpHz: 68,
+          thumpDur: 0.038,
+          thumpGain: 0.36,
+          reverb: 0.52,
+        });
       } else {
-        // 30mm GSh-30-1 / 9A1-4071K heavy Russian autocannon
-        this.scheduleNoiseBurst({ duration: 0.026, gain: 0.52, filterType: 'highpass', freqStart: 1180, reverbSend: 0.52 });
-        this.scheduleNoiseBurst({ duration: 0.17, gain: 0.42, filterType: 'lowpass', freqStart: 2150, freqEnd: 145, reverbSend: 0.58 });
-        this.playTone(104, 30, 0.14, 'triangle', 0.3);
+        // 30mm GSh-30-1 / 9A1-4071K heavy Russian aircraft autocannon
+        this.scheduleBallisticReport({
+          scale: s,
+          crackFreq: 1450,
+          crackDur: 0.022,
+          crackGain: 0.56,
+          bodyStartFreq: 1900,
+          bodyEndFreq: 115,
+          bodyDur: 0.14,
+          bodyGain: 0.52,
+          thumpHz: 62,
+          thumpDur: 0.042,
+          thumpGain: 0.36,
+          reverb: 0.54,
+        });
       }
       return;
     }
 
+    // Real recorded sniper audio samples for AWM & Barrett (.50)
+    const sampleSpec = getWeaponAudioSampleSpec(weaponId);
+    if (sampleSpec) {
+      if (this.playWeaponSample(sampleSpec, s)) {
+        return;
+      }
+    }
+
     switch (weaponId) {
       case 'ak47':
-        this.scheduleNoiseBurst({ duration: 0.018, gain: 0.58, filterType: 'highpass', freqStart: 1500, reverbSend: 0.46 });
-        this.scheduleNoiseBurst({ duration: 0.15, gain: 0.44, filterType: 'lowpass', freqStart: 3200, freqEnd: 230, reverbSend: 0.5 });
-        this.playTone(165, 42, 0.09, 'triangle', 0.3);
-        this.playMechClick(0.048, 3100, 0.08);
+        // Heavy 7.62×39mm bark + distinct AK bolt carrier clack
+        this.scheduleBallisticReport({
+          scale: s,
+          crackFreq: 2250,
+          crackDur: 0.015,
+          crackGain: 0.58,
+          bodyStartFreq: 2950,
+          bodyEndFreq: 195,
+          bodyDur: 0.145,
+          bodyGain: 0.5,
+          thumpHz: 84,
+          thumpDur: 0.028,
+          thumpGain: 0.34,
+          reverb: 0.48,
+          boltDelay: 0.046,
+          boltPitch: 2950,
+        });
+        break;
+
+      case 'scar':
+        // Deep 7.62×51mm NATO battle rifle crack & chest punch
+        this.scheduleBallisticReport({
+          scale: s,
+          crackFreq: 1950,
+          crackDur: 0.018,
+          crackGain: 0.62,
+          bodyStartFreq: 2600,
+          bodyEndFreq: 155,
+          bodyDur: 0.17,
+          bodyGain: 0.56,
+          thumpHz: 76,
+          thumpDur: 0.032,
+          thumpGain: 0.38,
+          reverb: 0.54,
+          boltDelay: 0.052,
+          boltPitch: 2650,
+        });
         break;
 
       case 'ak74m':
       case 'qbz95':
       case 'qbz191':
       case 'l85a3':
-        this.scheduleNoiseBurst({ duration: 0.016, gain: 0.55, filterType: 'highpass', freqStart: 1950, reverbSend: 0.45 });
-        this.scheduleNoiseBurst({ duration: 0.125, gain: 0.4, filterType: 'lowpass', freqStart: 3900, freqEnd: 290, reverbSend: 0.46 });
-        this.playTone(198, 54, 0.072, 'triangle', 0.26);
-        this.playMechClick(0.044, 3900, 0.072);
-        break;
-
-      case 'scar':
-        this.scheduleNoiseBurst({ duration: 0.022, gain: 0.62, filterType: 'highpass', freqStart: 1350, reverbSend: 0.52 });
-        this.scheduleNoiseBurst({ duration: 0.17, gain: 0.48, filterType: 'lowpass', freqStart: 2800, freqEnd: 185, reverbSend: 0.55 });
-        this.playTone(145, 38, 0.1, 'triangle', 0.32);
-        this.playMechClick(0.055, 2900, 0.085);
+        // Sharp 5.45mm / 5.8mm / L85 gas-piston rifle report
+        this.scheduleBallisticReport({
+          scale: s,
+          crackFreq: 2850,
+          crackDur: 0.012,
+          crackGain: 0.54,
+          bodyStartFreq: 3750,
+          bodyEndFreq: 270,
+          bodyDur: 0.115,
+          bodyGain: 0.43,
+          thumpHz: 96,
+          thumpDur: 0.022,
+          thumpGain: 0.28,
+          reverb: 0.44,
+          boltDelay: 0.042,
+          boltPitch: 3650,
+        });
         break;
 
       case 'm4':
       case 'm16':
       case 'l119a2':
-        this.scheduleNoiseBurst({ duration: 0.014, gain: 0.52, filterType: 'highpass', freqStart: 2100, reverbSend: 0.42 });
-        this.scheduleNoiseBurst({ duration: 0.115, gain: 0.36, filterType: 'lowpass', freqStart: 4200, freqEnd: 340, reverbSend: 0.44 });
-        this.playTone(215, 62, 0.068, 'triangle', 0.24);
-        this.playMechClick(0.042, 4100, 0.068);
+        // Crisp 5.56mm NATO direct-impingement crack & buffer spring snap
+        this.scheduleBallisticReport({
+          scale: s,
+          crackFreq: 3100,
+          crackDur: 0.011,
+          crackGain: 0.52,
+          bodyStartFreq: 4100,
+          bodyEndFreq: 310,
+          bodyDur: 0.105,
+          bodyGain: 0.4,
+          thumpHz: 102,
+          thumpDur: 0.02,
+          thumpGain: 0.26,
+          reverb: 0.42,
+          boltDelay: 0.038,
+          boltPitch: 3950,
+        });
         break;
 
       case 'shotgun':
@@ -458,28 +810,64 @@ class SoundEngine {
       case 'm1014':
       case 'qbs09':
       case 'l128a1':
-        this.scheduleNoiseBurst({ duration: 0.032, gain: 0.68, filterType: 'highpass', freqStart: 900, reverbSend: 0.62 });
-        this.scheduleNoiseBurst({ duration: 0.28, gain: 0.56, filterType: 'lowpass', freqStart: 2400, freqEnd: 120, reverbSend: 0.62 });
-        this.playTone(118, 28, 0.18, 'triangle', 0.4);
-        this.playMechClick(0.24, 2400, 0.11);
-        this.playMechClick(0.35, 3100, 0.12);
+        // Heavy 12-gauge combat boom + wide pressure tail + shell action clack
+        this.scheduleBallisticReport({
+          scale: s,
+          crackFreq: 1650,
+          crackDur: 0.026,
+          crackGain: 0.68,
+          bodyStartFreq: 2300,
+          bodyEndFreq: 105,
+          bodyDur: 0.27,
+          bodyGain: 0.66,
+          thumpHz: 64,
+          thumpDur: 0.048,
+          thumpGain: 0.48,
+          reverb: 0.64,
+          boltDelay: 0.18,
+          boltPitch: 2550,
+        });
+        this.playMechClick(0.28, 3150, 0.085 * s);
+        break;
+
+      case 'svd':
+      case 'qbu88':
+        // Fallback crisp semi-auto sniper supersonic whip-crack + valley echo
+        this.scheduleBallisticReport({
+          scale: s,
+          crackFreq: 2550,
+          crackDur: 0.022,
+          crackGain: 0.72,
+          bodyStartFreq: 3400,
+          bodyEndFreq: 135,
+          bodyDur: 0.32,
+          bodyGain: 0.62,
+          thumpHz: 70,
+          thumpDur: 0.04,
+          thumpGain: 0.42,
+          reverb: 0.76,
+          boltDelay: 0.065,
+          boltPitch: 3300,
+        });
         break;
 
       case 'awm':
-      case 'svd':
-      case 'qbu88':
-        this.scheduleNoiseBurst({ duration: 0.028, gain: 0.74, filterType: 'highpass', freqStart: 1650, reverbSend: 0.78 });
-        this.scheduleNoiseBurst({ duration: 0.34, gain: 0.58, filterType: 'lowpass', freqStart: 3800, freqEnd: 150, reverbSend: 0.8 });
-        this.playTone(155, 26, 0.22, 'sawtooth', 0.34);
-        this.playMechClick(0.48, 3600, 0.095);
-        this.playMechClick(0.64, 4200, 0.1);
-        break;
-
       case 'barrett':
-        this.scheduleNoiseBurst({ duration: 0.042, gain: 0.85, filterType: 'highpass', freqStart: 1100, reverbSend: 0.92 });
-        this.scheduleNoiseBurst({ duration: 0.48, gain: 0.72, filterType: 'lowpass', freqStart: 3200, freqEnd: 95, reverbSend: 0.95 });
-        this.playTone(115, 22, 0.3, 'sawtooth', 0.42);
-        this.playMechClick(0.38, 2500, 0.11);
+        // Emergency synth fallback only if MP3 asset cannot load
+        this.scheduleBallisticReport({
+          scale: s,
+          crackFreq: 1850,
+          crackDur: 0.032,
+          crackGain: 0.82,
+          bodyStartFreq: 3000,
+          bodyEndFreq: 95,
+          bodyDur: 0.42,
+          bodyGain: 0.76,
+          thumpHz: 56,
+          thumpDur: 0.055,
+          thumpGain: 0.52,
+          reverb: 0.88,
+        });
         break;
 
       case 'rpg':
@@ -489,127 +877,147 @@ class SoundEngine {
       case 'igla':
       case 'qw2':
       case 'starstreak':
-        this.playMissileLaunch();
+        this.playMissileLaunch(s);
         break;
 
       case 'mine':
-        this.playMechClick(0, 2600, 0.12);
-        this.playTone(580, 320, 0.07, 'sine', 0.12, 0.04);
+        this.playMechClick(0, 2200, 0.14 * s);
+        this.playMechClick(0.06, 3100, 0.1 * s);
         break;
 
       case 'potato':
+        // Muted arm swing & leather glove release whoosh (no cartoon squeak)
         this.scheduleNoiseBurst({
-          duration: 0.16,
-          gain: 0.24,
+          duration: 0.12,
+          gain: 0.2 * s,
           filterType: 'bandpass',
-          freqStart: 920,
-          freqEnd: 310,
-          q: 0.9,
-          reverbSend: 0.16,
+          freqStart: 640,
+          freqEnd: 240,
+          q: 0.8,
+          reverbSend: 0.08 * s,
+          usePink: true,
         });
-        this.playTone(340, 145, 0.11, 'sine', 0.14);
         break;
     }
   }
 
   public playFootstep(sprinting: boolean, crouched: boolean) {
     if (crouched) {
-      this.scheduleNoiseBurst({ duration: 0.045, gain: 0.025, filterType: 'bandpass', freqStart: 750, freqEnd: 380, q: 1.2 });
+      this.scheduleNoiseBurst({
+        duration: 0.045,
+        gain: 0.025,
+        filterType: 'bandpass',
+        freqStart: 680,
+        freqEnd: 340,
+        q: 1.1,
+        usePink: true,
+      });
       return;
     }
     this.scheduleNoiseBurst({
-      duration: sprinting ? 0.065 : 0.055,
-      gain: sprinting ? 0.095 : 0.055,
+      duration: sprinting ? 0.068 : 0.055,
+      gain: sprinting ? 0.105 : 0.06,
       filterType: 'bandpass',
-      freqStart: sprinting ? 1150 : 900,
-      freqEnd: 340,
-      q: 1.0,
+      freqStart: sprinting ? 980 : 800,
+      freqEnd: 290,
+      q: 0.95,
+      usePink: true,
     });
   }
 
   public playScopeZoom(step: number) {
-    const pitch = 2800 + step * 550;
-    this.playMechClick(0, pitch, 0.11);
+    const pitch = 2400 + step * 420;
+    this.playMechClick(0, pitch, 0.1);
   }
 
   public playFlashlightClick() {
-    this.playMechClick(0, 4600, 0.12);
+    this.playMechClick(0, 3800, 0.11);
   }
 
   public playReloadClick() {
-    this.playMechClick(0, 2600, 0.12);
-    this.playMechClick(0.35, 3400, 0.12);
+    this.playMechClick(0, 2100, 0.12);
+    this.playMechClick(0.32, 3150, 0.12);
   }
 
-  public playHitmarker(isKill = false) {
-    this.playTone(isKill ? 1150 : 880, isKill ? 1480 : 640, isKill ? 0.14 : 0.06, 'triangle', 0.18);
+  public playHitmarker(isHeadshot = false) {
+    // Crisp adult tactile hit feedback (dry kevlar/flesh thud + helmet crunch on headshot — no laser "pwing")
+    this.scheduleNoiseBurst({
+      duration: isHeadshot ? 0.055 : 0.032,
+      gain: isHeadshot ? 0.34 : 0.22,
+      filterType: 'bandpass',
+      freqStart: isHeadshot ? 2900 : 1450,
+      freqEnd: isHeadshot ? 1200 : 750,
+      q: 1.8,
+      reverbSend: 0.06,
+    });
+    this.scheduleChamberThump(isHeadshot ? 135 : 95, 0.024, isHeadshot ? 0.26 : 0.15);
   }
 
   public playExplosion(scale = 1) {
     const s = Math.max(0.65, Math.min(2.8, scale));
-    // Shockwave transient crack + deep sub-bass concussive thump + echoing debris tail
+    // Shockwave transient crack + deep concussive sub-bass thump + debris rumble tail
     this.scheduleNoiseBurst({
-      duration: 0.048 * s,
+      duration: 0.045 * s,
       gain: Math.min(0.95, 0.72 * s),
       filterType: 'highpass',
-      freqStart: 1200,
+      freqStart: 1150,
       reverbSend: 0.75,
+      saturate: true,
     });
     this.scheduleNoiseBurst({
-      duration: Math.min(1.85, 0.82 * s),
-      gain: Math.min(0.98, 0.85 * Math.sqrt(s)),
+      duration: Math.min(1.9, 0.88 * s),
+      gain: Math.min(0.98, 0.88 * Math.sqrt(s)),
       filterType: 'lowpass',
-      freqStart: 1950,
-      freqEnd: 58,
-      reverbSend: 0.95,
+      freqStart: 1850,
+      freqEnd: 52,
+      reverbSend: 0.92,
+      usePink: true,
+      saturate: true,
     });
-    this.playTone(108, 19, Math.min(1.0, 0.58 * s), 'sawtooth', Math.min(0.55, 0.4 * Math.sqrt(s)));
-    this.playTone(54, 16, Math.min(1.2, 0.7 * s), 'sine', Math.min(0.6, 0.45 * Math.sqrt(s)));
+    this.scheduleChamberThump(58, Math.min(0.45, 0.26 * s), Math.min(0.55, 0.42 * Math.sqrt(s)));
   }
 
   public playPotatoImpact() {
     this.scheduleNoiseBurst({
-      duration: 0.14,
-      gain: 0.34,
+      duration: 0.12,
+      gain: 0.32,
       filterType: 'lowpass',
-      freqStart: 640,
-      freqEnd: 110,
-      reverbSend: 0.22,
+      freqStart: 560,
+      freqEnd: 95,
+      reverbSend: 0.18,
+      usePink: true,
     });
-    this.playTone(160, 48, 0.1, 'triangle', 0.24);
+    this.scheduleChamberThump(92, 0.05, 0.24);
   }
 
   public playEvilEyesCast() {
-    // Mystical resonant Algerian Evil Eye chime + sweeping cyan energy pulse
-    this.playTone(220, 740, 0.45, 'sine', 0.26);
-    this.playTone(660, 440, 0.52, 'triangle', 0.16, 0.05);
     this.scheduleNoiseBurst({
       duration: 0.42,
-      gain: 0.28,
+      gain: 0.3,
       filterType: 'bandpass',
-      freqStart: 1800,
-      freqEnd: 420,
-      q: 1.6,
-      reverbSend: 0.82,
+      freqStart: 1650,
+      freqEnd: 360,
+      q: 1.5,
+      reverbSend: 0.78,
+      usePink: true,
     });
+    this.scheduleChamberThump(95, 0.14, 0.22);
   }
 
   public playEvilEyesFreeze() {
-    // Crystalline petrification shatter + deep sub-freeze lock
-    this.playTone(1320, 290, 0.38, 'triangle', 0.24);
-    this.playTone(110, 42, 0.55, 'sawtooth', 0.22, 0.04);
     this.scheduleNoiseBurst({
-      duration: 0.35,
+      duration: 0.36,
       gain: 0.38,
       filterType: 'highpass',
-      freqStart: 2400,
-      reverbSend: 0.85,
+      freqStart: 2200,
+      reverbSend: 0.82,
     });
+    this.scheduleChamberThump(68, 0.22, 0.28);
   }
 
   public playTacTabletOpen() {
-    this.playTone(780, 1180, 0.08, 'sine', 0.14);
-    this.playTone(1180, 1520, 0.11, 'triangle', 0.12, 0.07);
+    this.playMechClick(0, 2900, 0.1);
+    this.playMechClick(0.05, 3600, 0.08);
   }
 
   public playJetAirstrikeFlyby() {
@@ -617,68 +1025,208 @@ class SoundEngine {
       duration: 1.35,
       gain: 0.72,
       filterType: 'bandpass',
-      freqStart: 420,
-      freqEnd: 2100,
+      freqStart: 380,
+      freqEnd: 1950,
       q: 0.85,
-      reverbSend: 0.9,
+      reverbSend: 0.88,
+      usePink: true,
     });
-    this.playTone(210, 88, 0.95, 'sawtooth', 0.24, 0.05);
-    // Rapid GAU-22 cannon brrrt
+    this.scheduleChamberThump(72, 0.38, 0.24, 0.05);
+    // Rapid GAU-22 25mm cannon brrrt
     for (let i = 0; i < 6; i++) {
       this.scheduleNoiseBurst({
         delay: 0.42 + i * 0.045,
-        duration: 0.04,
-        gain: 0.28,
+        duration: 0.036,
+        gain: 0.32,
         filterType: 'bandpass',
-        freqStart: 1350,
-        freqEnd: 460,
-        q: 1.2,
+        freqStart: 1450,
+        freqEnd: 390,
+        q: 1.1,
+        saturate: true,
       });
     }
   }
 
   public playCruiseMissileIncoming() {
-    this.playTone(920, 290, 1.35, 'sawtooth', 0.22);
     this.scheduleNoiseBurst({
       duration: 1.35,
-      gain: 0.54,
+      gain: 0.56,
       filterType: 'lowpass',
-      freqStart: 2200,
-      freqEnd: 380,
+      freqStart: 2100,
+      freqEnd: 320,
       reverbSend: 0.88,
+      usePink: true,
+      saturate: true,
     });
   }
 
   public playHumanoidDeploy() {
-    this.playTone(240, 480, 0.16, 'triangle', 0.18);
-    this.playTone(480, 720, 0.18, 'sine', 0.16, 0.11);
-    this.playMechClick(0.05, 2200, 0.12);
-    this.playMechClick(0.18, 3100, 0.12);
+    this.playMechClick(0.03, 2100, 0.13);
+    this.playMechClick(0.14, 2950, 0.12);
+    this.scheduleChamberThump(86, 0.08, 0.18, 0.02);
   }
 
   public playFpvDroneArm() {
-    this.playTone(1100, 1100, 0.06, 'square', 0.09);
-    this.playTone(1380, 1380, 0.06, 'square', 0.09, 0.08);
-    this.playTone(1760, 1980, 0.12, 'triangle', 0.14, 0.16);
+    this.playMechClick(0, 2800, 0.1);
+    this.playMechClick(0.07, 3500, 0.1);
+    this.scheduleNoiseBurst({
+      delay: 0.12,
+      duration: 0.18,
+      gain: 0.14,
+      filterType: 'bandpass',
+      freqStart: 540,
+      freqEnd: 920,
+      q: 1.4,
+    });
   }
 
   public playPickup() {
-    this.playTone(520, 840, 0.14, 'sine', 0.14);
+    // Tactile gear pouch / magazine latch click (no arcade sine chime)
+    this.playMechClick(0, 2300, 0.13);
+    this.scheduleNoiseBurst({
+      delay: 0.03,
+      duration: 0.07,
+      gain: 0.12,
+      filterType: 'bandpass',
+      freqStart: 1100,
+      freqEnd: 650,
+      q: 1.0,
+      usePink: true,
+    });
   }
 
   public playHurt() {
-    this.playTone(140, 62, 0.14, 'sawtooth', 0.2);
+    // Blunt body armor impact thud
+    this.scheduleChamberThump(74, 0.085, 0.34);
+    this.scheduleNoiseBurst({
+      duration: 0.08,
+      gain: 0.24,
+      filterType: 'lowpass',
+      freqStart: 850,
+      freqEnd: 160,
+      usePink: true,
+    });
   }
 
   public playUnlockSuccess() {
-    this.playTone(440, 660, 0.16, 'triangle', 0.16);
-    this.playTone(660, 880, 0.2, 'triangle', 0.18, 0.11);
+    this.playMechClick(0, 2600, 0.12);
+    this.playTone(440, 587.33, 0.18, 'triangle', 0.14, 0.05);
+  }
+
+  public playTankCannon(gainScale = 1) {
+    const s = Math.max(0.1, Math.min(1.2, gainScale));
+    // 125mm smoothbore main gun boom + breech ring + sub-bass recoil
+    this.scheduleBallisticReport({
+      scale: s,
+      crackFreq: 980,
+      crackDur: 0.04,
+      crackGain: 0.85,
+      bodyStartFreq: 1400,
+      bodyEndFreq: 68,
+      bodyDur: 0.42,
+      bodyGain: 0.82,
+      thumpHz: 48,
+      thumpDur: 0.12,
+      thumpGain: 0.65,
+      reverb: 0.86,
+      boltDelay: 0.24,
+      boltPitch: 2100,
+    });
+  }
+
+  public playNuclearLaunch() {
+    this.playMechClick(0, 1600, 0.18);
+    this.scheduleChamberThump(44, 0.35, 0.55);
+    this.scheduleNoiseBurst({
+      duration: 1.85,
+      gain: 0.72,
+      filterType: 'lowpass',
+      freqStart: 1250,
+      freqEnd: 85,
+      reverbSend: 0.9,
+      usePink: true,
+      saturate: true,
+    });
+    this.scheduleNoiseBurst({
+      delay: 0.12,
+      duration: 2.1,
+      gain: 0.55,
+      filterType: 'bandpass',
+      freqStart: 950,
+      freqEnd: 240,
+      q: 0.6,
+      reverbSend: 0.85,
+      usePink: true,
+    });
+  }
+
+  public playNuclearDetonation() {
+    // Massive thermonuclear shockwave + extended seismic thunder rumble
+    this.scheduleNoiseBurst({
+      duration: 0.16,
+      gain: 0.98,
+      filterType: 'highpass',
+      freqStart: 750,
+      reverbSend: 0.95,
+      saturate: true,
+    });
+    this.scheduleNoiseBurst({
+      duration: 2.35,
+      gain: 0.98,
+      filterType: 'lowpass',
+      freqStart: 1950,
+      freqEnd: 42,
+      reverbSend: 0.98,
+      usePink: true,
+      saturate: true,
+    });
+    this.scheduleNoiseBurst({
+      delay: 0.65,
+      duration: 2.2,
+      gain: 0.64,
+      filterType: 'lowpass',
+      freqStart: 640,
+      freqEnd: 38,
+      reverbSend: 0.95,
+      usePink: true,
+    });
+    this.scheduleChamberThump(38, 0.9, 0.72);
+    this.scheduleChamberThump(28, 1.35, 0.62, 0.2);
+  }
+
+  public playGeigerRadiationTick() {
+    const clicks = 2 + Math.floor(Math.random() * 3);
+    for (let i = 0; i < clicks; i++) {
+      this.playMechClick(i * (0.045 + Math.random() * 0.08), 4400 + Math.random() * 1200, 0.085);
+    }
+  }
+
+  public playCrowCaw() {
+    this.scheduleNoiseBurst({
+      duration: 0.24,
+      gain: 0.14,
+      filterType: 'bandpass',
+      freqStart: 1380,
+      freqEnd: 920,
+      q: 4.5,
+      reverbSend: 0.65,
+    });
+    this.scheduleNoiseBurst({
+      delay: 0.3,
+      duration: 0.21,
+      gain: 0.12,
+      filterType: 'bandpass',
+      freqStart: 1320,
+      freqEnd: 880,
+      q: 4.5,
+      reverbSend: 0.65,
+    });
   }
 
   public playVictoryFanfare() {
     const notes = [523.25, 659.25, 783.99, 1046.5];
     notes.forEach((f, idx) => {
-      this.playTone(f, f * 1.01, 0.32, 'triangle', 0.2, idx * 0.14);
+      this.playTone(f, f * 1.005, 0.3, 'triangle', 0.18, idx * 0.14);
     });
   }
 }

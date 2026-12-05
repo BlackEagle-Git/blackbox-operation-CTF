@@ -1,5 +1,5 @@
 import { createPool, ensureSchema, isSqlConfigured } from '../db/index.ts';
-import type { NetworkCompanion, NetworkMine, NetworkPlayer } from '../game/types.ts';
+import type { NetworkCompanion, NetworkMine, NetworkPlayer, WwiiiState } from '../game/types.ts';
 
 export interface ArenaSyncEvent {
   id: string;
@@ -14,14 +14,34 @@ interface StoredArenaEnvelope {
   companion?: NetworkCompanion | null;
 }
 
+function createDefaultWwiiiState(): WwiiiState {
+  return {
+    active: false,
+    launching: false,
+    launchAt: 0,
+    impactAt: 0,
+    originX: 0,
+    originY: 0,
+    originZ: 0,
+    impactX: 0,
+    impactY: 0,
+    impactZ: 0,
+    detonatedAt: 0,
+    launcherId: '',
+    gameoverReason: null,
+  };
+}
+
 const memPlayers = new Map<string, { envelope: StoredArenaEnvelope; updatedAt: number }>();
 const memEvents: ArenaSyncEvent[] = [];
 const memMines = new Map<string, NetworkMine>();
+let memWwiiiState: WwiiiState = createDefaultWwiiiState();
 
 export function __resetMemoryArenaForTests(): void {
   memPlayers.clear();
   memEvents.length = 0;
   memMines.clear();
+  memWwiiiState = createDefaultWwiiiState();
 }
 
 function parseEnvelope(rawJson: string): StoredArenaEnvelope | null {
@@ -68,6 +88,7 @@ export async function syncArenaState(params: {
   companions: NetworkCompanion[];
   mines: NetworkMine[];
   events: ArenaSyncEvent[];
+  wwiiiState: WwiiiState;
 }> {
   const now = Date.now();
   const since = Number(params.since) || now - 4000;
@@ -122,8 +143,44 @@ export async function syncArenaState(params: {
             if (ids.length > 0) {
               await pool.query(`DELETE FROM arena_mines WHERE id = ANY($1::text[])`, [ids]);
             }
-          } else if (ev.kind === 'admin_session') {
+          } else if (ev.kind === 'admin_session' || ev.kind === 'match_reset') {
             await pool.query(`DELETE FROM arena_mines`);
+            if (ev.kind === 'match_reset' || p.action === 'start') {
+              memWwiiiState = createDefaultWwiiiState();
+            }
+          } else if (ev.kind === 'nuclear_launched') {
+            memWwiiiState = {
+              active: false,
+              launching: true,
+              launchAt: Number(p.launchAt) || now,
+              impactAt: Number(p.impactAt) || now + 3400,
+              originX: Number(p.ox) || 0,
+              originY: Number(p.oy) || 4,
+              originZ: Number(p.oz) || 0,
+              impactX: Number(p.tx) || 0,
+              impactY: Number(p.ty) || 0,
+              impactZ: Number(p.tz) || 0,
+              detonatedAt: 0,
+              launcherId: String(p.launcherId || ev.senderId || ''),
+              gameoverReason: null,
+            };
+          } else if (ev.kind === 'nuclear_detonated') {
+            memWwiiiState = {
+              ...memWwiiiState,
+              active: true,
+              launching: false,
+              impactX: Number(p.x) ?? memWwiiiState.impactX,
+              impactY: Number(p.y) ?? memWwiiiState.impactY,
+              impactZ: Number(p.z) ?? memWwiiiState.impactZ,
+              detonatedAt: Number(p.detonatedAt) || now,
+            };
+          } else if (ev.kind === 'wwiii_gameover') {
+            memWwiiiState = {
+              ...memWwiiiState,
+              active: true,
+              launching: false,
+              gameoverReason: 'wwiii',
+            };
           }
 
           await pool.query(
@@ -182,7 +239,7 @@ export async function syncArenaState(params: {
             // ignore malformed row
           }
         }
-        return { serverTime: now, players, companions, mines, events };
+        return { serverTime: now, players, companions, mines, events, wwiiiState: memWwiiiState };
       }
     } catch (err) {
       console.warn('Supabase arena sync fallback:', err instanceof Error ? err.message : String(err));
@@ -223,8 +280,44 @@ export async function syncArenaState(params: {
       for (const id of ids) {
         memMines.delete(id);
       }
-    } else if (ev.kind === 'admin_session') {
+    } else if (ev.kind === 'admin_session' || ev.kind === 'match_reset') {
       memMines.clear();
+      if (ev.kind === 'match_reset' || p.action === 'start') {
+        memWwiiiState = createDefaultWwiiiState();
+      }
+    } else if (ev.kind === 'nuclear_launched') {
+      memWwiiiState = {
+        active: false,
+        launching: true,
+        launchAt: Number(p.launchAt) || now,
+        impactAt: Number(p.impactAt) || now + 3400,
+        originX: Number(p.ox) || 0,
+        originY: Number(p.oy) || 4,
+        originZ: Number(p.oz) || 0,
+        impactX: Number(p.tx) || 0,
+        impactY: Number(p.ty) || 0,
+        impactZ: Number(p.tz) || 0,
+        detonatedAt: 0,
+        launcherId: String(p.launcherId || ev.senderId || ''),
+        gameoverReason: null,
+      };
+    } else if (ev.kind === 'nuclear_detonated') {
+      memWwiiiState = {
+        ...memWwiiiState,
+        active: true,
+        launching: false,
+        impactX: Number(p.x) ?? memWwiiiState.impactX,
+        impactY: Number(p.y) ?? memWwiiiState.impactY,
+        impactZ: Number(p.z) ?? memWwiiiState.impactZ,
+        detonatedAt: Number(p.detonatedAt) || now,
+      };
+    } else if (ev.kind === 'wwiii_gameover') {
+      memWwiiiState = {
+        ...memWwiiiState,
+        active: true,
+        launching: false,
+        gameoverReason: 'wwiii',
+      };
     }
 
     if (!memEvents.some((m) => m.id === ev.id)) {
@@ -256,5 +349,6 @@ export async function syncArenaState(params: {
     companions,
     mines: Array.from(memMines.values()),
     events: memEvents.filter((e) => e.createdAt > since),
+    wwiiiState: memWwiiiState,
   };
 }

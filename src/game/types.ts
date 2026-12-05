@@ -39,9 +39,27 @@ export type VehicleId =
   | 'blackhawk'
   | 'armed_drone'
   | 'kamikaze_drone'
-  | 'kamikaze_car';
+  | 'kamikaze_car'
+  | 't90'
+  | 'nuclear_truck';
 
 export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
+
+export interface WwiiiState {
+  active: boolean;
+  launching: boolean;
+  launchAt: number;
+  impactAt: number;
+  originX: number;
+  originY: number;
+  originZ: number;
+  impactX: number;
+  impactY: number;
+  impactZ: number;
+  detonatedAt: number;
+  launcherId: string;
+  gameoverReason: 'wwiii' | null;
+}
 
 export interface PlayerProfile {
   fullName: string;
@@ -112,6 +130,8 @@ export interface SkinSpec {
   accentHex: string;
 }
 
+export type PeekStance = 'none' | 'peek_left' | 'peek_right' | 'blind_left' | 'blind_right';
+
 export interface NetworkPlayer {
   id: string;
   name: string;
@@ -139,6 +159,7 @@ export interface NetworkPlayer {
   kills: number;
   cardsCollected: number[];
   crouched?: boolean;
+  peekMode?: PeekStance;
   isLoud?: boolean;
   frozenUntil?: number;
   evilEyeReadyAt?: number;

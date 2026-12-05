@@ -27,12 +27,14 @@ import {
 } from './src/server/sessionStore.ts';
 import {
   applyArmorDamageSplit,
+  applyWwiiiNuclearHit,
   ARMOR_MAX,
   canUnlockWhitebox,
   CHINA_ROBOT_DOG_DAMAGE,
   CHINA_ROBOT_DOG_DURATION_MS,
   CHINA_ROBOT_DOG_MAX_HP,
   computeBlastFalloff,
+  computeVehicleCrushDamage,
   computeVehicleWeaponDamage,
   computeWeaponDamage,
   COUNTRY_SPECIAL_COOLDOWN_MS,
@@ -42,10 +44,13 @@ import {
   EVIL_EYES_RANGE,
   getCountryRespawnSpec,
   getDefaultWeaponForCountry,
+  isPickupAllowedInWwiii,
   isWeaponAllowedForCountry,
   MINE_BLAST_RADIUS,
+  normalizePeekStance,
   RUSSIA_CRUISE_DAMAGE,
   RUSSIA_CRUISE_RADIUS,
+  stepWwiiiRadiationTick,
   UK_FPV_BLAST_DAMAGE,
   UK_FPV_BLAST_RADIUS,
   UK_FPV_MAX_DURATION_MS,
@@ -54,6 +59,9 @@ import {
   USA_UAV_RADIUS,
   VEHICLES,
   WEAPONS,
+  WWIII_NUKE_FLIGHT_MS,
+  WWIII_NUKE_KILL_RADIUS,
+  WWIII_RADIATION_INTERVAL_MS,
 } from './src/game/rules.ts';
 import { BLACKBOX_CHALLENGES } from './src/game/cipherChallenges.ts';
 import {
@@ -76,6 +84,7 @@ import type {
   NetworkPlayer,
   VehicleId,
   WeaponId,
+  WwiiiState,
 } from './src/game/types.ts';
 
 dotenv.config();
@@ -94,6 +103,8 @@ const companions = new Map<string, NetworkCompanion>();
 const fpvDrones = new Map<string, NetworkFpvDrone>();
 const killFeed: KillFeedItem[] = [];
 
+const vehicleRamCooldowns = new Map<string, number>();
+
 let matchWinner: {
   winnerId: string;
   winnerName: string;
@@ -102,6 +113,40 @@ let matchWinner: {
   kills: number;
   timestamp: number;
 } | null = null;
+
+function createDefaultWwiiiState(): WwiiiState {
+  return {
+    active: false,
+    launching: false,
+    launchAt: 0,
+    impactAt: 0,
+    originX: 0,
+    originY: 0,
+    originZ: 0,
+    impactX: 0,
+    impactY: 0,
+    impactZ: 0,
+    detonatedAt: 0,
+    launcherId: '',
+    gameoverReason: null,
+  };
+}
+
+let wwiiiState: WwiiiState = createDefaultWwiiiState();
+let wwiiiLaunchTimer: ReturnType<typeof setTimeout> | null = null;
+let wwiiiGameoverTimer: ReturnType<typeof setTimeout> | null = null;
+
+function resetWwiiiState() {
+  if (wwiiiLaunchTimer) {
+    clearTimeout(wwiiiLaunchTimer);
+    wwiiiLaunchTimer = null;
+  }
+  if (wwiiiGameoverTimer) {
+    clearTimeout(wwiiiGameoverTimer);
+    wwiiiGameoverTimer = null;
+  }
+  wwiiiState = createDefaultWwiiiState();
+}
 
 function getOccupiedSupplyNodes(excludeId?: string): Array<{ x: number; z: number }> {
   const occupied: Array<{ x: number; z: number }> = [];
@@ -168,6 +213,7 @@ function grantPickupToPlayer(
   pickup: NetworkPickup
 ): boolean {
   if (!pickup.active || player.vehicleId !== 'none') return false;
+  if (wwiiiState.active && !isPickupAllowedInWwiii(pickup.type)) return false;
   const maxArmor = player.maxArmor || ARMOR_MAX;
   let refillAll = false;
   if (pickup.type === 'armor') {
@@ -246,7 +292,155 @@ function buildStateSnapshot() {
     fpvDrones: Array.from(fpvDrones.values()),
     killFeed,
     matchWinner,
+    wwiiiState,
   };
+}
+
+function finalizeWwiiiGameover() {
+  if (!wwiiiState.active || wwiiiState.gameoverReason === 'wwiii') return;
+  wwiiiState.gameoverReason = 'wwiii';
+  const playerList: NetworkPlayer[] = [];
+  for (const { player } of clients.values()) {
+    playerList.push(player);
+  }
+  pushFeed('WWIII NUCLEAR ANNIHILATION — All operatives perished. Session ended.', 'victory');
+  broadcast({
+    type: 'wwiii_gameover',
+    players: playerList,
+    wwiiiState,
+  });
+  broadcast(buildStateSnapshot());
+}
+
+function checkWwiiiMatchEnd(delayIfImmediateMs = 0) {
+  if (!wwiiiState.active || wwiiiState.gameoverReason === 'wwiii' || clients.size === 0) return;
+  let aliveCount = 0;
+  for (const { player } of clients.values()) {
+    if (player.alive) aliveCount += 1;
+  }
+  if (aliveCount === 0) {
+    if (delayIfImmediateMs > 0) {
+      if (!wwiiiGameoverTimer) {
+        wwiiiGameoverTimer = setTimeout(() => {
+          wwiiiGameoverTimer = null;
+          finalizeWwiiiGameover();
+        }, delayIfImmediateMs);
+      }
+    } else {
+      finalizeWwiiiGameover();
+    }
+  }
+}
+
+function detonateWwiiiNuke(launcher: NetworkPlayer | null, tx: number, ty: number, tz: number) {
+  wwiiiLaunchTimer = null;
+  const now = Date.now();
+  wwiiiState = {
+    ...wwiiiState,
+    active: true,
+    launching: false,
+    impactX: tx,
+    impactY: ty,
+    impactZ: tz,
+    detonatedAt: now,
+  };
+
+  // Clear all active respawn timers (no respawn allowed once WWIII hits)
+  for (const t of respawnTimers.values()) clearTimeout(t);
+  respawnTimers.clear();
+
+  // Dismiss all healing / armor / campfire pickups; only ammo remains
+  for (const pickup of pickups.values()) {
+    if (!isPickupAllowedInWwiii(pickup.type)) {
+      pickup.active = false;
+      pickup.respawnAt = 0;
+    }
+  }
+
+  for (const { ws: cws, player: p } of clients.values()) {
+    p.respawnAt = 0;
+    if (!p.alive) continue;
+    const dist = Math.hypot(p.x - tx, p.z - tz);
+    const outcome = applyWwiiiNuclearHit(p.hp, p.armor || 0, dist, WWIII_NUKE_KILL_RADIUS);
+    p.hp = outcome.nextHp;
+    p.armor = outcome.nextArmor;
+
+    if (outcome.killedImmediately) {
+      p.alive = false;
+      if (p.inFpvDrone) {
+        p.inFpvDrone = false;
+        fpvDrones.delete(p.id);
+        sendTo(cws, { type: 'fpv_ended', reason: 'eliminated' });
+      }
+      if (p.inRobotDog) {
+        p.inRobotDog = false;
+        for (const [cid, comp] of companions.entries()) {
+          if (comp.ownerId === p.id) companions.delete(cid);
+        }
+        sendTo(cws, { type: 'dog_ended', reason: 'eliminated' });
+      }
+      if (launcher && launcher.id !== p.id) {
+        launcher.kills += 1;
+        launcher.score += p.vehicleId !== 'none' ? 350 : 100;
+      }
+      pushFeed(`${p.name || 'Operative'} was vaporized by Nuclear ICBM`, 'victory');
+      sendTo(cws, {
+        type: 'damaged',
+        amount: p.maxHp,
+        armorAbsorbed: 0,
+        hp: 0,
+        armor: 0,
+        fromId: launcher?.id || null,
+      });
+      broadcast({
+        type: 'player_eliminated',
+        targetId: p.id,
+        attackerId: launcher?.id || null,
+        x: p.x,
+        y: p.y,
+        z: p.z,
+        wasVehicle: p.vehicleId !== 'none',
+        respawnAt: 0,
+        respawnSec: 0,
+        respawnMessage: 'WWIII Nuclear Fallout — No Respawn',
+      });
+    } else {
+      sendTo(cws, {
+        type: 'damaged',
+        amount: Math.max(1, Math.round(p.maxHp * 0.5)),
+        armorAbsorbed: 0,
+        hp: p.hp,
+        armor: p.armor,
+        fromId: launcher?.id || null,
+      });
+    }
+  }
+
+  for (const [cid, comp] of companions.entries()) {
+    const dist = Math.hypot(comp.x - tx, comp.z - tz);
+    if (dist <= WWIII_NUKE_KILL_RADIUS) {
+      companions.delete(cid);
+      const ownerEntry = clients.get(comp.ownerId);
+      if (ownerEntry) {
+        ownerEntry.player.inRobotDog = false;
+        sendTo(ownerEntry.ws, { type: 'dog_ended', reason: 'destroyed' });
+      }
+    }
+  }
+  detonateMinesInBlast(launcher, tx, ty, tz, WWIII_NUKE_KILL_RADIUS, 1);
+
+  pushFeed('WWIII DECLARED — Blackbox Mission Dismissed · Radiation Active!', 'victory');
+  broadcast({
+    type: 'nuclear_detonated',
+    x: tx,
+    y: ty,
+    z: tz,
+    killRadius: WWIII_NUKE_KILL_RADIUS,
+    detonatedAt: now,
+    wwiiiState,
+  });
+  broadcast(buildStateSnapshot());
+  checkWwiiiMatchEnd(4600);
 }
 
 function applyAreaBlast(
@@ -384,10 +578,11 @@ function applyDamageToPlayer(
     }
 
     const respawnSpec = getCountryRespawnSpec(target.country);
-    const respawnAt = Date.now() + respawnSpec.ms;
+    const blockRespawn = wwiiiState.active;
+    const respawnAt = blockRespawn ? 0 : Date.now() + respawnSpec.ms;
     target.respawnAt = respawnAt;
 
-    if (targetEntry && !target.isAdmin) {
+    if (targetEntry && !target.isAdmin && !blockRespawn) {
       markParticipantDead(
         targetEntry.signals,
         respawnSpec.ms,
@@ -406,15 +601,24 @@ function applyDamageToPlayer(
       z: target.z,
       wasVehicle: isVehicle,
       respawnAt,
-      respawnSec: respawnSpec.seconds,
-      respawnMessage: respawnSpec.message,
+      respawnSec: blockRespawn ? 0 : respawnSpec.seconds,
+      respawnMessage: blockRespawn
+        ? 'WWIII Nuclear Fallout — No Respawn Allowed'
+        : respawnSpec.message,
     });
     broadcast(buildStateSnapshot());
 
     const existingTimer = respawnTimers.get(target.id);
     if (existingTimer) clearTimeout(existingTimer);
+    if (blockRespawn) {
+      respawnTimers.delete(target.id);
+      checkWwiiiMatchEnd(1200);
+      return;
+    }
+
     const timer = setTimeout(() => {
       respawnTimers.delete(target.id);
+      if (wwiiiState.active) return;
       const entry = clients.get(target.id);
       if (!entry) return;
       const spawn = getSpawnPosition(entry.player.vehicleId);
@@ -538,6 +742,7 @@ async function startServer() {
         pushFeed('Admin ended the current game session!', 'victory');
       } else {
         matchWinner = null;
+        resetWwiiiState();
         mines.clear();
         evilEyeCasts.clear();
         companions.clear();
@@ -545,7 +750,8 @@ async function startServer() {
         resetPickups();
         pushFeed('Admin started a fresh match session!', 'card');
       }
-      broadcast({ type: 'session_updated', action, session });
+      broadcast({ type: 'session_updated', action, session, wwiiiState });
+      broadcast(buildStateSnapshot());
       await syncArenaState({
         events: [
           {
@@ -870,6 +1076,10 @@ async function startServer() {
             : getDefaultWeaponForCountry(player.country);
         }
         player.crouched = Boolean(msg.crouched);
+        player.peekMode =
+          player.vehicleId === 'none' && !player.inRobotDog && !player.inFpvDrone
+            ? normalizePeekStance(msg.peekMode)
+            : 'none';
         player.isLoud = Boolean(msg.isLoud);
 
         // Check armed proximity mines indiscriminately — ANY player (including placer) triggers and dies
@@ -903,6 +1113,7 @@ async function startServer() {
         // Check supply station pickups & campfire resting
         for (const pickup of pickups.values()) {
           if (!pickup.active) continue;
+          if (wwiiiState.active && !isPickupAllowedInWwiii(pickup.type)) continue;
           const d = Math.hypot(player.x - pickup.x, player.z - pickup.z);
           if (pickup.type === 'campfire' && d < 3.5 && player.hp < player.maxHp) {
             player.hp = Math.min(player.maxHp, player.hp + 0.6);
@@ -923,6 +1134,7 @@ async function startServer() {
         const pid = typeof msg.pickupId === 'string' ? msg.pickupId : '';
         const pickup = pickups.get(pid);
         if (!pickup || !pickup.active || pickup.type === 'campfire') return;
+        if (wwiiiState.active && !isPickupAllowedInWwiii(pickup.type)) return;
         const d = Math.hypot(player.x - pickup.x, player.z - pickup.z);
         if (d < 3.5) {
           grantPickupToPlayer(ws, player, pickup);
@@ -985,6 +1197,7 @@ async function startServer() {
             : getDefaultWeaponForCountry(player.country);
         const isSecondary = Boolean(msg.isSecondary);
         const fromDog = Boolean(msg.fromDog);
+        const isHeadshot = Boolean(msg.isHeadshot);
         if (typeof msg.hitPlayerId === 'string') {
           const target = clients.get(msg.hitPlayerId)?.player;
           if (target && target.id !== player.id && target.alive) {
@@ -996,14 +1209,14 @@ async function startServer() {
                 ? (target.vehicleId !== 'none' ? Math.round(CHINA_ROBOT_DOG_DAMAGE * 0.45) : CHINA_ROBOT_DOG_DAMAGE)
                 : player.vehicleId !== 'none'
                   ? computeVehicleWeaponDamage(player.vehicleId, isSecondary, target.vehicleId)
-                  : computeWeaponDamage(weaponId, target.vehicleId, dist);
+                  : computeWeaponDamage(weaponId, target.vehicleId, dist, isHeadshot);
               const label = fromDog
                 ? 'PLA Robot Dog Turret'
                 : player.vehicleId !== 'none'
                   ? isSecondary
                     ? `${vSpec.name} Missile`
                     : vSpec.name
-                  : WEAPONS[weaponId].name;
+                  : `${WEAPONS[weaponId].name}${isHeadshot && target.vehicleId === 'none' ? ' Headshot' : ''}`;
               applyDamageToPlayer(player, target, dmg, label);
             }
           }
@@ -1112,6 +1325,82 @@ async function startServer() {
           }
         }
         detonateMinesInBlast(player, ex, ey, ez, radius, 1);
+        return;
+      }
+
+      if (msg.type === 'vehicle_ram' && player.alive && !isFrozen) {
+        if (!player.isAdmin) return;
+        if (player.vehicleId !== 't90' && player.vehicleId !== 'nuclear_truck') return;
+        const targetId = typeof msg.targetId === 'string' ? msg.targetId : '';
+        const target = clients.get(targetId)?.player;
+        if (!target || !target.alive || target.id === player.id) return;
+        const dist = Math.hypot(target.x - player.x, target.z - player.z);
+        if (dist > 7.5 || Math.abs(target.y - player.y) > 4.2) return;
+        const nowRam = Date.now();
+        const ramKey = `${player.id}:${target.id}`;
+        if (nowRam - (vehicleRamCooldowns.get(ramKey) || 0) < 650) return;
+        vehicleRamCooldowns.set(ramKey, nowRam);
+        const speed = Number.isFinite(Number(msg.speed)) ? Number(msg.speed) : Math.hypot(player.vx || 0, player.vz || 0);
+        const alignment = Number.isFinite(Number(msg.alignment)) ? Number(msg.alignment) : 1;
+        const dmg = computeVehicleCrushDamage(player.vehicleId, speed, alignment);
+        if (dmg > 0) {
+          applyDamageToPlayer(
+            player,
+            target,
+            dmg,
+            player.vehicleId === 't90' ? 'T-90 Panzer Crush' : 'ICBM Handler Crush'
+          );
+        }
+        return;
+      }
+
+      if (msg.type === 'admin_launch_nuke' && player.alive && !isFrozen) {
+        if (!player.isAdmin || player.vehicleId !== 'nuclear_truck') return;
+        if (wwiiiState.active || wwiiiState.launching) return;
+        const rawTx = Number(msg.tx);
+        const rawTz = Number(msg.tz);
+        if (!Number.isFinite(rawTx) || !Number.isFinite(rawTz)) return;
+        const tx = Math.max(-136, Math.min(136, rawTx));
+        const tz = Math.max(-136, Math.min(136, rawTz));
+        const ty = groundHeightAt(tx, tz);
+        const ox = player.x;
+        const oy = player.y + 3.4;
+        const oz = player.z;
+        const launchAt = Date.now();
+        const impactAt = launchAt + WWIII_NUKE_FLIGHT_MS;
+        wwiiiState = {
+          active: false,
+          launching: true,
+          launchAt,
+          impactAt,
+          originX: ox,
+          originY: oy,
+          originZ: oz,
+          impactX: tx,
+          impactY: ty,
+          impactZ: tz,
+          detonatedAt: 0,
+          launcherId: player.id,
+          gameoverReason: null,
+        };
+        pushFeed(`${player.name || 'Command'} launched an RS-24 Strategic Nuclear ICBM!`, 'vehicle');
+        broadcast({
+          type: 'nuclear_launched',
+          launcherId: player.id,
+          ox,
+          oy,
+          oz,
+          tx,
+          ty,
+          tz,
+          launchAt,
+          impactAt,
+          wwiiiState,
+        });
+        broadcast(buildStateSnapshot());
+        wwiiiLaunchTimer = setTimeout(() => {
+          detonateWwiiiNuke(player, tx, ty, tz);
+        }, WWIII_NUKE_FLIGHT_MS);
         return;
       }
 
@@ -1516,6 +1805,15 @@ async function startServer() {
       }
 
       if (msg.type === 'unlock_blackbox' && player.alive && !isFrozen) {
+        if (wwiiiState.active) {
+          sendTo(ws, {
+            type: 'blackbox_result',
+            boxId: Number(msg.boxId) || 0,
+            ok: false,
+            error: 'Blackbox Operation dismissed — WWIII Nuclear Fallout active.',
+          });
+          return;
+        }
         const boxId = Number(msg.boxId);
         const key = typeof msg.key === 'string' ? msg.key : '';
         const box = BLACKBOX_CHALLENGES.find((b) => b.id === boxId);
@@ -1561,6 +1859,14 @@ async function startServer() {
       }
 
       if (msg.type === 'unlock_whitebox' && player.alive && !isFrozen) {
+        if (wwiiiState.active) {
+          sendTo(ws, {
+            type: 'whitebox_result',
+            ok: false,
+            error: 'Blackbox Operation dismissed — WWIII Nuclear Fallout active.',
+          });
+          return;
+        }
         const dist = Math.hypot(player.x - WHITEBOX_POS.x, player.z - WHITEBOX_POS.z);
         if (dist > 12) {
           sendTo(ws, {
@@ -1599,6 +1905,9 @@ async function startServer() {
 
       if (msg.type === 'reset_match') {
         matchWinner = null;
+        resetWwiiiState();
+        for (const t of respawnTimers.values()) clearTimeout(t);
+        respawnTimers.clear();
         mines.clear();
         evilEyeCasts.clear();
         companions.clear();
@@ -1612,6 +1921,7 @@ async function startServer() {
           cp.hp = cp.maxHp;
           cp.armor = 0;
           cp.alive = true;
+          cp.respawnAt = 0;
           cp.cardsCollected = [];
           cp.score = 0;
           cp.kills = 0;
@@ -1619,6 +1929,7 @@ async function startServer() {
           cp.evilEyeReadyAt = 0;
           cp.specialReadyAt = 0;
           cp.inFpvDrone = false;
+          cp.inRobotDog = false;
           playerMinesLeft.set(cp.id, 1);
           sendTo(cws, {
             type: 'match_reset',
@@ -1628,6 +1939,7 @@ async function startServer() {
             yaw: spawn.yaw,
             hp: cp.hp,
             armor: 0,
+            wwiiiState,
           });
         }
         broadcast(buildStateSnapshot());
@@ -1654,6 +1966,11 @@ async function startServer() {
   setInterval(() => {
     const now = Date.now();
     for (const pickup of pickups.values()) {
+      if (wwiiiState.active && !isPickupAllowedInWwiii(pickup.type)) {
+        pickup.active = false;
+        pickup.respawnAt = 0;
+        continue;
+      }
       if (!pickup.active && pickup.respawnAt > 0 && now >= pickup.respawnAt) {
         if (pickup.type !== 'campfire') {
           const nextNode = pickRandomSupplyNode(getOccupiedSupplyNodes(pickup.id));
@@ -1694,6 +2011,58 @@ async function startServer() {
       broadcast(buildStateSnapshot());
     }
   }, 50);
+
+  // WWIII Radiation tick (1s): decrements surviving players' score by -1 and drains radiation HP until all perish
+  setInterval(() => {
+    if (!wwiiiState.active || wwiiiState.gameoverReason === 'wwiii' || clients.size === 0) return;
+    let changed = false;
+    for (const { ws: cws, player: p } of clients.values()) {
+      if (!p.alive) continue;
+      const tick = stepWwiiiRadiationTick(p.hp, p.score, p.alive);
+      p.hp = tick.nextHp;
+      p.score = tick.nextScore;
+      changed = true;
+      sendTo(cws, {
+        type: 'wwiii_radiation_tick',
+        hp: p.hp,
+        score: p.score,
+        armor: p.armor || 0,
+      });
+      if (tick.diedFromRadiation) {
+        p.alive = false;
+        p.respawnAt = 0;
+        if (p.inFpvDrone) {
+          p.inFpvDrone = false;
+          fpvDrones.delete(p.id);
+          sendTo(cws, { type: 'fpv_ended', reason: 'eliminated' });
+        }
+        if (p.inRobotDog) {
+          p.inRobotDog = false;
+          for (const [cid, comp] of companions.entries()) {
+            if (comp.ownerId === p.id) companions.delete(cid);
+          }
+          sendTo(cws, { type: 'dog_ended', reason: 'eliminated' });
+        }
+        pushFeed(`${p.name || 'Operative'} succumbed to WWIII Fallout Radiation`, 'kill');
+        broadcast({
+          type: 'player_eliminated',
+          targetId: p.id,
+          attackerId: null,
+          x: p.x,
+          y: p.y,
+          z: p.z,
+          wasVehicle: p.vehicleId !== 'none',
+          respawnAt: 0,
+          respawnSec: 0,
+          respawnMessage: 'WWIII Radiation Fallout — No Respawn Allowed',
+        });
+      }
+    }
+    if (changed) {
+      broadcast(buildStateSnapshot());
+      checkWwiiiMatchEnd(600);
+    }
+  }, WWIII_RADIATION_INTERVAL_MS);
 
   // Vite middleware in dev, static dist in prod
   const isProd = process.env.NODE_ENV === 'production';

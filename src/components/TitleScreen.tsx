@@ -232,7 +232,7 @@ export function TitleScreen({
             data-testid="version-badge"
             className="hidden sm:inline-flex items-center px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/60 font-mono-tabular text-[11px] font-bold tracking-wider text-amber-300"
           >
-            v1.1.0
+            v1.2.0 · WWIII
           </span>
         </div>
 
@@ -683,7 +683,7 @@ export function TitleScreen({
       {/* Single flat control-hint line in bottom safe margin */}
       <div className="flex justify-center">
         <div className="bg-[#0b1018]/80 border border-white/10 px-3.5 py-1 rounded text-center text-xs text-slate-200 tracking-wide">
-          WASD Move · Mouse Aim &amp; Fire · RMB Scope · 1–8 Weapons · G Country Special · E Inspect Box
+          WASD/ZQSD Move · Q/E (AZERTY A/E) Peek · QQ/EE Blind Fire · Mouse Aim &amp; Fire · RMB Scope · 1–8 Weapons · G Special · E Inspect
         </div>
       </div>
     </div>

@@ -2,16 +2,21 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   abbreviatePlayerName,
+  ADMIN_VEHICLES,
   applyArmorDamageSplit,
+  applyWwiiiNuclearHit,
   ARMOR_MAX,
   canUnlockWhitebox,
+  canUseBlindFireCornerCamera,
   CHINA_ROBOT_DOG_DAMAGE,
   CHINA_ROBOT_DOG_DURATION_MS,
   CHINA_ROBOT_DOG_MAX_HP,
   computeBlastFalloff,
+  computeVehicleCrushDamage,
   computeVehicleWeaponDamage,
   computeWeaponDamage,
   COUNTRY_SPECIAL_COOLDOWN_MS,
+  createInitialPeekState,
   doesEntityTriggerMine,
   EVIL_EYES_COOLDOWN_MS,
   EVIL_EYES_FREEZE_MS,
@@ -24,22 +29,32 @@ import {
   getDefaultWeaponForCountry,
   getFpsStatusTone,
   getPingStatusTone,
+  getPeekStanceSide,
   getScopeZoomSpec,
   getVehicleChaseCameraOffset,
   getWeaponBallistics,
   getWeaponInitialAmmo,
   getWeaponInitialReserve,
   getWeaponMaxReserve,
+  isBlindFireStance,
+  isLethalHeadshotSniper,
   isMineArmed,
   isOperativeLoud,
+  isPickupAllowedInWwiii,
   isSniperWeapon,
   isThirdPersonVehicle,
   isWeaponAllowedForCountry,
   MINE_ARMING_DELAY_MS,
   MINE_BLAST_RADIUS,
+  normalizePeekStance,
+  OTHER_SNIPER_DAMAGE,
+  resolvePeekSideFromCode,
   RUSSIA_CRUISE_DAMAGE,
   RUSSIA_CRUISE_RADIUS,
   SESSION_RULE_AGREEMENT,
+  SNIPER_LETHAL_HEADSHOT_DAMAGE,
+  stepPeekStateOnTap,
+  stepWwiiiRadiationTick,
   UK_FPV_BLAST_DAMAGE,
   UK_FPV_MAX_DURATION_MS,
   USA_F35_STRIKE_DAMAGE,
@@ -47,7 +62,15 @@ import {
   VEHICLES,
   WEAPON_ORDER,
   WEAPONS,
+  WWIII_NUKE_KILL_RADIUS,
+  WWIII_RELEASE_TAG,
+  WWIII_VERSION_LABEL,
 } from './rules.ts';
+import {
+  AWM_SAMPLE_URL,
+  BARRETT_SAMPLE_URL,
+  getWeaponAudioSampleSpec,
+} from './audio.ts';
 import {
   getStructureColliders,
   groundHeightAt,
@@ -74,26 +97,64 @@ test('realistic weapon damage, snipers/RPG lethality, Batata power, and blast fa
   const aaVsHuman = computeWeaponDamage('aa', 'none', 40);
   assert.ok(aaVsJet > aaVsHuman * 2.5, 'Stinger AA should deal massive bonus damage to aircraft');
 
-  // Snipers & RPGs are lethal (100%+) against humans on clean hits
-  assert.ok(computeWeaponDamage('svd', 'none', 40) >= 95);
-  assert.ok(computeWeaponDamage('awm', 'none', 40) >= 100);
-  assert.ok(computeWeaponDamage('barrett', 'none', 40) >= 115);
+  // AWM & Barrett headshots = immediate death (even through full 100 armor)
+  assert.equal(isLethalHeadshotSniper('awm'), true);
+  assert.equal(isLethalHeadshotSniper('barrett'), true);
+  assert.equal(isLethalHeadshotSniper('svd'), false);
+  assert.equal(isLethalHeadshotSniper('qbu88'), false);
+
+  const awmHeadDmg = computeWeaponDamage('awm', 'none', 80, true);
+  const barrettHeadDmg = computeWeaponDamage('barrett', 'none', 80, true);
+  assert.equal(awmHeadDmg, SNIPER_LETHAL_HEADSHOT_DAMAGE);
+  assert.equal(barrettHeadDmg, SNIPER_LETHAL_HEADSHOT_DAMAGE);
+  assert.equal(applyArmorDamageSplit(100, 100, awmHeadDmg, false).nextHp, 0);
+  assert.equal(applyArmorDamageSplit(100, 100, barrettHeadDmg, false).nextHp, 0);
+
+  // AWM & Barrett non-headshot body hits deal heavy damage without overshadowing headshots
+  const awmBody = computeWeaponDamage('awm', 'none', 40, false);
+  const barrettBody = computeWeaponDamage('barrett', 'none', 40, false);
+  assert.ok(awmBody >= 80 && awmBody < 100);
+  assert.ok(barrettBody >= 88 && barrettBody < 100);
+
+  // Other snipers (SVD Dragunov, QBU-88) deal 75% damage (75 HP out of 100), not instant death
+  assert.equal(computeWeaponDamage('svd', 'none', 40, false), OTHER_SNIPER_DAMAGE);
+  assert.equal(computeWeaponDamage('svd', 'none', 40, true), OTHER_SNIPER_DAMAGE);
+  assert.equal(computeWeaponDamage('qbu88', 'none', 40, false), OTHER_SNIPER_DAMAGE);
+  assert.equal(computeWeaponDamage('qbu88', 'none', 40, true), OTHER_SNIPER_DAMAGE);
+  assert.equal(OTHER_SNIPER_DAMAGE, 75);
+
+  // RPGs are lethal (100%+) against humans on clean hits
   assert.ok(computeWeaponDamage('rpg', 'none', 25) >= 100);
   assert.ok(computeWeaponDamage('nlaw', 'none', 25) >= 100);
   assert.ok(computeWeaponDamage('pf89', 'none', 25) >= 100);
 
-  // Barrett vs helicopter deals serious heavy damage
+  // Barrett vs helicopter deals serious heavy anti-materiel damage
   const barrettVsHeli = computeWeaponDamage('barrett', 'blackhawk', 50);
-  assert.ok(barrettVsHeli > 240);
+  assert.ok(barrettVsHeli > 220);
+
+  // Real MP3 sample routing for AWM and Barrett snipers
+  assert.equal(getWeaponAudioSampleSpec('awm')?.url, AWM_SAMPLE_URL);
+  assert.equal(AWM_SAMPLE_URL, '/assets/aistudio/awm_279cf047.mp3');
+  assert.equal(getWeaponAudioSampleSpec('barrett')?.url, BARRETT_SAMPLE_URL);
+  assert.equal(BARRETT_SAMPLE_URL, '/assets/aistudio/barell_52eda80a.mp3');
+  assert.equal(getWeaponAudioSampleSpec('svd'), null);
+  assert.equal(getWeaponAudioSampleSpec('ak47'), null);
 
   // Batata deals serious impact damage (58 base)
   assert.equal(WEAPONS.potato.damage, 58);
   assert.ok(computeWeaponDamage('potato', 'none', 10) >= 50);
 
-  // Blast core kills inside 45% radius with 100% multiplier
-  assert.equal(computeBlastFalloff(2, 20), 1.0);
-  assert.ok(computeBlastFalloff(15, 20) >= 0.35);
+  // Blast core kills inside 22% radius with 100% multiplier and scales strictly down with distance
+  const centerBlast = computeBlastFalloff(2, 20);
+  const midBlast = computeBlastFalloff(10, 20);
+  const outerBlast = computeBlastFalloff(17, 20);
+  assert.equal(centerBlast, 1.0);
+  assert.ok(midBlast < centerBlast && midBlast > outerBlast);
+  assert.ok(outerBlast >= 0.15);
   assert.equal(computeBlastFalloff(25, 20), 0);
+
+  // RPG full hit kills 100% even through 100 armor
+  assert.equal(applyArmorDamageSplit(100, 100, WEAPONS.rpg.damage, false).nextHp, 0);
 
   assert.ok(WEAPONS.ak47.damage > 0 && VEHICLES.su57.maxHp > VEHICLES.kamikaze_drone.maxHp);
 });
@@ -374,4 +435,111 @@ test('FPS and ping telemetry formatting and status thresholds behave cleanly', (
   assert.equal(getPingStatusTone(110), 'warn');
   assert.equal(getPingStatusTone(220), 'bad');
 });
+
+test('tactical peek (Q/E & AZERTY A/E), double-tap blind fire (QQ/EE), and USA/Russia weapon corner camera', () => {
+  assert.equal(resolvePeekSideFromCode('KeyQ'), 'left');
+  assert.equal(resolvePeekSideFromCode('KeyE'), 'right');
+  assert.equal(resolvePeekSideFromCode('KeyW'), null);
+
+  let s = createInitialPeekState();
+  assert.equal(s.stance, 'none');
+
+  // Single tap Q/A -> peek_left; slow second tap -> back to center
+  s = stepPeekStateOnTap(s, 'left', 1000);
+  assert.equal(s.stance, 'peek_left');
+  assert.equal(getPeekStanceSide(s.stance), -1);
+  assert.equal(isBlindFireStance(s.stance), false);
+
+  s = stepPeekStateOnTap(s, 'left', 1600);
+  assert.equal(s.stance, 'none');
+
+  // Rapid double-tap QQ -> enters blind_left (arms out around cover, no body peek)
+  s = stepPeekStateOnTap(s, 'left', 2000);
+  assert.equal(s.stance, 'peek_left');
+  s = stepPeekStateOnTap(s, 'left', 2180);
+  assert.equal(s.stance, 'blind_left');
+  assert.equal(isBlindFireStance(s.stance), true);
+  assert.equal(getPeekStanceSide(s.stance), -1);
+
+  // Single slow tap while blind-firing does NOT accidentally drop cover; QQ double-tap leaves cleanly
+  s = stepPeekStateOnTap(s, 'left', 3000);
+  assert.equal(s.stance, 'blind_left');
+  s = stepPeekStateOnTap(s, 'left', 3900);
+  assert.equal(s.stance, 'blind_left');
+  s = stepPeekStateOnTap(s, 'left', 4080);
+  assert.equal(s.stance, 'none');
+
+  // Rapid double-tap EE -> enters blind_right, then EE exits to none
+  s = stepPeekStateOnTap(s, 'right', 5000);
+  assert.equal(s.stance, 'peek_right');
+  s = stepPeekStateOnTap(s, 'right', 5150);
+  assert.equal(s.stance, 'blind_right');
+  assert.equal(getPeekStanceSide(s.stance), 1);
+  s = stepPeekStateOnTap(s, 'right', 6000);
+  s = stepPeekStateOnTap(s, 'right', 6150);
+  assert.equal(s.stance, 'none');
+
+  // Weapon-mounted corner camera square is EXCLUSIVE to USA & Russia during blind fire
+  assert.equal(canUseBlindFireCornerCamera('usa', 'blind_left'), true);
+  assert.equal(canUseBlindFireCornerCamera('usa', 'blind_right'), true);
+  assert.equal(canUseBlindFireCornerCamera('russia', 'blind_left'), true);
+  assert.equal(canUseBlindFireCornerCamera('russia', 'blind_right'), true);
+  assert.equal(canUseBlindFireCornerCamera('usa', 'peek_left'), false);
+  assert.equal(canUseBlindFireCornerCamera('russia', 'none'), false);
+  assert.equal(canUseBlindFireCornerCamera('china', 'blind_left'), false);
+  assert.equal(canUseBlindFireCornerCamera('algeria', 'blind_right'), false);
+  assert.equal(canUseBlindFireCornerCamera('uk', 'blind_left'), false);
+
+  assert.equal(normalizePeekStance('blind_left'), 'blind_left');
+  assert.equal(normalizePeekStance('invalid'), 'none');
+});
+
+test('WWIII v1.2.0: T-90 Panzer, Russian Nuclear Handler, crush scaling, 50% corner hit, and -1 radiation drain', () => {
+  assert.equal(WWIII_VERSION_LABEL, '1.2.0');
+  assert.equal(WWIII_RELEASE_TAG, 'WWIII');
+  assert.ok(ADMIN_VEHICLES.includes('t90'));
+  assert.ok(ADMIN_VEHICLES.includes('nuclear_truck'));
+
+  // T-90 Panzer specs & 100% lethal direct hit + full shell kill
+  assert.equal(VEHICLES.t90.category, 'ground');
+  assert.ok(VEHICLES.t90.maxHp >= 800);
+  assert.ok(VEHICLES.t90.missileDamage >= 240);
+  assert.equal(applyArmorDamageSplit(100, 100, computeVehicleWeaponDamage('t90', true, 'none'), false).nextHp, 0);
+  const t90Crush = computeVehicleCrushDamage('t90', 3.5, 0.5);
+  assert.equal(applyArmorDamageSplit(100, 100, t90Crush, false).nextHp, 0, 'T-90 direct hit must deal 100% lethal damage');
+
+  // Nuclear truck crush scales proportionally from grazing brush to full center crush
+  const lightCrush = computeVehicleCrushDamage('nuclear_truck', 2.0, 0.25);
+  const fullCrush = computeVehicleCrushDamage('nuclear_truck', 12.0, 1.0);
+  assert.ok(lightCrush > 0 && lightCrush < 100);
+  assert.equal(applyArmorDamageSplit(100, 100, fullCrush, false).nextHp, 0, 'Nuclear truck direct crush kills 100%');
+
+  // WWIII nuclear strike kills nearby operatives immediately and deals 50% hit in corners
+  const nearBlast = applyWwiiiNuclearHit(100, 100, 35, WWIII_NUKE_KILL_RADIUS);
+  assert.equal(nearBlast.killedImmediately, true);
+  assert.equal(nearBlast.nextHp, 0);
+
+  const cornerBlast = applyWwiiiNuclearHit(100, 80, 140, WWIII_NUKE_KILL_RADIUS);
+  assert.equal(cornerBlast.killedImmediately, false);
+  assert.equal(cornerBlast.nextHp, 50);
+  assert.equal(cornerBlast.nextArmor, 40);
+
+  // Radiation decrements score starting to -1 and drains HP until death
+  const r1 = stepWwiiiRadiationTick(50, 0, true);
+  assert.equal(r1.nextScore, -1);
+  assert.ok(r1.nextHp < 50 && !r1.diedFromRadiation);
+
+  const rFinal = stepWwiiiRadiationTick(4, -5, true);
+  assert.equal(rFinal.nextHp, 0);
+  assert.equal(rFinal.nextScore, -6);
+  assert.equal(rFinal.diedFromRadiation, true);
+
+  // Only ammo pickups exist in WWIII
+  assert.equal(isPickupAllowedInWwiii('ammo'), true);
+  assert.equal(isPickupAllowedInWwiii('medkit'), false);
+  assert.equal(isPickupAllowedInWwiii('armor'), false);
+  assert.equal(isPickupAllowedInWwiii('campfire'), false);
+});
+
+
 

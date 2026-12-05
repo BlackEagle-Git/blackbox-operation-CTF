@@ -128,6 +128,65 @@ export function createSkyDomeTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+export function createApocalypticSkyDomeTexture(): THREE.CanvasTexture {
+  const [canvas, ctx] = createCanvas(1024, 512);
+  // WWIII Post-Nuclear orange-red apocalyptic sky matched seamlessly to horizon fog (#9a3412)
+  const grad = ctx.createLinearGradient(0, 0, 0, 512);
+  grad.addColorStop(0.0, '#2a0705');
+  grad.addColorStop(0.22, '#691509');
+  grad.addColorStop(0.38, '#a42c0d');
+  grad.addColorStop(0.49, '#c94916');
+  grad.addColorStop(0.56, '#9a3412');
+  grad.addColorStop(1.0, '#5a1e0c');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 1024, 512);
+
+  // Nuclear ember horizon glow
+  const glow = ctx.createRadialGradient(520, 224, 18, 520, 224, 340);
+  glow.addColorStop(0.0, 'rgba(255, 165, 64, 0.72)');
+  glow.addColorStop(0.24, 'rgba(234, 72, 20, 0.45)');
+  glow.addColorStop(0.65, 'rgba(130, 24, 10, 0.16)');
+  glow.addColorStop(1.0, 'rgba(40, 8, 5, 0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, 1024, 512);
+
+  // Dark soot & ash cloud bands drifting across the red sky
+  for (let i = 0; i < 55; i++) {
+    const cx = hash2d(i, 71) * 1024;
+    const cy = 60 + hash2d(i, 89) * 160;
+    const rw = 80 + hash2d(i, 43) * 170;
+    const rh = 14 + hash2d(i, 57) * 24;
+    const cg = ctx.createRadialGradient(cx, cy, 4, cx, cy, rw);
+    cg.addColorStop(0, i % 3 === 0 ? 'rgba(42, 10, 6, 0.38)' : 'rgba(235, 88, 28, 0.2)');
+    cg.addColorStop(0.6, 'rgba(105, 24, 10, 0.14)');
+    cg.addColorStop(1, 'rgba(80, 20, 8, 0)');
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(1, rh / rw);
+    ctx.translate(-cx, -cy);
+    ctx.fillStyle = cg;
+    ctx.fillRect(cx - rw, cy - rw, rw * 2, rw * 2);
+    ctx.restore();
+  }
+
+  // Smoky burnt-crimson distant horizon ridge silhouette (blends into orange fog cleanly)
+  ctx.fillStyle = '#7c280e';
+  ctx.beginPath();
+  ctx.moveTo(0, 272);
+  for (let x = 0; x <= 1024; x += 16) {
+    const ridge = Math.sin(x * 0.018) * 5 + Math.cos(x * 0.043) * 3;
+    ctx.lineTo(x, 257 - Math.abs(ridge));
+  }
+  ctx.lineTo(1024, 300);
+  ctx.lineTo(0, 300);
+  ctx.closePath();
+  ctx.fill();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 export function createForestGroundTextures(maxAnisotropy: number) {
   const size = 512;
   const [albedoCanvas, ctx] = createCanvas(size, size);

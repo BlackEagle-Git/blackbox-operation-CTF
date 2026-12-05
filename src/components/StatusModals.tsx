@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Flag, Play, RotateCcw, Shield, Square, Trash2, Trophy } from 'lucide-react';
+import { AlertTriangle, Flag, Play, RotateCcw, Shield, Square, Trash2, Trophy } from 'lucide-react';
 import { ADMIN_VEHICLES, VEHICLES } from '../game/rules.ts';
 import type { HighScoreEntry, VehicleId } from '../game/types.ts';
 
@@ -176,6 +176,7 @@ interface VictoryModalProps {
   kills: number;
   cardsCollected: number;
   highScores: HighScoreEntry[];
+  gameoverReason?: 'whitebox' | 'wwiii' | null;
   onPlayAgain: () => void;
   onReturnTitle: () => void;
 }
@@ -187,39 +188,73 @@ export function VictoryModal({
   kills,
   cardsCollected,
   highScores,
+  gameoverReason = 'whitebox',
   onPlayAgain,
   onReturnTitle,
 }: VictoryModalProps) {
+  const isWwiii = gameoverReason === 'wwiii';
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-black/75">
       <div className="cryzen-panel w-full max-w-lg rounded p-6 space-y-5">
         <div className="text-center space-y-2 border-b border-white/10 pb-4">
-          <div className="inline-flex items-center justify-center w-12 h-12 rounded bg-amber-500/20 border border-amber-500/60 text-amber-400">
-            <Flag className="w-6 h-6" />
+          <div
+            className={`inline-flex items-center justify-center w-12 h-12 rounded border ${
+              isWwiii
+                ? 'bg-orange-600/25 border-orange-500/70 text-orange-400'
+                : 'bg-amber-500/20 border-amber-500/60 text-amber-400'
+            }`}
+          >
+            {isWwiii ? <AlertTriangle className="w-6 h-6" /> : <Flag className="w-6 h-6" />}
           </div>
-          <div className="text-xs font-mono-tabular uppercase tracking-widest text-amber-400">
-            Whitebox Laptop Unlocked · EEDIS Lab Flag Raised
+          <div
+            className={`text-xs font-mono-tabular uppercase tracking-widest ${
+              isWwiii ? 'text-orange-400' : 'text-amber-400'
+            }`}
+          >
+            {isWwiii
+              ? 'WWIII Nuclear Annihilation · All Survivors Lost to Fallout'
+              : 'Whitebox Laptop Unlocked · EEDIS Lab Flag Raised'}
           </div>
           <h2 className="font-display text-3xl font-bold text-white">
-            THE PRINCE OF THE GAME
+            {isWwiii ? 'WORLD WAR III — END OF MATCH' : 'THE PRINCE OF THE GAME'}
           </h2>
           <p className="text-sm text-slate-300">
-            <span className="font-semibold text-amber-300">{winnerName}</span> ({winnerCountry.toUpperCase()}) unlocked all 20 Military Secret Cards.
+            {isWwiii ? (
+              <>
+                Nuclear strike by <span className="font-semibold text-orange-300">{winnerName}</span> destroyed the battlefield, crushed all buildings, and ended the Blackbox operation.
+              </>
+            ) : (
+              <>
+                <span className="font-semibold text-amber-300">{winnerName}</span> ({winnerCountry.toUpperCase()}) unlocked all 20 Military Secret Cards.
+              </>
+            )}
           </p>
         </div>
 
         <div className="grid grid-cols-3 gap-3 text-center">
           <div className="bg-[#090c11] border border-white/10 rounded p-3">
             <div className="text-[11px] text-slate-400">Your Score</div>
-            <div className="font-mono-tabular text-xl font-bold text-amber-400">{score}</div>
+            <div
+              className={`font-mono-tabular text-xl font-bold ${
+                score < 0 ? 'text-rose-400' : 'text-amber-400'
+              }`}
+            >
+              {score}
+            </div>
           </div>
           <div className="bg-[#090c11] border border-white/10 rounded p-3">
             <div className="text-[11px] text-slate-400">Eliminations</div>
             <div className="font-mono-tabular text-xl font-bold text-white">{kills}</div>
           </div>
           <div className="bg-[#090c11] border border-white/10 rounded p-3">
-            <div className="text-[11px] text-slate-400">Cards</div>
-            <div className="font-mono-tabular text-xl font-bold text-emerald-400">{cardsCollected}/20</div>
+            <div className="text-[11px] text-slate-400">{isWwiii ? 'Mission' : 'Cards'}</div>
+            <div
+              className={`font-mono-tabular font-bold ${
+                isWwiii ? 'text-sm text-rose-400 pt-1' : 'text-xl text-emerald-400'
+              }`}
+            >
+              {isWwiii ? 'DISMISSED' : `${cardsCollected}/20`}
+            </div>
           </div>
         </div>
 
@@ -246,7 +281,7 @@ export function VictoryModal({
             className="flex-1 py-2.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-display font-bold rounded flex items-center justify-center gap-2 transition-colors"
           >
             <RotateCcw className="w-4 h-4" />
-            <span>Play Again</span>
+            <span>{isWwiii ? 'Deploy Fresh Match' : 'Play Again'}</span>
           </button>
           <button
             type="button"

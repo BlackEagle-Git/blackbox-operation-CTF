@@ -407,6 +407,21 @@ export function getStructureColliders(): ColliderBox[] {
   return boxes;
 }
 
+export function getRubbleColliders(): ColliderBox[] {
+  const boxes: ColliderBox[] = [];
+  for (const prop of getEnvironmentCoverSpecs()) {
+    const ph = groundHeightAt(prop.x, prop.z);
+    boxes.push({
+      minX: prop.x - prop.collisionRadius,
+      maxX: prop.x + prop.collisionRadius,
+      minZ: prop.z - prop.collisionRadius,
+      maxZ: prop.z + prop.collisionRadius,
+      maxY: ph + (prop.kind === 'log' ? 0.9 : prop.scaleY * 1.4),
+    });
+  }
+  return boxes;
+}
+
 export function resolvePlayerWorldCollision(
   x: number,
   z: number,

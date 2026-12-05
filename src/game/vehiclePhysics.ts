@@ -233,7 +233,9 @@ export function stepVehiclePhysics(
     return;
   }
 
-  // 4. GROUND WHEELED UGV PHYSICS (Kamikaze RC Bot)
+  // 4. GROUND WHEELED / TRACKED VEHICLE PHYSICS (Kamikaze RC Bot, T-90 Panzer, Russian Nuclear Handler)
+  const isTank = vehicleId === 't90';
+  const isNukeTruck = vehicleId === 'nuclear_truck';
   const targetSpd =
     input.forwardIn > 0
       ? (input.boost ? spec.maxSpeed : spec.cruiseSpeed) * input.forwardIn
@@ -241,15 +243,26 @@ export function stepVehiclePhysics(
       ? spec.minSpeed * Math.abs(input.forwardIn)
       : 0;
 
-  const accelLambda = input.forwardIn !== 0 ? 4.4 : 3.2;
+  const accelLambda = isNukeTruck
+    ? input.forwardIn !== 0
+      ? 2.2
+      : 2.0
+    : isTank
+    ? input.forwardIn !== 0
+      ? 3.1
+      : 2.8
+    : input.forwardIn !== 0
+    ? 4.4
+    : 3.2;
   state.airspeed = damp(state.airspeed, targetSpd, accelLambda, dt);
 
-  // Real wheeled Ackermann turning: A/D steers front wheels and turns chassis cleanly
-  const targetSteer = -input.strafeIn * 0.55;
-  state.steerAngle = damp(state.steerAngle, targetSteer, 10, dt);
+  // Real wheeled / tracked steering: A/D steers wheels/tracks and turns chassis cleanly
+  const targetSteer = -input.strafeIn * (isNukeTruck ? 0.36 : isTank ? 0.28 : 0.55);
+  state.steerAngle = damp(state.steerAngle, targetSteer, isNukeTruck ? 6 : 10, dt);
 
   const steerDirection = state.airspeed >= -0.2 ? 1 : -1;
-  const speedTurnAuthority = Math.max(0.38, Math.min(1, Math.abs(state.airspeed) / 8));
+  const minTurn = isTank ? 0.65 : isNukeTruck ? 0.22 : 0.38; // Tanks can pivot-turn in place
+  const speedTurnAuthority = Math.max(minTurn, Math.min(1, Math.abs(state.airspeed) / 8));
   state.yaw += -input.strafeIn * spec.turnRate * speedTurnAuthority * steerDirection * dt;
 
   const fx = -Math.sin(state.yaw);
@@ -259,16 +272,27 @@ export function stepVehiclePhysics(
 
   state.x += state.vx * dt;
   state.z += state.vz * dt;
-  state.wheelAngle += (state.airspeed / 0.22) * dt;
+  const wheelRadius = isNukeTruck ? 0.72 : isTank ? 0.48 : 0.22;
+  state.wheelAngle += (state.airspeed / wheelRadius) * dt;
 
-  // Compute terrain slope pitch & roll alignment so 4x4 UGV pitches naturally over forest ridges!
+  // Keep heavy ground armor inside combat arena perimeter (137m)
+  const boundR = isNukeTruck ? 131 : isTank ? 133 : 136;
+  const r = Math.hypot(state.x, state.z);
+  if (r > boundR) {
+    state.x *= boundR / r;
+    state.z *= boundR / r;
+  }
+
+  // Compute terrain slope pitch & roll alignment over vehicle footprint
+  const halfLen = isNukeTruck ? 4.4 : isTank ? 2.6 : 0.7;
+  const halfWid = isNukeTruck ? 1.45 : isTank ? 1.45 : 0.55;
   const gCenter = groundAt(state.x, state.z);
-  const gAhead = groundAt(state.x + fx * 0.7, state.z + fz * 0.7);
-  const gRight = groundAt(state.x + Math.cos(state.yaw) * 0.55, state.z - Math.sin(state.yaw) * 0.55);
+  const gAhead = groundAt(state.x + fx * halfLen, state.z + fz * halfLen);
+  const gRight = groundAt(state.x + Math.cos(state.yaw) * halfWid, state.z - Math.sin(state.yaw) * halfWid);
   state.y = gCenter;
   state.vy = 0;
-  state.visualPitch = damp(state.visualPitch, clamp(Math.atan2(gAhead - gCenter, 0.7), -0.45, 0.45), 12, dt);
-  state.bankRoll = damp(state.bankRoll, clamp(-Math.atan2(gRight - gCenter, 0.55), -0.4, 0.4), 12, dt);
-  state.throttle = clamp(Math.abs(state.airspeed) / spec.maxSpeed, 0, 1);
+  state.visualPitch = damp(state.visualPitch, clamp(Math.atan2(gAhead - gCenter, halfLen), -0.42, 0.42), 10, dt);
+  state.bankRoll = damp(state.bankRoll, clamp(-Math.atan2(gRight - gCenter, halfWid), -0.35, 0.35), 10, dt);
+  state.throttle = clamp(Math.abs(state.airspeed) / Math.max(1, spec.maxSpeed), 0, 1);
   state.afterburner = input.boost && state.airspeed > spec.cruiseSpeed;
 }

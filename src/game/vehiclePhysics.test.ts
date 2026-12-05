@@ -57,13 +57,28 @@ test('drones retain agile forward, backward, and strafe flight capability', () =
   assert.ok(drone.z > 10, 'Drone should be able to fly backward cleanly unlike fixed-wing jets');
 });
 
-test('ground RC bot steers front wheels, reverses, and aligns pitch/roll to terrain slope', () => {
-  const bot = createInitialVehicleState('kamikaze_car', 0, 0, 0, 0);
-  for (let i = 0; i < 60; i++) {
-    stepVehiclePhysics(bot, 'kamikaze_car', { forwardIn: 1, strafeIn: 1, ascendIn: 0, boost: false }, slopedGround, 0.02);
+test('ground RC bot, T-90 Panzer, and Russian Nuclear Handler drive, steer, reverse, and align to terrain slope', () => {
+  for (const vid of ['kamikaze_car', 't90', 'nuclear_truck'] as const) {
+    const state = createInitialVehicleState(vid, 0, 0, 0, 0);
+    // 1. Drive forward straight along -Z and conform to terrain slope
+    for (let i = 0; i < 30; i++) {
+      stepVehiclePhysics(state, vid, { forwardIn: 1, strafeIn: 0, ascendIn: 0, boost: false }, slopedGround, 0.02);
+    }
+    assert.ok(state.z < -2, `${vid} should advance forward`);
+    assert.ok(Math.abs(state.wheelAngle) > 2, `${vid} wheels/treads should rotate with distance traveled`);
+    assert.ok(Math.abs(state.visualPitch) > 0.01, `${vid} chassis should conform to terrain slope`);
+
+    // 2. Steer right while driving
+    for (let i = 0; i < 30; i++) {
+      stepVehiclePhysics(state, vid, { forwardIn: 1, strafeIn: 1, ascendIn: 0, boost: false }, slopedGround, 0.02);
+    }
+    assert.ok(state.steerAngle < -0.1, `${vid} should steer`);
+    assert.ok(Math.abs(state.yaw) > 0.25, `${vid} should turn smoothly while driving`);
+
+    // 3. Reverse backward cleanly
+    for (let i = 0; i < 45; i++) {
+      stepVehiclePhysics(state, vid, { forwardIn: -1, strafeIn: 0, ascendIn: 0, boost: false }, slopedGround, 0.02);
+    }
+    assert.ok(state.airspeed < -1, `${vid} should support reverse gear`);
   }
-  assert.ok(bot.steerAngle < -0.2, 'Front wheels should turn toward steering input');
-  assert.ok(Math.abs(bot.yaw) > 0.5, 'Wheeled bot should turn smoothly while driving');
-  assert.ok(Math.abs(bot.wheelAngle) > 5, 'Wheels should rotate with distance traveled');
-  assert.ok(Math.abs(bot.visualPitch) > 0.01, 'UGV chassis should conform to terrain slope');
 });

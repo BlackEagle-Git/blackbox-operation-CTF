@@ -6,6 +6,8 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import {
+  animateCrowFlock,
+  animateMushroomCloudRig,
   animateOperativeWalk,
   animateRobotDogMesh,
   buildForestWorld,
@@ -14,6 +16,7 @@ import {
   createFrozenCrystalShell,
   createLandmineMesh,
   createNameplateSprite,
+  createNuclearMissileMesh,
   createOperativeMesh,
   createPotatoProjectileMesh,
   createRobotDogMesh,
@@ -23,38 +26,47 @@ import {
 } from '../game/models.ts';
 import {
   ARMOR_MAX,
+  canUseBlindFireCornerCamera,
   CHINA_ROBOT_DOG_DURATION_MS,
   CHINA_ROBOT_DOG_FIRE_RATE_MS,
   CHINA_ROBOT_DOG_MAX_HP,
+  computeVehicleCrushDamage,
   COUNTRY_SPECIAL_COOLDOWN_MS,
+  createInitialPeekState,
   doesEntityTriggerMine,
   EVIL_EYES_COOLDOWN_MS,
   EVIL_EYES_RANGE,
   EVIL_EYES_SPEED,
   getCountryWeapons,
   getDefaultWeaponForCountry,
+  getPeekStanceSide,
   getScopeZoomSpec,
   getVehicleChaseCameraOffset,
   getWeaponBallistics,
   getWeaponInitialAmmo,
   getWeaponInitialReserve,
   getWeaponMaxReserve,
+  isBlindFireStance,
   isMineArmed,
   isOperativeLoud,
   isSniperWeapon,
   isThirdPersonVehicle,
   isWeaponAllowedForCountry,
   MINE_BLAST_RADIUS,
+  normalizePeekStance,
+  stepPeekStateOnTap,
   UK_FPV_MAX_DURATION_MS,
   UK_FPV_SPEED,
   USA_UAV_RADIUS,
   VEHICLES,
   WEAPON_ORDER,
   WEAPONS,
+  WWIII_NUKE_FLIGHT_MS,
 } from '../game/rules.ts';
 import { stepRemoteRobotDog } from '../game/serverlessArena.ts';
 import { BLACKBOX_CHALLENGES } from '../game/cipherChallenges.ts';
 import {
+  getRubbleColliders,
   getStructureColliders,
   groundHeightAt,
   resolvePlayerWorldCollision,
@@ -76,9 +88,11 @@ import type {
   NetworkMine,
   NetworkPickup,
   NetworkPlayer,
+  PeekStance,
   VehicleAmmoVisualStyle,
   VehicleId,
   WeaponId,
+  WwiiiState,
 } from '../game/types.ts';
 
 export type RemoteVisualEvent =
@@ -156,6 +170,28 @@ export type RemoteVisualEvent =
   | {
       kind: 'fpv_ended';
       reason: string;
+    }
+  | {
+      kind: 'nuclear_launched';
+      launcherId: string;
+      originX: number;
+      originY: number;
+      originZ: number;
+      impactX: number;
+      impactY: number;
+      impactZ: number;
+      launchAt: number;
+      impactAt: number;
+    }
+  | {
+      kind: 'nuclear_detonated';
+      impactX: number;
+      impactY: number;
+      impactZ: number;
+      detonatedAt: number;
+    }
+  | {
+      kind: 'wwiii_reset';
     };
 
 export interface HudLiveSnapshot {
@@ -197,7 +233,7 @@ export interface HudLiveSnapshot {
   evilEyeCooldownSec: number;
   specialCooldownSec: number;
   incomingEvilEye: boolean;
-  tacMode: 'none' | 'usa_uav' | 'russia_sat';
+  tacMode: 'none' | 'usa_uav' | 'russia_sat' | 'admin_nuke_sat';
   satX: number;
   satZ: number;
   satZoom: number;
@@ -214,6 +250,8 @@ export interface HudLiveSnapshot {
   dogMaxHp: number;
   dogSec: number;
   dyingActive: boolean;
+  peekMode: PeekStance;
+  weaponCamActive: boolean;
   fps: number;
 }
 
@@ -274,6 +312,7 @@ interface GameCanvasProps {
     pitch: number,
     weaponId: WeaponId,
     crouched: boolean,
+    peekMode: PeekStance,
     isLoud: boolean,
     vx: number,
     vy: number,
@@ -298,7 +337,8 @@ interface GameCanvasProps {
     hitPlayerId: string,
     isSecondary?: boolean,
     hitCompanionId?: string,
-    fromDog?: boolean
+    fromDog?: boolean,
+    isHeadshot?: boolean
   ) => void;
   onSendExplosion: (
     x: number,
@@ -345,6 +385,9 @@ interface GameCanvasProps {
   onDetonateUkFpv: (x: number, y: number, z: number, aborted?: boolean) => void;
   onCollectSupply: (pickupId: string) => void;
   onPauseRequest: () => void;
+  wwiiiState?: WwiiiState;
+  onLaunchNukeTarget?: (tx: number, tz: number) => void;
+  onSendVehicleRam?: (targetPlayerId: string, speed: number, alignment: number) => void;
 }
 
 // Reusable scratch math objects outside animation loop (Zero-GC)
@@ -488,6 +531,10 @@ export function GameCanvas(props: GameCanvasProps) {
     const camera = new THREE.PerspectiveCamera(72, initW / initH, 0.1, 460);
     camera.rotation.order = 'YXZ';
 
+    // Weapon-mounted corner camera (USA & Russia exclusive PiP feed during blind-fire)
+    const weaponCam = new THREE.PerspectiveCamera(62, 1, 0.08, 240);
+    weaponCam.rotation.order = 'YXZ';
+
     // Crisp Farlight-84 Style Outdoor Lighting Rig (Warm Sun Key + Sky Fill + Cool Rim)
     const sunLight = new THREE.DirectionalLight(0xfff1d6, 1.58);
     sunLight.position.set(55, 78, -62);
@@ -520,19 +567,90 @@ export function GameCanvas(props: GameCanvasProps) {
       composer.addPass(new OutputPass());
     }
 
-    const renderScene = () => {
+    const renderScene = (renderWeaponCam = false) => {
       if (composer) composer.render();
       else renderer.render(scene, camera);
+
+      if (renderWeaponCam && lastW > 0 && lastH > 0) {
+        const feedEl = document.getElementById('weapon-corner-cam-feed');
+        const canvasRect = renderer.domElement.getBoundingClientRect();
+        let pipLeft = canvasRect.width - 16 - (canvasRect.width < 640 ? 144 : 188);
+        let pipTop = 84;
+        let pipW = canvasRect.width < 640 ? 144 : 188;
+        let pipH = pipW;
+        if (feedEl && canvasRect.width > 0 && canvasRect.height > 0) {
+          const fr = feedEl.getBoundingClientRect();
+          if (fr.width > 12 && fr.height > 12) {
+            pipLeft = fr.left - canvasRect.left;
+            pipTop = fr.top - canvasRect.top;
+            pipW = fr.width;
+            pipH = fr.height;
+          }
+        }
+        const vx = Math.max(0, Math.round(pipLeft));
+        const vy = Math.max(0, Math.round(canvasRect.height - (pipTop + pipH)));
+        const vw = Math.max(2, Math.round(pipW));
+        const vh = Math.max(2, Math.round(pipH));
+
+        const prevVmVis = currentWeaponVm ? currentWeaponVm.visible : false;
+        if (currentWeaponVm) currentWeaponVm.visible = false;
+        weaponCam.aspect = vw / vh;
+        weaponCam.updateProjectionMatrix();
+
+        const prevAutoClear = renderer.autoClear;
+        const prevRenderTarget = renderer.getRenderTarget();
+        renderer.setRenderTarget(null);
+        renderer.autoClear = false;
+        renderer.setScissorTest(true);
+        renderer.setViewport(vx, vy, vw, vh);
+        renderer.setScissor(vx, vy, vw, vh);
+        renderer.clearDepth();
+        renderer.render(scene, weaponCam);
+        renderer.setScissorTest(false);
+        renderer.setViewport(0, 0, lastW, lastH);
+        renderer.autoClear = prevAutoClear;
+        renderer.setRenderTarget(prevRenderTarget);
+        if (currentWeaponVm) currentWeaponVm.visible = prevVmVis;
+      }
     };
 
     // Build Upgraded World + Landmarks + Collidable Meshes for Real Ballistics
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
-    const { worldCollidableMeshes, skyDome } = buildForestWorld(scene, maxAniso, isSoftwareGl);
+    const {
+      worldCollidableMeshes,
+      skyDome,
+      crowFlock,
+      mushroomRig,
+      applyWorldFallout,
+    } = buildForestWorld(scene, maxAniso, isSoftwareGl);
     const { group: whiteboxGroup, flagMesh, ringMesh } = createWhiteboxSanctuaryMesh(maxAniso);
     scene.add(whiteboxGroup);
     worldCollidableMeshes.push(whiteboxGroup);
 
     const colliders = getStructureColliders();
+    const rubbleColliders = getRubbleColliders();
+    const getActiveColliders = () => (propsRef.current.wwiiiState?.active ? rubbleColliders : colliders);
+
+    // Pre-allocated Nuclear ICBM Mesh & Flight/Camera State (Zero-GC)
+    const nukeFlightMesh = createNuclearMissileMesh();
+    nukeFlightMesh.visible = false;
+    scene.add(nukeFlightMesh);
+    const nukeFlightState = {
+      active: false,
+      launcherId: '',
+      ox: 0,
+      oy: 4,
+      oz: 0,
+      tx: 0,
+      ty: 0,
+      tz: 0,
+      launchAt: 0,
+      impactAt: 0,
+    };
+    const nukeCamPos = new THREE.Vector3();
+    let snapNukeCamera = true;
+    const lastRamAtMap = new Map<string, number>();
+    let lastCrowSoundAt = 0;
 
     // Dynamic Muzzle Flash PointLight + Multi-Fin Star Flash Mesh
     const muzzleLight = new THREE.PointLight(0xffb84d, 0, 22, 2);
@@ -1223,7 +1341,7 @@ export function GameCanvas(props: GameCanvasProps) {
       localSpecialReadyAt: 0,
       localFrozenUntil: 0,
       isFrozen: false,
-      tacMode: 'none' as 'none' | 'usa_uav' | 'russia_sat',
+      tacMode: 'none' as 'none' | 'usa_uav' | 'russia_sat' | 'admin_nuke_sat',
       satX: 0,
       satZ: 0,
       satHeight: 195,
@@ -1251,7 +1369,16 @@ export function GameCanvas(props: GameCanvasProps) {
       dogLastSync: 0,
       dogStartedAt: 0,
       dogExpiresAt: 0,
+      peekInput: createInitialPeekState(),
+      peekOffsetX: 0,
+      peekOffsetY: 0,
+      peekRoll: 0,
+      vmPeekRoll: 0,
       fps: 0,
+    };
+
+    const clearPeekState = () => {
+      sim.peekInput = createInitialPeekState();
     };
 
     const resetWeaponInventory = () => {
@@ -1304,6 +1431,7 @@ export function GameCanvas(props: GameCanvasProps) {
         sim.missileAmmo = VEHICLES[vId].missileCapacity;
         sim.missileNextRechargeAt = 0;
         sim.lastVehicleStateId = vId;
+        clearPeekState();
       }
     };
 
@@ -1367,11 +1495,29 @@ export function GameCanvas(props: GameCanvasProps) {
           return;
         }
         if (sim.isFrozen || propsRef.current.respawning) return;
+        const onFootPeekReady = !inVehicle && !sim.fpvActive && !sim.dogActive && sim.tacMode === 'none';
         if (code === 'Space') {
           sim.jumpBuffer = 0.12;
         }
-        if (code === 'KeyE' && !sim.dogActive) {
-          handleInteract();
+        if (code === 'KeyE' && !e.repeat && !sim.dogActive) {
+          const nearWb = Math.hypot(sim.x - WHITEBOX_POS.x, sim.z - WHITEBOX_POS.z) < 5.5;
+          const nearBox = Boolean(getNearbyBlackbox());
+          if (nearWb || nearBox || !onFootPeekReady) {
+            handleInteract();
+          } else {
+            sim.peekInput = stepPeekStateOnTap(sim.peekInput, 'right', performance.now());
+            if (isBlindFireStance(sim.peekInput.stance)) {
+              sim.ads = false;
+            }
+            sim.lastHudSync = 0;
+          }
+        }
+        if (code === 'KeyQ' && !e.repeat && onFootPeekReady) {
+          sim.peekInput = stepPeekStateOnTap(sim.peekInput, 'left', performance.now());
+          if (isBlindFireStance(sim.peekInput.stance)) {
+            sim.ads = false;
+          }
+          sim.lastHudSync = 0;
         }
         if (code === 'KeyG' && !e.repeat) {
           if (inVehicle) {
@@ -1387,7 +1533,7 @@ export function GameCanvas(props: GameCanvasProps) {
         if (code === 'KeyR') {
           startReload();
         }
-        if (sim.tacMode === 'russia_sat') {
+        if (sim.tacMode === 'russia_sat' || sim.tacMode === 'admin_nuke_sat') {
           if (code === 'Equal' || code === 'NumpadAdd') {
             sim.satHeight = Math.max(45, sim.satHeight - 24);
             sim.lastHudSync = 0;
@@ -1400,9 +1546,6 @@ export function GameCanvas(props: GameCanvasProps) {
             sim.satHeight = 195;
             sim.lastHudSync = 0;
           }
-        }
-        if (code === 'KeyQ' && !inVehicle && sim.tacMode === 'none') {
-          sim.ads = !sim.ads;
         }
         if (code === 'KeyZ' && sim.ads && !inVehicle) {
           cycleScopeZoom(1);
@@ -1469,6 +1612,10 @@ export function GameCanvas(props: GameCanvasProps) {
         if (isThirdPersonVehicle(propsRef.current.localVehicleId)) {
           tryFireSecondaryMissile();
         } else {
+          if (isBlindFireStance(sim.peekInput.stance)) {
+            clearPeekState();
+            sim.lastHudSync = 0;
+          }
           sim.ads = true;
         }
         return;
@@ -1550,7 +1697,7 @@ export function GameCanvas(props: GameCanvasProps) {
 
     const onWheel = (e: WheelEvent) => {
       if (propsRef.current.phase !== 'playing' || propsRef.current.modalOpen || sim.isFrozen) return;
-      if (sim.tacMode === 'russia_sat') {
+      if (sim.tacMode === 'russia_sat' || sim.tacMode === 'admin_nuke_sat') {
         const delta = e.deltaY < 0 ? -20 : 20;
         sim.satHeight = THREE.MathUtils.clamp(sim.satHeight + delta, 45, 225);
         sim.lastHudSync = 0;
@@ -1595,6 +1742,7 @@ export function GameCanvas(props: GameCanvasProps) {
     }
 
     function getNearbyBlackbox(): BlackboxChallengePublic | null {
+      if (propsRef.current.wwiiiState?.active) return null;
       let best: BlackboxChallengePublic | null = null;
       let bestDist = 4.2;
       for (const box of BLACKBOX_CHALLENGES) {
@@ -1608,6 +1756,7 @@ export function GameCanvas(props: GameCanvasProps) {
     }
 
     function handleInteract() {
+      if (propsRef.current.wwiiiState?.active) return;
       const nearWb = Math.hypot(sim.x - WHITEBOX_POS.x, sim.z - WHITEBOX_POS.z) < 5.5;
       if (nearWb) {
         propsRef.current.onInteractWhitebox();
@@ -1766,6 +1915,33 @@ export function GameCanvas(props: GameCanvasProps) {
           tx = (tx / d) * 136;
           tz = (tz / d) * 136;
         }
+      }
+
+      if (mode === 'admin_nuke_sat') {
+        const d = Math.hypot(tx, tz);
+        if (d > 136) {
+          tx = (tx / d) * 136;
+          tz = (tz / d) * 136;
+        }
+        const nowLaunch = Date.now();
+        nukeFlightState.active = true;
+        nukeFlightState.launcherId = propsRef.current.localPlayerId || 'admin';
+        nukeFlightState.ox = vehicleState.x;
+        nukeFlightState.oy = vehicleState.y + 3.5;
+        nukeFlightState.oz = vehicleState.z;
+        nukeFlightState.tx = tx;
+        nukeFlightState.ty = groundHeightAt(tx, tz);
+        nukeFlightState.tz = tz;
+        nukeFlightState.launchAt = nowLaunch;
+        nukeFlightState.impactAt = nowLaunch + WWIII_NUKE_FLIGHT_MS;
+        snapNukeCamera = true;
+        soundEngine.playNuclearLaunch();
+
+        sim.tacMode = 'none';
+        sim.missileAmmo = 0;
+        sim.lastHudSync = 0;
+        propsRef.current.onLaunchNukeTarget?.(tx, tz);
+        return;
       }
 
       sim.localSpecialReadyAt = Date.now() + COUNTRY_SPECIAL_COOLDOWN_MS;
@@ -1933,7 +2109,7 @@ export function GameCanvas(props: GameCanvasProps) {
         sim.ads = false;
         const fwdX = -Math.sin(sim.yaw);
         const fwdZ = -Math.cos(sim.yaw);
-        const resolved = resolvePlayerWorldCollision(sim.x + fwdX * 2.2, sim.z + fwdZ * 2.2, 0.56, colliders);
+        const resolved = resolvePlayerWorldCollision(sim.x + fwdX * 2.2, sim.z + fwdZ * 2.2, 0.56, getActiveColliders());
         sim.dogActive = true;
         sim.dogX = resolved.x;
         sim.dogZ = resolved.z;
@@ -1980,6 +2156,26 @@ export function GameCanvas(props: GameCanvasProps) {
         tryShoot(true);
         return;
       }
+      if (localVehicleId === 'nuclear_truck') {
+        if (propsRef.current.wwiiiState?.active || propsRef.current.wwiiiState?.launching || sim.missileAmmo <= 0) {
+          return;
+        }
+        sim.tacMode = 'admin_nuke_sat';
+        sim.satX = 0;
+        sim.satZ = 0;
+        sim.satHeight = 195;
+        propsRef.current.touchInputRef.current.satPanX = 0;
+        propsRef.current.touchInputRef.current.satPanY = 0;
+        propsRef.current.touchInputRef.current.satStepX = 0;
+        propsRef.current.touchInputRef.current.satStepZ = 0;
+        propsRef.current.touchInputRef.current.satZoomDelta = 0;
+        propsRef.current.touchInputRef.current.satResetPressed = false;
+        sim.ads = false;
+        document.exitPointerLock?.();
+        soundEngine.playTacTabletOpen();
+        sim.lastHudSync = 0;
+        return;
+      }
       if (vSpec.missileCapacity <= 0 || sim.missileAmmo <= 0) return;
 
       const now = performance.now();
@@ -1989,7 +2185,11 @@ export function GameCanvas(props: GameCanvasProps) {
       }
       sim.lastShotAt = now;
       sim.lastHudSync = 0;
-      soundEngine.playMissileLaunch();
+      if (localVehicleId === 't90') {
+        soundEngine.playTankCannon();
+      } else {
+        soundEngine.playMissileLaunch();
+      }
       sim.trauma = Math.min(1, sim.trauma + 0.44);
 
       const mAnchor =
@@ -2164,7 +2364,7 @@ export function GameCanvas(props: GameCanvasProps) {
         camera.getWorldDirection(_forward);
         const rawMx = sim.x + _forward.x * 2.25;
         const rawMz = sim.z + _forward.z * 2.25;
-        const resolvedMine = resolvePlayerWorldCollision(rawMx, rawMz, 0.35, colliders);
+        const resolvedMine = resolvePlayerWorldCollision(rawMx, rawMz, 0.35, getActiveColliders());
         propsRef.current.onPlaceMine(resolvedMine.x, resolvedMine.z);
         spawnParticles(
           resolvedMine.x,
@@ -2178,6 +2378,9 @@ export function GameCanvas(props: GameCanvasProps) {
         return;
       }
 
+      camera.updateMatrixWorld(true);
+      currentWeaponVm?.updateMatrixWorld(true);
+      const isBlindFiring = isBlindFireStance(sim.peekInput.stance);
       const muzzleAnchor = currentWeaponVm?.getObjectByName('muzzle');
       if (muzzleAnchor && currentWeaponVm?.visible) {
         muzzleAnchor.getWorldPosition(_v1);
@@ -2186,7 +2389,25 @@ export function GameCanvas(props: GameCanvasProps) {
         _v1.copy(camera.position).addScaledVector(_forward, 0.9);
       }
 
-      computeCrosshairAimPoint(spec.range, _v3);
+      if (isBlindFiring) {
+        // Blind-fire shoots downrange from the extended weapon muzzle around the corner (never through the cover wall in front of the tucked face)
+        _forward.set(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
+        _raycaster.set(_v1, _forward);
+        _raycaster.far = spec.range;
+        const blindObjs: THREE.Object3D[] = [...worldCollidableMeshes];
+        for (const [pid, entry] of remoteMeshes.entries()) {
+          if (pid === propsRef.current.localPlayerId || !entry.group.visible) continue;
+          blindObjs.push(entry.group);
+        }
+        const blindHits = _raycaster.intersectObjects(blindObjs, true);
+        if (blindHits.length > 0 && blindHits[0].distance > 0.35) {
+          _v3.copy(blindHits[0].point);
+        } else {
+          _v3.copy(_v1).addScaledVector(_forward, spec.range);
+        }
+      } else {
+        computeCrosshairAimPoint(spec.range, _v3);
+      }
       if (activeWeaponId !== 'potato') {
         if (currentWeaponVm?.visible) {
           triggerMuzzleFlash(_v1, isHeavyGun);
@@ -2201,12 +2422,13 @@ export function GameCanvas(props: GameCanvasProps) {
       if (spec.splashRadius === 0 && activeWeaponId !== 'potato') {
         _right.set(Math.cos(sim.yaw), 0, -Math.sin(sim.yaw)).normalize();
         ejectBrassShell(
-          camera.position.clone().addScaledVector(_right, 0.25).addScaledVector(_forward, 0.4),
+          _v1.clone().addScaledVector(_right, 0.08).addScaledVector(_forward, -0.25),
           _right
         );
       }
 
-      const effectiveSpread = spec.spread * crouchFactor * adsFactor;
+      const blindSpreadMult = isBlindFiring ? 1.55 : 1;
+      const effectiveSpread = spec.spread * crouchFactor * adsFactor * blindSpreadMult;
       _v2.subVectors(_v3, _v1).normalize();
       if (activeWeaponId === 'potato') {
         _v2.y += 0.08;
@@ -2304,7 +2526,13 @@ export function GameCanvas(props: GameCanvasProps) {
       group: THREE.Group,
       dt: number,
       now: number,
-      opts?: { throttle: number; afterburner: boolean; wheelAngle: number; steerAngle: number }
+      opts?: {
+        throttle: number;
+        afterburner: boolean;
+        wheelAngle: number;
+        steerAngle: number;
+        nukeExpended?: boolean;
+      }
     ) {
       const thr = opts ? opts.throttle : 0.65;
       const ab = opts ? opts.afterburner : false;
@@ -2323,6 +2551,8 @@ export function GameCanvas(props: GameCanvasProps) {
       for (let i = 0; i < 4; i++) {
         const prop = group.getObjectByName(`prop${i}`);
         if (prop) prop.rotation.y += dt * (28 + thr * 20);
+      }
+      for (let i = 0; i < 12; i++) {
         const wheel = group.getObjectByName(`wheel${i}`);
         if (wheel) {
           if (opts) wheel.rotation.x = opts.wheelAngle;
@@ -2333,6 +2563,13 @@ export function GameCanvas(props: GameCanvasProps) {
       const steerFR = group.getObjectByName('steerFR');
       if (steerFL && opts) steerFL.rotation.y = opts.steerAngle;
       if (steerFR && opts) steerFR.rotation.y = opts.steerAngle;
+
+      for (const pName of ['icbmPayload', 'icbmWarheadVisual', 'icbmHazardBand', 'icbmNoseVisual']) {
+        const icbmPart = group.getObjectByName(pName);
+        if (icbmPart) {
+          icbmPart.visible = !opts?.nukeExpended;
+        }
+      }
 
       const pulse = (ab ? 1.35 : 0.65 + thr * 0.55) + Math.sin(now * 0.05) * 0.18;
       for (const bName of ['burnerL', 'burnerR', 'burnerC']) {
@@ -2392,6 +2629,7 @@ export function GameCanvas(props: GameCanvasProps) {
           sim.dyingStartedAt = 0;
           sim.dogActive = false;
           sim.fpvActive = false;
+          clearPeekState();
           sim.localFrozenUntil = 0;
           sim.isFrozen = false;
           Object.assign(
@@ -2442,6 +2680,11 @@ export function GameCanvas(props: GameCanvasProps) {
         if (ev.kind === 'fire') {
           if (ev.weaponId !== 'potato') {
             spawnParticles(ev.ox, ev.oy, ev.oz, 5, 4.5, 0xfbbf24, 0.55, 0.8);
+          }
+          const fireDist = Math.hypot(ev.ox - sim.x, ev.oy - sim.y, ev.oz - sim.z);
+          if (fireDist < 220) {
+            const distGain = Math.max(0.06, Math.min(0.92, 1 - fireDist / 220));
+            soundEngine.playWeaponFire(ev.weaponId, ev.vehicleId, distGain * distGain);
           }
           spawnBallisticProjectile({
             ox: ev.ox,
@@ -2540,8 +2783,106 @@ export function GameCanvas(props: GameCanvasProps) {
         } else if (ev.kind === 'fpv_ended') {
           sim.fpvActive = false;
           sim.lastHudSync = 0;
+        } else if (ev.kind === 'nuclear_launched') {
+          nukeFlightState.active = true;
+          nukeFlightState.launcherId = ev.launcherId;
+          nukeFlightState.ox = ev.originX;
+          nukeFlightState.oy = ev.originY + 3.5;
+          nukeFlightState.oz = ev.originZ;
+          nukeFlightState.tx = ev.impactX;
+          nukeFlightState.ty = ev.impactY;
+          nukeFlightState.tz = ev.impactZ;
+          nukeFlightState.launchAt = ev.launchAt;
+          nukeFlightState.impactAt = ev.impactAt;
+          snapNukeCamera = true;
+          soundEngine.playNuclearLaunch();
+        } else if (ev.kind === 'nuclear_detonated') {
+          nukeFlightState.active = false;
+          nukeFlightMesh.visible = false;
+          mushroomRig.group.position.set(ev.impactX, groundHeightAt(ev.impactX, ev.impactZ), ev.impactZ);
+          mushroomRig.startedAt = now;
+          mushroomRig.active = true;
+          sim.trauma = 1.0;
+          soundEngine.playNuclearDetonation();
+        } else if (ev.kind === 'wwiii_reset') {
+          nukeFlightState.active = false;
+          nukeFlightMesh.visible = false;
+          mushroomRig.active = false;
+          applyWorldFallout(false);
         }
       }
+
+      // Sync WWIII fallout world, ICBM flight trajectory, mushroom cloud, crows & lighting
+      const wwiiiStateProp = propsRef.current.wwiiiState;
+      const wwiiiActive = Boolean(wwiiiStateProp?.active);
+      if (wwiiiStateProp?.launching && !nukeFlightState.active && Date.now() < wwiiiStateProp.impactAt + 400) {
+        nukeFlightState.active = true;
+        nukeFlightState.launcherId = wwiiiStateProp.launcherId || '';
+        nukeFlightState.ox = wwiiiStateProp.originX;
+        nukeFlightState.oy = wwiiiStateProp.originY + 3.5;
+        nukeFlightState.oz = wwiiiStateProp.originZ;
+        nukeFlightState.tx = wwiiiStateProp.impactX;
+        nukeFlightState.ty = wwiiiStateProp.impactY;
+        nukeFlightState.tz = wwiiiStateProp.impactZ;
+        nukeFlightState.launchAt = wwiiiStateProp.launchAt;
+        nukeFlightState.impactAt = wwiiiStateProp.impactAt;
+        snapNukeCamera = true;
+      }
+
+      applyWorldFallout(wwiiiActive);
+      whiteboxGroup.visible = !wwiiiActive;
+      whiteboxGroup.position.y = wwiiiActive ? -50 : groundHeightAt(WHITEBOX_POS.x, WHITEBOX_POS.z);
+
+      if (wwiiiActive) {
+        fogColor.setHex(0x9a3412);
+        sunLight.color.setHex(0xff7b47);
+        sunLight.intensity = 1.38;
+        hemi.color.setHex(0xd97706);
+        hemi.groundColor.setHex(0x271812);
+        hemi.intensity = 0.58;
+        rimLight.color.setHex(0xea580c);
+        animateCrowFlock(crowFlock, now * 0.001);
+        if (phase === 'playing' && !modalOpen && now - lastCrowSoundAt > 9500) {
+          lastCrowSoundAt = now;
+          soundEngine.playCrowCaw();
+        }
+      } else {
+        fogColor.setHex(0x9ab8cf);
+        sunLight.color.setHex(0xfff1d6);
+        sunLight.intensity = 1.58;
+        hemi.color.setHex(0xaad5f7);
+        hemi.groundColor.setHex(0x2c3b24);
+        hemi.intensity = 0.68;
+        rimLight.color.setHex(0x93c5fd);
+      }
+
+      if (nukeFlightState.active) {
+        const span = Math.max(1, nukeFlightState.impactAt - nukeFlightState.launchAt);
+        const t = THREE.MathUtils.clamp((Date.now() - nukeFlightState.launchAt) / span, 0, 1);
+        const mx = THREE.MathUtils.lerp(nukeFlightState.ox, nukeFlightState.tx, t);
+        const mz = THREE.MathUtils.lerp(nukeFlightState.oz, nukeFlightState.tz, t);
+        const my = THREE.MathUtils.lerp(nukeFlightState.oy, nukeFlightState.ty + 1.5, t) + Math.sin(t * Math.PI) * 58;
+
+        const nt = Math.min(1, t + 0.02);
+        const nmx = THREE.MathUtils.lerp(nukeFlightState.ox, nukeFlightState.tx, nt);
+        const nmz = THREE.MathUtils.lerp(nukeFlightState.oz, nukeFlightState.tz, nt);
+        const nmy = THREE.MathUtils.lerp(nukeFlightState.oy, nukeFlightState.ty + 1.5, nt) + Math.sin(nt * Math.PI) * 58;
+
+        nukeFlightMesh.visible = true;
+        nukeFlightMesh.position.set(mx, my, mz);
+        nukeFlightMesh.lookAt(nmx, nmy, nmz);
+        spawnParticles(mx, my, mz, 3, 5.2, 0xf97316, 1.35, 1.15);
+        spawnParticles(mx, my, mz, 2, 2.6, 0xe2e8f0, 1.65, 1.6);
+
+        if (Date.now() > nukeFlightState.impactAt + 900) {
+          nukeFlightState.active = false;
+          nukeFlightMesh.visible = false;
+        }
+      } else {
+        nukeFlightMesh.visible = false;
+      }
+
+      animateMushroomCloudRig(mushroomRig, now);
 
       // Sync remote player meshes + velocity dead-reckoning + walk cycle + overhead nameplates + dying fall
       const nowMs = Date.now();
@@ -2610,6 +2951,10 @@ export function GameCanvas(props: GameCanvasProps) {
         entry.group.position.y = THREE.MathUtils.damp(entry.group.position.y, targetY, dampRate, dt);
         entry.group.position.z = THREE.MathUtils.damp(entry.group.position.z, targetZ, dampRate, dt);
 
+        const remotePeek = normalizePeekStance(rp.peekMode);
+        const remotePeekSide = getPeekStanceSide(remotePeek);
+        const remoteIsBlind = isBlindFireStance(remotePeek);
+
         entry.group.rotation.order = 'YXZ';
         entry.group.rotation.y = lerpAngle(entry.group.rotation.y, rp.yaw, Math.min(1, dt * 16));
         if (rp.vehicleId !== 'none') {
@@ -2620,7 +2965,8 @@ export function GameCanvas(props: GameCanvasProps) {
           entry.group.rotation.z = THREE.MathUtils.damp(entry.group.rotation.z, Math.PI / 2.1, 9, dt);
         } else {
           entry.group.rotation.x = 0;
-          entry.group.rotation.z = THREE.MathUtils.damp(entry.group.rotation.z, 0, 12, dt);
+          const targetLeanZ = !remoteIsBlind && remotePeekSide !== 0 ? -remotePeekSide * 0.25 : 0;
+          entry.group.rotation.z = THREE.MathUtils.damp(entry.group.rotation.z, targetLeanZ, 12, dt);
         }
 
         const stepMoved = Math.hypot(entry.group.position.x - entry.prevX, entry.group.position.z - entry.prevZ);
@@ -2631,7 +2977,7 @@ export function GameCanvas(props: GameCanvasProps) {
           if (isMoving) {
             entry.walkPhase += Math.max(stepMoved, Math.hypot(rp.vx || 0, rp.vz || 0) * dt) * 2.8;
           }
-          animateOperativeWalk(entry.group, entry.walkPhase, isMoving);
+          animateOperativeWalk(entry.group, entry.walkPhase, isMoving, remotePeek);
         }
 
         const frozenShell = entry.group.getObjectByName('frozenShell');
@@ -2841,8 +3187,9 @@ export function GameCanvas(props: GameCanvasProps) {
         }
       }
 
-      // Sync Pickups (Armor/Ammo/Medkit Random Drop Packages & Campfires)
+      // Sync Pickups (Armor/Ammo/Medkit Random Drop Packages & Campfires; Ammo-Only during WWIII)
       const selfPlayerForSupply = remotePlayersRef.current.find((pl) => pl.id === localPlayerId);
+      const wwiiiSupplyActive = Boolean(propsRef.current.wwiiiState?.active);
       for (const p of pickupsRef.current) {
         let pg = pickupMeshes.get(p.id);
         if (!pg) {
@@ -2850,12 +3197,14 @@ export function GameCanvas(props: GameCanvasProps) {
           scene.add(pg);
           pickupMeshes.set(p.id, pg);
         }
+        const allowedInMode = !wwiiiSupplyActive || p.type === 'ammo';
         pg.position.set(p.x, p.y, p.z);
-        pg.visible = p.active;
+        pg.visible = p.active && allowedInMode;
         if (p.type !== 'campfire') {
           pg.rotation.y += dt * 1.4;
           if (
             p.active &&
+            allowedInMode &&
             phase === 'playing' &&
             !isThirdPersonVehicle(localVehicleId) &&
             !sim.isFrozen &&
@@ -2866,7 +3215,7 @@ export function GameCanvas(props: GameCanvasProps) {
             sim.lastSupplyClaimAt = now;
             propsRef.current.onCollectSupply(p.id);
           }
-        } else {
+        } else if (allowedInMode) {
           const flame = pg.getObjectByName('flame');
           if (flame) flame.scale.y = 0.85 + Math.sin(now * 0.015 + p.x) * 0.2;
         }
@@ -2955,6 +3304,7 @@ export function GameCanvas(props: GameCanvasProps) {
         let hitPlayerId: string | undefined;
         let hitCompanionId: string | undefined;
         let hitMineId: string | undefined;
+        let hitHead = false;
         let hitPoint: THREE.Vector3 | null = null;
         let hitKind: 'player' | 'mine' | 'world' | 'none' = 'none';
 
@@ -2969,15 +3319,21 @@ export function GameCanvas(props: GameCanvasProps) {
             const pHits = _raycaster.intersectObjects(remoteTargets, true);
             if (pHits.length > 0 && pHits[0].distance < bestDist) {
               let obj: THREE.Object3D | null = pHits[0].object;
-              while (obj && !obj.userData.playerId && !obj.userData.companionId) obj = obj.parent;
+              let isHeadMesh = obj.userData.hitZone === 'head';
+              while (obj && !obj.userData.playerId && !obj.userData.companionId) {
+                if (obj.userData.hitZone === 'head') isHeadMesh = true;
+                obj = obj.parent;
+              }
               if (obj && obj.userData.playerId) {
                 bestDist = pHits[0].distance;
                 hitPlayerId = obj.userData.playerId as string;
+                hitHead = isHeadMesh;
                 hitPoint = pHits[0].point.clone();
                 hitKind = 'player';
               } else if (obj && obj.userData.companionId) {
                 bestDist = pHits[0].distance;
                 hitCompanionId = obj.userData.companionId as string;
+                hitHead = false;
                 hitPoint = pHits[0].point.clone();
                 hitKind = 'player';
               }
@@ -2993,6 +3349,7 @@ export function GameCanvas(props: GameCanvasProps) {
                 bestDist = mHits[0].distance;
                 hitPlayerId = undefined;
                 hitCompanionId = undefined;
+                hitHead = false;
                 hitMineId = obj.userData.mineId as string;
                 hitPoint = mHits[0].point.clone();
                 hitKind = 'mine';
@@ -3006,6 +3363,7 @@ export function GameCanvas(props: GameCanvasProps) {
             hitPlayerId = undefined;
             hitCompanionId = undefined;
             hitMineId = undefined;
+            hitHead = false;
             hitPoint = wHits[0].point.clone();
             hitKind = 'world';
           }
@@ -3071,14 +3429,15 @@ export function GameCanvas(props: GameCanvasProps) {
                 if (entry) entry.hitFlashUntil = now + 55;
               }
               sim.hitmarkerAt = now;
-              sim.hitstop = 0.032;
-              soundEngine.playHitmarker(false);
+              sim.hitstop = hitHead ? 0.048 : 0.032;
+              soundEngine.playHitmarker(hitHead);
               propsRef.current.onSendFireHit(
                 pr.weaponId,
                 hitPlayerId || '',
                 pr.isSecondary,
                 hitCompanionId,
-                pr.fromDog
+                pr.fromDog,
+                hitHead
               );
             }
           } else if (hitKind === 'world') {
@@ -3218,6 +3577,7 @@ export function GameCanvas(props: GameCanvasProps) {
         sim.tacMode = 'none';
         sim.fpvActive = false;
         sim.dogActive = false;
+        clearPeekState();
         sim.dyingStartedAt = 0;
         sim.localSpecialReadyAt = 0;
         sim.localEvilEyeReadyAt = 0;
@@ -3239,6 +3599,7 @@ export function GameCanvas(props: GameCanvasProps) {
           sim.fpvActive = false;
           sim.tacMode = 'none';
           sim.ads = false;
+          clearPeekState();
         } else {
           sim.dyingStartedAt = 0;
         }
@@ -3514,7 +3875,7 @@ export function GameCanvas(props: GameCanvasProps) {
             sim.vy = 0;
             sim.y = groundHeightAt(sim.x, sim.z);
 
-            if (sim.tacMode === 'russia_sat') {
+            if (sim.tacMode === 'russia_sat' || sim.tacMode === 'admin_nuke_sat') {
               const panRight = THREE.MathUtils.clamp(strafeIn + (touch.satPanX || 0), -1.5, 1.5);
               const panDown = THREE.MathUtils.clamp(-forwardIn + (touch.satPanY || 0), -1.5, 1.5);
               const panSpeed = 145 * (sim.satHeight / 195);
@@ -3567,12 +3928,40 @@ export function GameCanvas(props: GameCanvasProps) {
               dt
             );
 
-            // Ground RC Bot respects solid world walls/trees/cave walls too!
-            if (localVehicleId === 'kamikaze_car') {
-              const resolved = resolvePlayerWorldCollision(vehicleState.x, vehicleState.z, 0.72, colliders);
+            // Ground vehicles (RC Bot, T-90 Panzer, Russian Nuclear Handler) respect active world colliders
+            if (localVehicleId === 'kamikaze_car' || localVehicleId === 't90' || localVehicleId === 'nuclear_truck') {
+              const colR = localVehicleId === 'kamikaze_car' ? 0.72 : localVehicleId === 't90' ? 2.35 : 2.6;
+              const resolved = resolvePlayerWorldCollision(vehicleState.x, vehicleState.z, colR, getActiveColliders());
               vehicleState.x = resolved.x;
               vehicleState.z = resolved.z;
               vehicleState.y = groundHeightAt(vehicleState.x, vehicleState.z);
+            }
+
+            // Heavy armored crush collision check for T-90 Panzer & Russian Nuclear Handler
+            if (localVehicleId === 't90' || localVehicleId === 'nuclear_truck') {
+              const hitRadius = localVehicleId === 't90' ? 4.4 : 5.4;
+              const fwdX = -Math.sin(vehicleState.yaw);
+              const fwdZ = -Math.cos(vehicleState.yaw);
+              for (const rp of remotePlayersRef.current) {
+                if (rp.id === localPlayerId || !rp.alive) continue;
+                const dx = rp.x - vehicleState.x;
+                const dz = rp.z - vehicleState.z;
+                const distXZ = Math.hypot(dx, dz);
+                if (distXZ <= hitRadius && Math.abs(vehicleState.y - rp.y) < 3.6) {
+                  const lastHitAt = lastRamAtMap.get(rp.id) || 0;
+                  if (now - lastHitAt >= 650) {
+                    const invD = distXZ > 0.05 ? 1 / distXZ : 1;
+                    const dot = Math.abs((dx * invD) * fwdX + (dz * invD) * fwdZ);
+                    const crush = computeVehicleCrushDamage(localVehicleId, vehicleState.airspeed, dot);
+                    if (crush > 0) {
+                      lastRamAtMap.set(rp.id, now);
+                      sim.hitmarkerAt = now;
+                      soundEngine.playHitmarker(true);
+                      propsRef.current.onSendVehicleRam?.(rp.id, vehicleState.airspeed, dot);
+                    }
+                  }
+                }
+              }
             }
 
             sim.x = vehicleState.x;
@@ -3624,7 +4013,7 @@ export function GameCanvas(props: GameCanvasProps) {
               sim.currentSpeed = 0;
             }
 
-            const resolved = resolvePlayerWorldCollision(sim.x, sim.z, 0.88, colliders);
+            const resolved = resolvePlayerWorldCollision(sim.x, sim.z, 0.88, getActiveColliders());
             sim.x = resolved.x;
             sim.z = resolved.z;
 
@@ -3681,16 +4070,49 @@ export function GameCanvas(props: GameCanvasProps) {
         const shake = sim.trauma * sim.trauma * 0.045;
 
         if (scene.fog instanceof THREE.FogExp2) {
+          scene.fog.color.copy(fogColor);
           scene.fog.density =
-            sim.tacMode === 'russia_sat'
-              ? 0.0012
+            sim.tacMode === 'russia_sat' || sim.tacMode === 'admin_nuke_sat'
+              ? wwiiiActive
+                ? 0.0022
+                : 0.0012
               : sim.tacMode === 'usa_uav'
-              ? 0.003
+              ? wwiiiActive
+                ? 0.004
+                : 0.003
+              : wwiiiActive
+              ? 0.0115
               : 0.0082;
         }
 
+        if (nukeFlightState.active) {
+          const span = Math.max(1, nukeFlightState.impactAt - nukeFlightState.launchAt);
+          const t = THREE.MathUtils.clamp((Date.now() - nukeFlightState.launchAt) / span, 0, 1);
+          const mx = THREE.MathUtils.lerp(nukeFlightState.ox, nukeFlightState.tx, t);
+          const mz = THREE.MathUtils.lerp(nukeFlightState.oz, nukeFlightState.tz, t);
+          const my = THREE.MathUtils.lerp(nukeFlightState.oy, nukeFlightState.ty + 1.5, t) + Math.sin(t * Math.PI) * 58;
+          const nt = Math.min(1, t + 0.02);
+          const nmx = THREE.MathUtils.lerp(nukeFlightState.ox, nukeFlightState.tx, nt);
+          const nmz = THREE.MathUtils.lerp(nukeFlightState.oz, nukeFlightState.tz, nt);
+          const nmy = THREE.MathUtils.lerp(nukeFlightState.oy, nukeFlightState.ty + 1.5, nt) + Math.sin(nt * Math.PI) * 58;
+          nukeFlightMesh.visible = true;
+          nukeFlightMesh.position.set(mx, my, mz);
+          nukeFlightMesh.lookAt(nmx, nmy, nmz);
+        }
+
+        const isTrackingNukeMissile =
+          nukeFlightState.active &&
+          (nukeFlightState.launcherId === localPlayerId || nukeFlightState.launcherId === 'admin') &&
+          sim.tacMode === 'none';
+
         const hideFpViewModel =
-          isScopedOptic || inVehicle || sim.tacMode !== 'none' || sim.fpvActive || sim.dogActive || isDead;
+          isScopedOptic ||
+          inVehicle ||
+          sim.tacMode !== 'none' ||
+          sim.fpvActive ||
+          sim.dogActive ||
+          isTrackingNukeMissile ||
+          isDead;
         if (currentWeaponVm) currentWeaponVm.visible = !hideFpViewModel;
 
         if (isDead) {
@@ -3706,13 +4128,37 @@ export function GameCanvas(props: GameCanvasProps) {
             THREE.MathUtils.lerp(0, 0.88, fallEase),
             'YXZ'
           );
+        } else if (isTrackingNukeMissile) {
+          // 3RD-PERSON NUCLEAR ICBM CHASE CAMERA (Admin watches missile all the way to impact)
+          const dirX = nukeFlightState.tx - nukeFlightState.ox;
+          const dirZ = nukeFlightState.tz - nukeFlightState.oz;
+          const dirLen = Math.max(1, Math.hypot(dirX, dirZ));
+          const ux = dirX / dirLen;
+          const uz = dirZ / dirLen;
+          const desiredX = nukeFlightMesh.position.x - ux * 11.5;
+          const desiredZ = nukeFlightMesh.position.z - uz * 11.5;
+          const desiredY = Math.max(groundHeightAt(desiredX, desiredZ) + 4.0, nukeFlightMesh.position.y + 3.8);
+          if (snapNukeCamera) {
+            nukeCamPos.set(desiredX, desiredY, desiredZ);
+            snapNukeCamera = false;
+          } else {
+            nukeCamPos.x = THREE.MathUtils.damp(nukeCamPos.x, desiredX, 14, dt);
+            nukeCamPos.y = THREE.MathUtils.damp(nukeCamPos.y, desiredY, 14, dt);
+            nukeCamPos.z = THREE.MathUtils.damp(nukeCamPos.z, desiredZ, 14, dt);
+          }
+          camera.position.copy(nukeCamPos);
+          camera.lookAt(
+            nukeFlightMesh.position.x + ux * 6,
+            Math.max(nukeFlightState.ty + 0.5, nukeFlightMesh.position.y - 0.8),
+            nukeFlightMesh.position.z + uz * 6
+          );
         } else if (sim.tacMode === 'usa_uav') {
           // USA UAV Overhead Camera centered on local operative
           const uavHeight = groundHeightAt(sim.x, sim.z) + 68;
           camera.position.set(sim.x, uavHeight, sim.z);
           camera.rotation.set(-Math.PI / 2, 0, 0, 'YXZ');
-        } else if (sim.tacMode === 'russia_sat') {
-          // Russia Orbital Satellite Camera with zoom in/out & N/S/E/W pan across the 280m x 280m battlefield
+        } else if (sim.tacMode === 'russia_sat' || sim.tacMode === 'admin_nuke_sat') {
+          // Russia & Admin Nuclear Orbital Satellite Camera with zoom in/out & N/S/E/W pan across the 280m x 280m battlefield
           camera.position.set(sim.satX, sim.satHeight, sim.satZ);
           camera.rotation.set(-Math.PI / 2, 0, 0, 'YXZ');
         } else if (sim.fpvActive) {
@@ -3764,6 +4210,7 @@ export function GameCanvas(props: GameCanvasProps) {
             afterburner: vehicleState.afterburner,
             wheelAngle: vehicleState.wheelAngle,
             steerAngle: vehicleState.steerAngle,
+            nukeExpended: wwiiiActive || Boolean(wwiiiStateProp?.launching) || sim.missileAmmo <= 0,
           });
 
           const offset = getVehicleChaseCameraOffset(localVehicleId);
@@ -3799,6 +4246,13 @@ export function GameCanvas(props: GameCanvasProps) {
             camera.rotateZ(vehicleState.bankRoll * 0.22);
           }
         } else {
+          if (inVehicle || sim.tacMode !== 'none' || sim.fpvActive || sim.dogActive) {
+            clearPeekState();
+          }
+          const activePeekMode = sim.peekInput.stance;
+          const peekSide = getPeekStanceSide(activePeekMode);
+          const isBlindFiring = isBlindFireStance(activePeekMode);
+
           // FIRST-PERSON INFANTRY VIEW
           const walkBob = sim.grounded && !sim.ads ? Math.sin(sim.walkDist * 2.1) * (effectiveCrouch ? 0.02 : 0.045) : 0;
           let swayPitch = 0;
@@ -3809,12 +4263,43 @@ export function GameCanvas(props: GameCanvasProps) {
             swayYaw = Math.cos(now * 0.0014) * swayAmp * 0.7;
           }
 
+          let targetPeekX = 0;
+          let targetPeekY = 0;
+          let targetPeekRoll = 0;
+          if (peekSide !== 0) {
+            if (isBlindFiring) {
+              // Head & body stay tucked behind cover!
+              targetPeekX = 0;
+              targetPeekY = -0.08;
+              targetPeekRoll = -peekSide * 0.08;
+            } else {
+              // Tactical peek shifts head laterally with collision clamping against walls
+              _right.set(Math.cos(sim.yaw), 0, -Math.sin(sim.yaw)).normalize();
+              let maxShift = 0.52;
+              _v1.set(sim.x, sim.y + sim.eyeHeight, sim.z);
+              _v2.copy(_right).multiplyScalar(peekSide);
+              _raycaster.set(_v1, _v2);
+              _raycaster.far = 0.74;
+              const sideHits = _raycaster.intersectObjects(worldCollidableMeshes, true);
+              if (sideHits.length > 0) {
+                maxShift = Math.max(0.05, Math.min(maxShift, sideHits[0].distance - 0.2));
+              }
+              targetPeekX = peekSide * maxShift;
+              targetPeekY = -0.06;
+              targetPeekRoll = -peekSide * 0.22;
+            }
+          }
+          sim.peekOffsetX = THREE.MathUtils.damp(sim.peekOffsetX, targetPeekX, 16, dt);
+          sim.peekOffsetY = THREE.MathUtils.damp(sim.peekOffsetY, targetPeekY, 16, dt);
+          sim.peekRoll = THREE.MathUtils.damp(sim.peekRoll, targetPeekRoll, 16, dt);
+
+          _right.set(Math.cos(sim.yaw), 0, -Math.sin(sim.yaw)).normalize();
           camera.position.set(
-            sim.x + (Math.random() - 0.5) * shake,
-            sim.y + sim.eyeHeight + walkBob + (Math.random() - 0.5) * shake,
-            sim.z + (Math.random() - 0.5) * shake
+            sim.x + _right.x * sim.peekOffsetX + (Math.random() - 0.5) * shake,
+            sim.y + sim.eyeHeight + sim.peekOffsetY + walkBob + (Math.random() - 0.5) * shake,
+            sim.z + _right.z * sim.peekOffsetX + (Math.random() - 0.5) * shake
           );
-          camera.rotation.set(sim.pitch + sim.recoilPitch + swayPitch, sim.yaw + swayYaw, 0, 'YXZ');
+          camera.rotation.set(sim.pitch + sim.recoilPitch + swayPitch, sim.yaw + swayYaw, sim.peekRoll, 'YXZ');
         }
 
         const jetFovBoost =
@@ -3823,13 +4308,11 @@ export function GameCanvas(props: GameCanvasProps) {
               (vehicleState.afterburner ? 4 : 0)
             : 0;
         const targetFov =
-          sim.tacMode === 'usa_uav'
-            ? 74
-            : sim.tacMode === 'russia_sat'
+          sim.tacMode === 'usa_uav' || sim.tacMode === 'russia_sat' || sim.tacMode === 'admin_nuke_sat'
             ? 74
             : sim.fpvActive
             ? 92
-            : sim.dogActive
+            : sim.dogActive || isTrackingNukeMissile
             ? 76
             : sim.ads && !inVehicle
             ? scopeSpec.fov
@@ -3839,16 +4322,51 @@ export function GameCanvas(props: GameCanvasProps) {
           camera.updateProjectionMatrix();
         }
 
+        const activePeekMode =
+          inVehicle || sim.tacMode !== 'none' || sim.fpvActive || sim.dogActive || isDead
+            ? 'none'
+            : sim.peekInput.stance;
+        const peekSide = getPeekStanceSide(activePeekMode);
+        const isBlindFiring = isBlindFireStance(activePeekMode);
+        const weaponCamActive =
+          phase === 'playing' &&
+          !isDead &&
+          !inVehicle &&
+          !sim.dogActive &&
+          !sim.fpvActive &&
+          sim.tacMode === 'none' &&
+          canUseBlindFireCornerCamera(localCountry, activePeekMode);
+
         if (currentWeaponVm && currentWeaponVm.visible) {
           const adsOffset = sim.ads ? -0.2 : 0;
-          currentWeaponVm.position.x = THREE.MathUtils.damp(
-            currentWeaponVm.position.x,
-            0.24 + adsOffset,
-            16,
-            dt
-          );
-          currentWeaponVm.position.z = -0.48 + sim.recoilKickZ;
-          currentWeaponVm.position.y = -0.22 + Math.sin(sim.walkDist * 2.1) * 0.008;
+          const targetVmX = isBlindFiring ? peekSide * 0.48 : 0.24 + adsOffset;
+          const targetVmY = (isBlindFiring ? -0.15 : -0.22) + Math.sin(sim.walkDist * 2.1) * 0.008;
+          const targetVmZ = (isBlindFiring ? -0.58 : -0.48) + sim.recoilKickZ;
+          const targetVmRoll = isBlindFiring ? -peekSide * 0.34 : 0;
+
+          currentWeaponVm.position.x = THREE.MathUtils.damp(currentWeaponVm.position.x, targetVmX, 16, dt);
+          currentWeaponVm.position.y = THREE.MathUtils.damp(currentWeaponVm.position.y, targetVmY, 16, dt);
+          currentWeaponVm.position.z = THREE.MathUtils.damp(currentWeaponVm.position.z, targetVmZ, 16, dt);
+          sim.vmPeekRoll = THREE.MathUtils.damp(sim.vmPeekRoll, targetVmRoll, 16, dt);
+          currentWeaponVm.rotation.set(0, 0, sim.vmPeekRoll, 'YXZ');
+        }
+
+        camera.updateMatrixWorld(true);
+        currentWeaponVm?.updateMatrixWorld(true);
+        if (weaponCamActive) {
+          const muzzleAnchor = currentWeaponVm?.getObjectByName('muzzle');
+          _forward.set(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
+          if (muzzleAnchor) {
+            muzzleAnchor.getWorldPosition(_v1);
+          } else {
+            _right.set(Math.cos(sim.yaw), 0, -Math.sin(sim.yaw)).normalize();
+            _v1.copy(camera.position).addScaledVector(_right, peekSide * 0.48).addScaledVector(_forward, 0.85);
+          }
+          _v1.addScaledVector(_forward, 0.06);
+          _v1.y += 0.04;
+          weaponCam.position.copy(_v1);
+          weaponCam.rotation.set(sim.pitch + sim.recoilPitch, sim.yaw, -peekSide * 0.06, 'YXZ');
+          weaponCam.updateMatrixWorld(true);
         }
 
         const isLoud = isOperativeLoud({
@@ -3870,6 +4388,7 @@ export function GameCanvas(props: GameCanvasProps) {
             sim.pitch,
             effectiveWeaponId,
             effectiveCrouch,
+            activePeekMode,
             isLoud,
             sim.vx,
             sim.vy,
@@ -3941,8 +4460,8 @@ export function GameCanvas(props: GameCanvasProps) {
             x: Math.round(sim.x),
             z: Math.round(sim.z),
             yaw: sim.yaw,
-            nearbyBlackbox: getNearbyBlackbox(),
-            nearWhitebox: Math.hypot(sim.x - WHITEBOX_POS.x, sim.z - WHITEBOX_POS.z) < 5.5,
+            nearbyBlackbox: wwiiiActive ? null : getNearbyBlackbox(),
+            nearWhitebox: !wwiiiActive && Math.hypot(sim.x - WHITEBOX_POS.x, sim.z - WHITEBOX_POS.z) < 5.5,
             hitmarkerAt: sim.hitmarkerAt,
             adsZoom: sim.ads,
             scopeZoomStep: sim.scopeZoomStep,
@@ -3979,15 +4498,18 @@ export function GameCanvas(props: GameCanvasProps) {
             dogMaxHp: myCompanion ? myCompanion.maxHp : CHINA_ROBOT_DOG_MAX_HP,
             dogSec: sim.dogActive ? Math.max(0, Math.ceil((sim.dogExpiresAt - nowMs) / 1000)) : 0,
             dyingActive: isDead,
+            peekMode: activePeekMode,
+            weaponCamActive,
             fps: sim.fps,
           });
         }
+        skyDome.position.copy(camera.position);
+        renderScene(weaponCamActive);
       } else {
         soundEngine.stopVehicleAudio();
+        skyDome.position.copy(camera.position);
+        renderScene(false);
       }
-
-      skyDome.position.copy(camera.position);
-      renderScene();
       if (isSoftwareGl) afterDraw(tick);
       else frameId = requestAnimationFrame(tick);
     }
