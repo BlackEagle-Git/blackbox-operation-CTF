@@ -31,12 +31,12 @@ export interface CoverPropSpec {
 
 export const WORLD_PLAY_RADIUS = 138;
 
-// Djillali Liabès University — Computer Science & Mathematics Faculty (Sidi Bel Abbès) in NE forest clearing
+// Djillali Liabès University — Full Satellite Campus Layout (Sidi Bel Abbès) in NE sector
 export const UNIVERSITY_POS = { x: 48, z: -35 };
-export const UNIVERSITY_BOUNDS = { minX: 12, maxX: 84, minZ: -58, maxZ: -12 };
+export const UNIVERSITY_BOUNDS = { minX: 7, maxX: 90, minZ: -60, maxZ: -10 };
 export const UNIVERSITY_BASE_Y = 0.85;
 
-// Whitebox Laptop Workstation hidden inside Laboratoire de Recherche EEDIS (East Research Bay)
+// Whitebox Laptop Workstation inside Laboratoire de Recherche EEDIS
 export const WHITEBOX_POS = { x: 70.2, z: -38.0 };
 
 export function isInsideUniversityClearZone(x: number, z: number, margin = 2): boolean {
@@ -136,13 +136,13 @@ export const STRUCTURES: StructureSpec[] = [
   {
     id: 'udl_cs_math_campus',
     kind: 'university',
-    name: 'Djillali Liabes University — CS & Math Faculty',
+    name: 'Djillali Liabes University — Full Campus Battlefield',
     x: UNIVERSITY_POS.x,
     z: UNIVERSITY_POS.z,
     yaw: 0,
-    width: 72,
-    depth: 46,
-    height: 6.2,
+    width: 83,
+    depth: 50,
+    height: 6.8,
   },
   {
     id: 'whitebox_vault',
@@ -202,7 +202,7 @@ export const SUPPLY_DROP_NODES: Array<{ x: number; z: number }> = [
   { x: -28, z: -38 },
   { x: 44, z: -53 }, // UDL Boulevard Abou Bakr Essedik
   { x: 38, z: -24 }, // UDL Landscaped Courtyard
-  { x: 78, z: -36 }, // UDL Rue Hayane Ibn Qais
+  { x: 75.8, z: -36 }, // UDL East Plaza Passageway
   { x: 74, z: -4 },
   { x: -76, z: -4 },
   { x: 16, z: 72 },
@@ -318,13 +318,13 @@ export function getStructureColliders(): ColliderBox[] {
     const h = groundHeightAt(s.x, s.z);
     if (s.kind === 'university') {
       const uY = UNIVERSITY_BASE_Y;
-      // 1. North Boulevard Perimeter Fence (z = -57) with 3 wide pedestrian/vehicle gates
-      boxes.push({ minX: 14, maxX: 23.5, minZ: -57.35, maxZ: -56.65, maxY: uY + 2.4 });
+      // 1. North Boulevard Perimeter Fence (z = -57) with wide tactical gates
+      boxes.push({ minX: 9.0, maxX: 23.5, minZ: -57.35, maxZ: -56.65, maxY: uY + 2.4 });
       boxes.push({ minX: 28.5, maxX: 41.5, minZ: -57.35, maxZ: -56.65, maxY: uY + 2.4 });
       boxes.push({ minX: 48.5, maxX: 63.0, minZ: -57.35, maxZ: -56.65, maxY: uY + 2.4 });
-      boxes.push({ minX: 69.0, maxX: 82.0, minZ: -57.35, maxZ: -56.65, maxY: uY + 2.4 });
+      boxes.push({ minX: 69.0, maxX: 87.0, minZ: -57.35, maxZ: -56.65, maxY: uY + 2.4 });
 
-      // 2. Département d'Informatique (x: [34, 54], z: [-45, -31])
+      // 2. Département d'Informatique / Dark-Slate Central Library Wing (x: [34, 54], z: [-45, -31])
       // North wall with wide 3.6m central marble portico doorway [43.2, 46.8]
       boxes.push({ minX: 34.0, maxX: 43.2, minZ: -45.4, maxZ: -44.7, maxY: uY + 5.6 });
       boxes.push({ minX: 46.8, maxX: 54.0, minZ: -45.4, maxZ: -44.7, maxY: uY + 5.6 });
@@ -340,23 +340,38 @@ export function getStructureColliders(): ColliderBox[] {
       // Portico blue front pillar (x=45, z=-47.6)
       boxes.push({ minX: 44.65, maxX: 45.35, minZ: -47.95, maxZ: -47.25, maxY: uY + 4.4 });
 
-      // 3. West Pavilion & PAIISE Café (x: [19, 31], z: [-44, -27])
-      // North & South café walls
-      boxes.push({ minX: 19.0, maxX: 31.0, minZ: -44.3, maxZ: -43.7, maxY: uY + 4.8 });
-      boxes.push({ minX: 19.0, maxX: 23.2, minZ: -27.3, maxZ: -26.7, maxY: uY + 4.8 });
-      boxes.push({ minX: 26.8, maxX: 31.0, minZ: -27.3, maxZ: -26.7, maxY: uY + 4.8 });
-      // West wall with open access gate [-38.0, -34.5]
-      boxes.push({ minX: 19.0, maxX: 19.6, minZ: -44.0, maxZ: -38.0, maxY: uY + 4.8 });
-      boxes.push({ minX: 19.0, maxX: 19.6, minZ: -34.5, maxZ: -27.0, maxY: uY + 4.8 });
-      // East wall facing courtyard with wide double doorway [-37.5, -34.0]
-      boxes.push({ minX: 30.4, maxX: 31.0, minZ: -44.0, maxZ: -37.5, maxY: uY + 4.8 });
-      boxes.push({ minX: 30.4, maxX: 31.0, minZ: -34.0, maxZ: -27.0, maxY: uY + 4.8 });
+      // 3. West-Central Long Bar — PAIISE Café & Pedagogic Wing (x: [21, 31], z: [-45, -23])
+      boxes.push({ minX: 21.0, maxX: 31.0, minZ: -45.3, maxZ: -44.7, maxY: uY + 4.8 });
+      boxes.push({ minX: 21.0, maxX: 24.4, minZ: -23.3, maxZ: -22.7, maxY: uY + 4.8 });
+      boxes.push({ minX: 27.6, maxX: 31.0, minZ: -23.3, maxZ: -22.7, maxY: uY + 4.8 });
+      // West wall with open access doorway [-38.0, -34.0]
+      boxes.push({ minX: 21.0, maxX: 21.6, minZ: -45.0, maxZ: -38.0, maxY: uY + 4.8 });
+      boxes.push({ minX: 21.0, maxX: 21.6, minZ: -34.0, maxZ: -23.0, maxY: uY + 4.8 });
+      // East wall facing courtyard with double doorway [-37.5, -34.0]
+      boxes.push({ minX: 30.4, maxX: 31.0, minZ: -45.0, maxZ: -37.5, maxY: uY + 4.8 });
+      boxes.push({ minX: 30.4, maxX: 31.0, minZ: -34.0, maxZ: -23.0, maxY: uY + 4.8 });
 
-      // 4. South 2-Story Classroom Backdrop Wing (x: [20, 48], z: [-18, -14])
-      boxes.push({ minX: 20.0, maxX: 32.0, minZ: -17.8, maxZ: -14.2, maxY: uY + 6.8 });
-      boxes.push({ minX: 36.0, maxX: 48.0, minZ: -17.8, maxZ: -14.2, maxY: uY + 6.8 });
+      // 4. NW Courtyard Admin Cluster (x: [9.5, 19.0], z: [-51.5, -40.5]) with South Courtyard Opening
+      boxes.push({ minX: 9.5, maxX: 19.0, minZ: -51.7, maxZ: -51.1, maxY: uY + 4.6 });
+      boxes.push({ minX: 9.5, maxX: 10.1, minZ: -51.5, maxZ: -40.5, maxY: uY + 4.6 });
+      boxes.push({ minX: 18.4, maxX: 19.0, minZ: -51.5, maxZ: -44.5, maxY: uY + 4.6 });
+      boxes.push({ minX: 9.5, maxX: 13.0, minZ: -41.1, maxZ: -40.5, maxY: uY + 4.6 });
+      boxes.push({ minX: 16.0, maxX: 19.0, minZ: -41.1, maxZ: -40.5, maxY: uY + 4.6 });
 
-      // 5. Laboratoire de Recherche EEDIS (x: [57, 74], z: [-45, -31])
+      // 5. SW Stepped Classroom Wing above Hairpin Loop (x: [8.5, 19.0], z: [-33.5, -22.5])
+      boxes.push({ minX: 8.5, maxX: 19.0, minZ: -33.7, maxZ: -33.1, maxY: uY + 5.2 });
+      boxes.push({ minX: 8.5, maxX: 19.0, minZ: -23.1, maxZ: -22.5, maxY: uY + 5.2 });
+      boxes.push({ minX: 8.5, maxX: 9.1, minZ: -33.5, maxZ: -22.5, maxY: uY + 5.2 });
+      boxes.push({ minX: 18.4, maxX: 19.0, minZ: -33.5, maxZ: -29.8, maxY: uY + 5.2 });
+      boxes.push({ minX: 18.4, maxX: 19.0, minZ: -26.2, maxZ: -22.5, maxY: uY + 5.2 });
+
+      // 6. South Retaining Perimeter Wall with Wide Forest Assault Gates (z = -12.5)
+      boxes.push({ minX: 14.0, maxX: 25.0, minZ: -12.8, maxZ: -12.2, maxY: uY + 2.6 });
+      boxes.push({ minX: 29.5, maxX: 43.0, minZ: -12.8, maxZ: -12.2, maxY: uY + 2.6 });
+      boxes.push({ minX: 48.0, maxX: 62.5, minZ: -12.8, maxZ: -12.2, maxY: uY + 2.6 });
+      boxes.push({ minX: 67.5, maxX: 86.0, minZ: -12.8, maxZ: -12.2, maxY: uY + 2.6 });
+
+      // 7. Laboratoire de Recherche EEDIS (x: [57, 74], z: [-45, -31])
       // North wall with 4m Boulevard entrance [63.5, 67.5]
       boxes.push({ minX: 57.0, maxX: 63.5, minZ: -45.4, maxZ: -44.7, maxY: uY + 4.9 });
       boxes.push({ minX: 67.5, maxX: 74.0, minZ: -45.4, maxZ: -44.7, maxY: uY + 4.9 });
@@ -366,8 +381,18 @@ export function getStructureColliders(): ColliderBox[] {
       // West wall with 3.5m CS-to-EEDIS bridge doorway [-40.0, -36.5]
       boxes.push({ minX: 57.0, maxX: 57.6, minZ: -45.0, maxZ: -40.0, maxY: uY + 4.9 });
       boxes.push({ minX: 57.0, maxX: 57.6, minZ: -36.5, maxZ: -31.0, maxY: uY + 4.9 });
-      // East wall facing Rue Hayane Ibn Qais
-      boxes.push({ minX: 73.4, maxX: 74.0, minZ: -45.0, maxZ: -31.0, maxY: uY + 4.9 });
+      // East wall with doorway [-39.5, -36.0] toward East 4-Wedge Amphitheater Plaza
+      boxes.push({ minX: 73.4, maxX: 74.0, minZ: -45.0, maxZ: -39.5, maxY: uY + 4.9 });
+      boxes.push({ minX: 73.4, maxX: 74.0, minZ: -36.0, maxZ: -31.0, maxY: uY + 4.9 });
+
+      // 8. East Radial 4-Wedge Amphitheater Lobby Head-House & Halls (x: [77.5, 88.5], z: [-42.0, -14.0])
+      boxes.push({ minX: 77.5, maxX: 88.5, minZ: -42.3, maxZ: -41.7, maxY: uY + 5.2 });
+      boxes.push({ minX: 77.5, maxX: 81.5, minZ: -35.3, maxZ: -34.7, maxY: uY + 5.2 });
+      boxes.push({ minX: 85.0, maxX: 88.5, minZ: -35.3, maxZ: -34.7, maxY: uY + 5.2 });
+      boxes.push({ minX: 87.9, maxX: 88.5, minZ: -42.0, maxZ: -35.0, maxY: uY + 5.2 });
+      // 4 Splayed Auditorium Wedge Block & SE Concrete Gallery Bar
+      boxes.push({ minX: 78.2, maxX: 87.2, minZ: -33.5, maxZ: -21.8, maxY: uY + 4.3 });
+      boxes.push({ minX: 71.0, maxX: 85.5, minZ: -16.5, maxZ: -13.9, maxY: uY + 3.0 });
     } else if (s.kind === 'whitebox') {
       // Compact Research Workstation Desk holding the Whitebox Laptop inside EEDIS Lab
       boxes.push({

@@ -219,9 +219,15 @@ test('world colliders model Djillali Liabes University with EEDIS Whitebox Lapto
     { x: 45, z: -45 },
     { x: 53.7, z: -38.2 },
     { x: 57.3, z: -38.2 },
+    { x: 73.7, z: -37.8 }, // EEDIS East doorway toward East Amphi
     { x: 65.5, z: -31 },
     { x: 44.2, z: -31 },
     { x: UNIVERSITY_POS.x - 10, z: -24 },
+    { x: 14.5, z: -40.8 }, // NW cluster south doorway
+    { x: 18.7, z: -28.0 }, // SW stepped wing east doorway
+    { x: 26.0, z: -23.0 }, // PAIISE south doorway
+    { x: 83.2, z: -35.0 }, // East Amphi lobby exit
+    { x: 45.5, z: -12.5 }, // South retaining wall assault gate
   ];
   for (const wp of waypoints) {
     const res = resolvePlayerWorldCollision(wp.x, wp.z, 0.85, colliders);

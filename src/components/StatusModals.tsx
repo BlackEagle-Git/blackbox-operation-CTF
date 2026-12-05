@@ -213,7 +213,7 @@ export function VictoryModal({
           >
             {isWwiii
               ? 'WWIII Nuclear Annihilation · All Survivors Lost to Fallout'
-              : 'Whitebox Laptop Unlocked · EEDIS Lab Flag Raised'}
+              : 'Whitebox Laptop Unlocked · All 20 Secret Keys Verified'}
           </div>
           <h2 className="font-display text-3xl font-bold text-white">
             {isWwiii ? 'WORLD WAR III — END OF MATCH' : 'THE PRINCE OF THE GAME'}

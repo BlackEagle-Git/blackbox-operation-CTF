@@ -40,7 +40,6 @@ import type { HudLiveSnapshot, TouchInputState } from './GameCanvas.tsx';
 import type {
   CountryCode,
   KillFeedItem,
-  NetworkCompanion,
   NetworkPlayer,
   WeaponId,
   WwiiiState,
@@ -79,8 +78,6 @@ interface GameHudProps {
   hud: HudLiveSnapshot;
   pingMs: number | null;
   players: NetworkPlayer[];
-  companions: NetworkCompanion[];
-  localPlayerId: string | null;
   cardsCollected: number[];
   score: number;
   kills: number;
@@ -100,8 +97,6 @@ export function GameHud({
   hud,
   pingMs,
   players,
-  companions,
-  localPlayerId,
   cardsCollected,
   score,
   kills,
@@ -678,45 +673,6 @@ export function GameHud({
       {/* Top Perimeter Clusters */}
       <div className="relative z-10 flex flex-wrap sm:flex-nowrap items-start justify-between gap-2 sm:gap-4">
         <div className="flex items-start gap-1.5 sm:gap-3 min-w-0">
-          <div className="cryzen-hud-box w-16 h-16 sm:w-24 sm:h-24 md:w-28 md:h-28 rounded relative overflow-hidden shrink-0">
-            <svg viewBox="-140 -140 280 280" className="w-full h-full">
-              <circle cx="0" cy="0" r="136" fill="#0d141b" stroke="rgba(255,255,255,0.16)" strokeWidth="3" />
-              <line x1="-140" y1="0" x2="140" y2="0" stroke="rgba(255,255,255,0.06)" strokeWidth="2" />
-              <line x1="0" y1="-140" x2="0" y2="140" stroke="rgba(255,255,255,0.06)" strokeWidth="2" />
-              {/* Djillali Liabes University CS & Math Campus + EEDIS Lab Radar Footprint */}
-              <rect x="12" y="-58" width="72" height="46" fill="rgba(217,119,6,0.16)" stroke="rgba(251,191,36,0.45)" strokeWidth="2" rx="2" />
-              <rect x="57" y="-45" width="17" height="14" fill="rgba(56,189,248,0.28)" stroke="rgba(56,189,248,0.65)" strokeWidth="1.5" rx="1" />
-              <text x="48" y="-17" textAnchor="middle" fill="rgba(251,191,36,0.8)" fontSize="11" fontWeight="700" fontFamily="monospace">UDL</text>
-              {players.map((p) => {
-                if (p.id === localPlayerId || !p.alive) return null;
-                if (p.vehicleId === 'none' && !p.isLoud) return null;
-                return (
-                  <circle
-                    key={p.id}
-                    cx={p.x}
-                    cy={p.z}
-                    r={p.vehicleId !== 'none' ? 8 : 5}
-                    fill="#ef4444"
-                  />
-                );
-              })}
-              {companions.map((c) => (
-                <rect
-                  key={c.id}
-                  x={c.x - 4}
-                  y={c.z - 4}
-                  width="8"
-                  height="8"
-                  fill={c.ownerId === localPlayerId ? '#22d3ee' : '#f43f5e'}
-                />
-              ))}
-              <circle cx={hud.x} cy={hud.z} r="6.5" fill={hud.isStealthed ? '#34d399' : '#f59e0b'} />
-            </svg>
-            <span className="hidden sm:block absolute bottom-1 right-1.5 text-[10px] font-mono-tabular text-slate-400">
-              {hud.x},{hud.z}
-            </span>
-          </div>
-
           <div className="space-y-2">
             <div className="cryzen-hud-box px-2 py-1 sm:px-3 sm:py-1.5 rounded flex items-center gap-2 sm:gap-3">
               <div>
@@ -896,8 +852,11 @@ export function GameHud({
         )}
 
         {!wwiiiActive && !respawning && hud.tacMode === 'none' && !hud.fpvActive && hud.nearWhitebox && (
-          <div className="mt-8 bg-[#0d1117]/95 border border-white/70 px-3.5 py-1.5 rounded text-xs font-semibold text-white">
-            Press [E] to Open Whitebox Laptop in EEDIS Lab ({cardsCollected.length}/20 Cards)
+          <div
+            data-testid="whitebox-prompt"
+            className="mt-8 bg-[#0d1117]/95 border border-white/70 px-3.5 py-1.5 rounded text-xs font-semibold text-white"
+          >
+            Press [E] to open whitebox
           </div>
         )}
       </div>

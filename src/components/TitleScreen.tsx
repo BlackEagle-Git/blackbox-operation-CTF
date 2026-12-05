@@ -232,7 +232,7 @@ export function TitleScreen({
             data-testid="version-badge"
             className="hidden sm:inline-flex items-center px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/60 font-mono-tabular text-[11px] font-bold tracking-wider text-amber-300"
           >
-            v1.2.0 · WWIII
+            v2.0 · POLYGON MILITARY
           </span>
         </div>
 

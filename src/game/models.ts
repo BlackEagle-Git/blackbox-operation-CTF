@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { getPeekStanceSide, isBlindFireStance, SKINS } from './rules.ts';
 import type { CountryCode, Gender, PeekStance, VehicleId, WeaponId } from './types.ts';
 import {
@@ -7,8 +8,11 @@ import {
   createBarkTexture,
   createCamoTexture,
   createContactShadowTexture,
+  createCorrugatedContainerTexture,
   createForestGroundTextures,
-  createPrinceFlagTexture,
+  createGlowHaloTexture,
+  createMilitaryCrateTexture,
+  createSandbagTexture,
   createSkyDomeTexture,
   createStoneTexture,
   createUniversityTexturePack,
@@ -26,6 +30,45 @@ import {
   UNIVERSITY_BASE_Y,
   WHITEBOX_POS,
 } from './worldLayout.ts';
+
+function mergeClean(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const normalized = geos.map((geo) => {
+    const g = geo.index ? geo.toNonIndexed() : geo.clone();
+    if (!g.getAttribute('normal')) g.computeVertexNormals();
+    if (!g.getAttribute('uv')) {
+      const count = g.getAttribute('position').count;
+      g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
+    }
+    for (const k of Object.keys(g.attributes)) {
+      if (k !== 'position' && k !== 'normal' && k !== 'uv') {
+        g.deleteAttribute(k);
+      }
+    }
+    return g;
+  });
+  const merged = mergeGeometries(normalized, false);
+  for (const g of normalized) g.dispose();
+  return merged;
+}
+
+function transformedGeo(
+  geo: THREE.BufferGeometry,
+  px = 0,
+  py = 0,
+  pz = 0,
+  rx = 0,
+  ry = 0,
+  rz = 0,
+  sx = 1,
+  sy = 1,
+  sz = 1
+): THREE.BufferGeometry {
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz, 'XYZ'));
+  m.compose(new THREE.Vector3(px, py, pz), q, new THREE.Vector3(sx, sy, sz));
+  geo.applyMatrix4(m);
+  return geo;
+}
 
 let sharedShadowTex: THREE.CanvasTexture | null = null;
 function getShadowDisc(radius = 0.65): THREE.Mesh {
@@ -48,155 +91,274 @@ export function createOperativeMesh(gender: Gender, country: CountryCode): THREE
   const group = new THREE.Group();
   const camoTex = createCamoTexture(country);
 
+  // Synty POLYGON Military Pack faceted PBR material suite
   const uniformMat = new THREE.MeshStandardMaterial({
     map: camoTex,
-    roughness: 0.85,
+    roughness: 0.82,
     metalness: 0.04,
+    flatShading: true,
   });
   const vestMat = new THREE.MeshStandardMaterial({
     color: skin.secondaryHex,
-    roughness: 0.62,
-    metalness: 0.22,
+    roughness: 0.58,
+    metalness: 0.18,
+    flatShading: true,
   });
   const accentMat = new THREE.MeshStandardMaterial({
     color: skin.accentHex,
     roughness: 0.52,
-    metalness: 0.28,
+    metalness: 0.24,
+    flatShading: true,
+  });
+  const gearDarkMat = new THREE.MeshStandardMaterial({
+    color: 0x1e2329,
+    roughness: 0.68,
+    metalness: 0.24,
+    flatShading: true,
   });
   const bootMat = new THREE.MeshStandardMaterial({
-    color: 0x1b1917,
+    color: 0x171514,
     roughness: 0.78,
-    metalness: 0.12,
+    metalness: 0.14,
+    flatShading: true,
   });
   const skinMat = new THREE.MeshStandardMaterial({
     color: 0xd1a384,
     roughness: 0.68,
     metalness: 0.02,
+    flatShading: true,
   });
   const visorMat = new THREE.MeshPhysicalMaterial({
     color: 0x0f172a,
-    roughness: 0.1,
+    roughness: 0.08,
     metalness: 0.85,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.08,
+    clearcoatRoughness: 0.06,
+    flatShading: true,
   });
+  const nvgGlowMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
 
-  const shoulderW = gender === 'female' ? 0.52 : 0.62;
-  const torsoW = gender === 'female' ? 0.4 : 0.48;
+  const shoulderW = gender === 'female' ? 0.54 : 0.64;
+  const torsoW = gender === 'female' ? 0.42 : 0.5;
 
-  // Articulated Hip-Pivoted Legs (Boots + Tactical Trousers + Knee Pads) for smooth walk cycle
+  // 1. Articulated Synty POLYGON Legs (Sculpted Cargo Trousers + Kneepads + Heavy Combat Boots + Holster)
   for (const side of [-1, 1]) {
     const legPivot = new THREE.Group();
     legPivot.name = side < 0 ? 'legL' : 'legR';
-    legPivot.position.set(side * 0.13, 0.78, 0);
+    legPivot.position.set(side * 0.135, 0.78, 0);
 
-    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.088, 0.72, 12), uniformMat);
-    leg.position.set(0, -0.33, 0);
-    leg.castShadow = true;
+    const thigh = transformedGeo(new THREE.CylinderGeometry(0.112, 0.095, 0.36, 7), 0, -0.17, 0);
+    const calf = transformedGeo(new THREE.CylinderGeometry(0.094, 0.082, 0.34, 7), 0, -0.49, 0.01);
+    const cargoPocket = transformedGeo(
+      new THREE.BoxGeometry(0.045, 0.16, 0.12),
+      side * 0.095,
+      -0.22,
+      0.01
+    );
+    const legMesh = new THREE.Mesh(mergeClean([thigh, calf, cargoPocket]), uniformMat);
+    legMesh.castShadow = true;
 
-    const boot = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 0.26), bootMat);
-    boot.position.set(0, -0.70, -0.03);
-    boot.castShadow = true;
+    const bootShaft = transformedGeo(new THREE.CylinderGeometry(0.086, 0.092, 0.16, 7), 0, -0.63, 0);
+    const bootSole = transformedGeo(new THREE.BoxGeometry(0.165, 0.055, 0.275), 0, -0.745, -0.035);
+    const bootToe = transformedGeo(new THREE.CylinderGeometry(0.068, 0.082, 0.11, 6), 0, -0.695, -0.08, Math.PI / 2);
+    const kneePad = transformedGeo(new THREE.BoxGeometry(0.135, 0.125, 0.065), 0, -0.34, -0.092, -0.08);
+    const strap = transformedGeo(new THREE.BoxGeometry(0.19, 0.035, 0.18), 0, -0.34, 0);
 
-    const kneePad = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.12, 0.06), vestMat);
-    kneePad.position.set(0, -0.30, -0.1);
-    legPivot.add(leg, boot, kneePad);
+    const gearGeos: THREE.BufferGeometry[] = [kneePad, strap];
+    if (side > 0) {
+      // Right thigh drop-leg tactical pistol holster
+      gearGeos.push(transformedGeo(new THREE.BoxGeometry(0.055, 0.18, 0.13), 0.115, -0.2, -0.02));
+    }
+
+    const bootMesh = new THREE.Mesh(mergeClean([bootShaft, bootSole, bootToe]), bootMat);
+    bootMesh.castShadow = true;
+    const legGearMesh = new THREE.Mesh(mergeClean(gearGeos), gearDarkMat);
+
+    legPivot.add(legMesh, bootMesh, legGearMesh);
     group.add(legPivot);
   }
 
-  // Torso + Modular Plate Carrier + Mag Pouches + Radio Pack
-  const torso = new THREE.Mesh(new THREE.BoxGeometry(torsoW, 0.64, 0.28), uniformMat);
-  torso.position.y = 1.12;
-  torso.castShadow = true;
+  // 2. Sculpted Multi-Faceted Torso + Balaclava/Neck Collar + JPC Plate Carrier
+  const torsoMain = transformedGeo(
+    new THREE.CylinderGeometry(torsoW * 0.56, torsoW * 0.46, 0.62, 8),
+    0,
+    1.13,
+    0,
+    0,
+    0,
+    0,
+    1.08,
+    1,
+    0.66
+  );
+  const collar = transformedGeo(new THREE.CylinderGeometry(0.125, 0.145, 0.1, 8), 0, 1.44, 0);
+  const torsoMesh = new THREE.Mesh(mergeClean([torsoMain, collar]), uniformMat);
+  torsoMesh.castShadow = true;
 
-  const vest = new THREE.Mesh(new THREE.BoxGeometry(torsoW + 0.07, 0.46, 0.34), vestMat);
-  vest.position.y = 1.16;
-  vest.castShadow = true;
+  // Beveled Plate Carrier Vest (Front/Back Ballistic Plates + Side Cummerbund + Shoulder Pads)
+  const plateShape = new THREE.Shape();
+  plateShape.moveTo(-0.17, -0.21);
+  plateShape.lineTo(0.17, -0.21);
+  plateShape.lineTo(0.19, 0.05);
+  plateShape.lineTo(0.12, 0.22);
+  plateShape.lineTo(-0.12, 0.22);
+  plateShape.lineTo(-0.19, 0.05);
+  plateShape.closePath();
+  const plateGeo = new THREE.ExtrudeGeometry(plateShape, {
+    depth: 0.045,
+    bevelEnabled: true,
+    bevelSize: 0.014,
+    bevelThickness: 0.014,
+    bevelSegments: 1,
+  });
+  const frontPlate = transformedGeo(plateGeo.clone(), 0, 1.17, -0.175);
+  const backPlate = transformedGeo(plateGeo, 0, 1.17, 0.13);
+  const cummerbund = transformedGeo(new THREE.BoxGeometry(torsoW + 0.06, 0.24, 0.28), 0, 1.08, 0);
+  const strapL = transformedGeo(new THREE.BoxGeometry(0.085, 0.05, 0.34), -0.13, 1.41, -0.01);
+  const strapR = transformedGeo(new THREE.BoxGeometry(0.085, 0.05, 0.34), 0.13, 1.41, -0.01);
+  const belt = transformedGeo(new THREE.BoxGeometry(torsoW + 0.05, 0.085, 0.32), 0, 0.85, 0);
 
+  const vestMesh = new THREE.Mesh(
+    mergeClean([frontPlate, backPlate, cummerbund, strapL, strapR, belt]),
+    vestMat
+  );
+  vestMesh.castShadow = true;
+
+  // 3. Chest Mag Pouches, Admin Pouch, Battle-Belt Pouches & Field Rucksack
+  const accentGeos: THREE.BufferGeometry[] = [];
   for (let p = -1; p <= 1; p++) {
-    const pouch = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.14, 0.07), accentMat);
-    pouch.position.set(p * 0.12, 1.05, -0.19);
-    group.add(pouch);
+    accentGeos.push(transformedGeo(new THREE.BoxGeometry(0.088, 0.145, 0.068), p * 0.115, 1.05, -0.215));
   }
+  // Upper chest admin + PTT radio pouch
+  accentGeos.push(transformedGeo(new THREE.BoxGeometry(0.15, 0.095, 0.055), 0.02, 1.24, -0.205));
+  accentGeos.push(transformedGeo(new THREE.BoxGeometry(0.075, 0.14, 0.065), -0.15, 1.22, -0.195));
+  // Assault backpack with sleeping mat roll
+  accentGeos.push(transformedGeo(new THREE.BoxGeometry(0.32, 0.42, 0.17), 0, 1.18, 0.245));
+  accentGeos.push(transformedGeo(new THREE.BoxGeometry(0.28, 0.22, 0.075), 0, 1.08, 0.34));
+  accentGeos.push(
+    transformedGeo(new THREE.CylinderGeometry(0.065, 0.065, 0.34, 7), 0, 0.94, 0.28, 0, 0, Math.PI / 2)
+  );
+  // Hip utility pouch
+  accentGeos.push(transformedGeo(new THREE.BoxGeometry(0.075, 0.13, 0.13), -torsoW * 0.56, 0.85, 0.04));
 
-  const pack = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.42, 0.18), accentMat);
-  pack.position.set(0, 1.18, 0.23);
-  const radioWhip = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.012, 0.42, 6), bootMat);
-  radioWhip.position.set(-0.12, 1.54, 0.26);
+  const gearMesh = new THREE.Mesh(mergeClean(accentGeos), accentMat);
+  gearMesh.castShadow = true;
 
-  // Arms + Tactical Gloves + Right-Arm National Flag Patch
-  const armGeo = new THREE.CylinderGeometry(0.078, 0.068, 0.56, 12);
-  const leftArm = new THREE.Mesh(armGeo, uniformMat);
-  leftArm.name = 'armL';
-  leftArm.position.set(-shoulderW * 0.54, 1.14, -0.06);
-  leftArm.rotation.x = -0.35;
-  leftArm.userData.restX = -shoulderW * 0.54;
+  const radioWhip = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.013, 0.44, 6), gearDarkMat);
+  radioWhip.position.set(-0.15, 1.54, 0.25);
 
-  const rightArm = new THREE.Mesh(armGeo, uniformMat);
-  rightArm.name = 'armR';
-  rightArm.position.set(shoulderW * 0.54, 1.14, -0.14);
-  rightArm.rotation.x = -0.75;
-  rightArm.userData.restX = shoulderW * 0.54;
+  // 4. Articulated Sculpted Arms (Shoulder Pad + Sleeved Bicep + Elbow Pad + Tactical Glove)
+  const makeArmGroup = (side: -1 | 1): THREE.Group => {
+    const pivot = new THREE.Group();
+    pivot.name = side < 0 ? 'armL' : 'armR';
+    pivot.position.set(side * shoulderW * 0.54, 1.15, side < 0 ? -0.06 : -0.14);
+    pivot.rotation.x = side < 0 ? -0.35 : -0.75;
+    pivot.userData.restX = side * shoulderW * 0.54;
+
+    const shoulderPad = transformedGeo(new THREE.CylinderGeometry(0.09, 0.075, 0.18, 7), 0, 0.16, 0);
+    const forearm = transformedGeo(new THREE.CylinderGeometry(0.074, 0.062, 0.28, 7), 0, -0.06, 0);
+    const elbowPad = transformedGeo(new THREE.BoxGeometry(0.095, 0.09, 0.095), 0, 0.03, 0.02);
+    const glove = transformedGeo(new THREE.BoxGeometry(0.088, 0.125, 0.095), 0, -0.24, 0);
+
+    const armSleeve = new THREE.Mesh(mergeClean([shoulderPad, forearm]), uniformMat);
+    armSleeve.castShadow = true;
+    const armGear = new THREE.Mesh(mergeClean([elbowPad, glove]), gearDarkMat);
+    pivot.add(armSleeve, armGear);
+    return pivot;
+  };
+  const leftArm = makeArmGroup(-1);
+  const rightArm = makeArmGroup(1);
 
   const flagTex = getCountryFlagTexture(country);
   const flagPatch = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.17, 0.115),
+    new THREE.PlaneGeometry(0.16, 0.105),
     new THREE.MeshStandardMaterial({ map: flagTex, roughness: 0.45, metalness: 0.05 })
   );
-  flagPatch.position.set(shoulderW * 0.54 + 0.084, 1.24, -0.08);
+  flagPatch.position.set(shoulderW * 0.54 + 0.088, 1.28, -0.12);
   flagPatch.rotation.y = Math.PI / 2;
 
-  // Head + Ballistic Helmet + NVG Mount + Tactical Visor
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.17, 16, 14), skinMat);
+  // 5. Angular Synty Head + Neck Scarf + FAST Ops-Core Helmet + ARC Rails + Comms Headset + Dual PVS-31 NVGs
+  const head = new THREE.Mesh(new THREE.OctahedronGeometry(0.165, 1), skinMat);
+  head.scale.set(0.92, 1.06, 0.96);
   head.position.y = 1.62;
   head.castShadow = true;
   head.userData.hitZone = 'head';
 
-  const helmet = new THREE.Mesh(
-    new THREE.SphereGeometry(0.198, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.6),
-    vestMat
+  const gaiter = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.155, 0.12, 8), gearDarkMat);
+  gaiter.position.set(0, 1.54, -0.01);
+  gaiter.userData.hitZone = 'head';
+
+  const helmShell = transformedGeo(
+    new THREE.SphereGeometry(0.198, 9, 6, 0, Math.PI * 2, 0, Math.PI * 0.58),
+    0,
+    1.65,
+    0.005
   );
-  helmet.position.y = 1.65;
+  const helmRim = transformedGeo(new THREE.CylinderGeometry(0.198, 0.205, 0.045, 9), 0, 1.67, 0.005);
+  const counterweight = transformedGeo(new THREE.BoxGeometry(0.12, 0.085, 0.07), 0, 1.68, 0.19);
+  const helmet = new THREE.Mesh(mergeClean([helmShell, helmRim, counterweight]), vestMat);
+  helmet.castShadow = true;
   helmet.userData.hitZone = 'head';
 
-  const nvgMount = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.07, 0.06), bootMat);
-  nvgMount.position.set(0, 1.72, -0.19);
-  nvgMount.userData.hitZone = 'head';
+  // Headset Earcups + Side ARC Rails + NVG Mount + Dual Optics Housing
+  const helmGearGeos: THREE.BufferGeometry[] = [
+    transformedGeo(new THREE.BoxGeometry(0.055, 0.1, 0.095), -0.185, 1.62, 0.01),
+    transformedGeo(new THREE.BoxGeometry(0.055, 0.1, 0.095), 0.185, 1.62, 0.01),
+    transformedGeo(new THREE.BoxGeometry(0.025, 0.04, 0.19), -0.195, 1.69, -0.01),
+    transformedGeo(new THREE.BoxGeometry(0.025, 0.04, 0.19), 0.195, 1.69, -0.01),
+    transformedGeo(new THREE.BoxGeometry(0.075, 0.07, 0.065), 0, 1.72, -0.19),
+    // Dual-Tube PVS-31 Night Vision Goggles (angled forward in active position)
+    transformedGeo(new THREE.BoxGeometry(0.15, 0.032, 0.06), 0, 1.755, -0.225),
+    transformedGeo(new THREE.CylinderGeometry(0.026, 0.028, 0.12, 7), -0.046, 1.745, -0.265, Math.PI / 2 - 0.18),
+    transformedGeo(new THREE.CylinderGeometry(0.026, 0.028, 0.12, 7), 0.046, 1.745, -0.265, Math.PI / 2 - 0.18),
+  ];
+  const helmGear = new THREE.Mesh(mergeClean(helmGearGeos), gearDarkMat);
+  helmGear.userData.hitZone = 'head';
 
-  const visor = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.078, 0.08), visorMat);
-  visor.position.set(0, 1.63, -0.15);
+  const nvgLensGeos = [
+    transformedGeo(new THREE.CylinderGeometry(0.018, 0.018, 0.012, 6), -0.046, 1.735, -0.324, Math.PI / 2 - 0.18),
+    transformedGeo(new THREE.CylinderGeometry(0.018, 0.018, 0.012, 6), 0.046, 1.735, -0.324, Math.PI / 2 - 0.18),
+  ];
+  const nvgLenses = new THREE.Mesh(mergeClean(nvgLensGeos), nvgGlowMat);
+  nvgLenses.userData.hitZone = 'head';
+
+  const visor = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.076, 0.085), visorMat);
+  visor.position.set(0, 1.635, -0.145);
   visor.userData.hitZone = 'head';
 
   group.add(
-    torso,
-    vest,
-    pack,
+    torsoMesh,
+    vestMesh,
+    gearMesh,
     radioWhip,
     leftArm,
     rightArm,
     flagPatch,
     head,
+    gaiter,
     helmet,
-    nvgMount,
+    helmGear,
+    nvgLenses,
     visor
   );
 
   if (gender === 'female') {
     const hair = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.045, 0.025, 0.28, 10),
-      new THREE.MeshStandardMaterial({ color: 0x2c1e16, roughness: 0.85 })
+      new THREE.CylinderGeometry(0.046, 0.024, 0.28, 7),
+      new THREE.MeshStandardMaterial({ color: 0x2c1e16, roughness: 0.85, flatShading: true })
     );
-    hair.position.set(0, 1.54, 0.18);
+    hair.position.set(0, 1.54, 0.19);
     hair.rotation.x = 0.45;
     group.add(hair);
   }
 
-  // Carried Tactical Carbine Silhouette (Sculpted Extrude + Fluted Barrel + Curved Mag + Optic)
+  // 6. Carried Tactical Carbine Silhouette (M-LOK Quad Rail, PEQ-15, Holo Optic, Foregrip & Curved PMAG)
   const gunMat = new THREE.MeshPhysicalMaterial({
     color: 0x1e242b,
     roughness: 0.3,
     metalness: 0.86,
     clearcoat: 0.25,
+    flatShading: true,
   });
   const bodyShape = new THREE.Shape();
   bodyShape.moveTo(0.24, -0.03);
@@ -210,31 +372,28 @@ export function createOperativeMesh(gender: Gender, country: CountryCode): THREE
     bevelEnabled: true,
     bevelSize: 0.008,
     bevelThickness: 0.008,
-    bevelSegments: 2,
+    bevelSegments: 1,
   });
   rifleGeo.rotateY(Math.PI / 2);
-  const rifleBody = new THREE.Mesh(rifleGeo, gunMat);
-  rifleBody.position.set(0.155, 1.13, -0.44);
 
-  const rifleBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.018, 0.42, 10), gunMat);
-  rifleBarrel.rotation.x = Math.PI / 2;
-  rifleBarrel.position.set(0.18, 1.15, -0.92);
-
-  const rifleMag = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.15, 0.06), gunMat);
-  rifleMag.position.set(0.18, 1.03, -0.45);
-  rifleMag.rotation.x = 0.24;
-
-  const rifleScope = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.16, 10), gunMat);
-  rifleScope.rotation.x = Math.PI / 2;
-  rifleScope.position.set(0.18, 1.2, -0.42);
+  const rifleMerged = mergeClean([
+    transformedGeo(rifleGeo, 0.155, 1.13, -0.44),
+    transformedGeo(new THREE.BoxGeometry(0.068, 0.068, 0.3), 0.18, 1.145, -0.68),
+    transformedGeo(new THREE.CylinderGeometry(0.014, 0.018, 0.44, 8), 0.18, 1.15, -0.94, Math.PI / 2),
+    transformedGeo(new THREE.BoxGeometry(0.035, 0.16, 0.062), 0.18, 1.03, -0.45, 0.24),
+    transformedGeo(new THREE.BoxGeometry(0.044, 0.052, 0.11), 0.18, 1.2, -0.42),
+    transformedGeo(new THREE.BoxGeometry(0.046, 0.034, 0.085), 0.18, 1.195, -0.73),
+    transformedGeo(new THREE.BoxGeometry(0.032, 0.08, 0.038), 0.18, 1.08, -0.7),
+  ]);
+  const rifleBody = new THREE.Mesh(rifleMerged, gunMat);
 
   const muzzle = new THREE.Object3D();
   muzzle.name = 'muzzle';
-  muzzle.position.set(0.18, 1.15, -1.14);
+  muzzle.position.set(0.18, 1.15, -1.16);
 
   const rifleRig = new THREE.Group();
   rifleRig.name = 'rifleRig';
-  rifleRig.add(rifleBody, rifleBarrel, rifleMag, rifleScope, muzzle);
+  rifleRig.add(rifleBody, muzzle);
 
   group.add(rifleRig, getShadowDisc(0.62));
   return group;
@@ -410,6 +569,7 @@ export function createWeaponViewModel(weaponId: WeaponId, country: CountryCode =
     metalness: 0.88,
     clearcoat: 0.28,
     clearcoatRoughness: 0.24,
+    flatShading: true,
   });
   const brushedSteel = new THREE.MeshPhysicalMaterial({
     color: 0x64748b,
@@ -417,35 +577,41 @@ export function createWeaponViewModel(weaponId: WeaponId, country: CountryCode =
     roughness: 0.22,
     metalness: 0.92,
     anisotropy: 0.65,
+    flatShading: true,
   });
   const railSteel = new THREE.MeshStandardMaterial({
     color: 0x262d36,
     bumpMap: railBump,
-    bumpScale: 0.012,
+    bumpScale: 0.014,
     roughness: 0.34,
     metalness: 0.82,
+    flatShading: true,
   });
   const polymerBlack = new THREE.MeshStandardMaterial({
     color: 0x161a20,
-    roughness: 0.72,
+    roughness: 0.7,
     metalness: 0.12,
+    flatShading: true,
   });
   const wood = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     map: walnutMap,
     roughness: 0.62,
     metalness: 0.04,
+    flatShading: true,
   });
   const tan = new THREE.MeshPhysicalMaterial({
     color: 0xc2a46f,
-    roughness: 0.52,
+    roughness: 0.5,
     metalness: 0.16,
     clearcoat: 0.15,
+    flatShading: true,
   });
   const olive = new THREE.MeshStandardMaterial({
     color: 0x45583c,
-    roughness: 0.64,
+    roughness: 0.62,
     metalness: 0.14,
+    flatShading: true,
   });
   const glass = new THREE.MeshPhysicalMaterial({
     color: 0x38bdf8,
@@ -463,42 +629,47 @@ export function createWeaponViewModel(weaponId: WeaponId, country: CountryCode =
     emissive: 0xd97706,
     emissiveIntensity: 0.65,
   });
-  const brass = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.24, metalness: 0.9 });
-  const gloveMat = new THREE.MeshStandardMaterial({ color: 0x1d2026, roughness: 0.8, metalness: 0.08 });
-  const sleeveMat = new THREE.MeshStandardMaterial({ map: camoTex, roughness: 0.84, metalness: 0.05 });
+  const brass = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.24, metalness: 0.9, flatShading: true });
+  const gloveMat = new THREE.MeshStandardMaterial({ color: 0x1d2026, roughness: 0.78, metalness: 0.1, flatShading: true });
+  const sleeveMat = new THREE.MeshStandardMaterial({ map: camoTex, roughness: 0.82, metalness: 0.05, flatShading: true });
 
-  // Helper to attach shoulder-anchored curved gloved support & trigger hands cleanly anchored past viewport edges
+  // Synty POLYGON faceted tactical gloves + armored knuckles + sleeved forearms anchored past edges
   const addTacticalHands = (supportZ: number, supportY: number, triggerZ: number, triggerY: number) => {
-    const knuckleMat = new THREE.MeshStandardMaterial({ color: 0x262b34, roughness: 0.55, metalness: 0.25 });
+    const knuckleMat = new THREE.MeshStandardMaterial({
+      color: 0x2c323d,
+      roughness: 0.52,
+      metalness: 0.28,
+      flatShading: true,
+    });
 
-    // Right trigger hand & curved arm extending smoothly off-screen bottom-right
-    const rPalm = new THREE.Mesh(new THREE.CapsuleGeometry(0.025, 0.036, 6, 10), gloveMat);
+    const rPalm = new THREE.Mesh(new THREE.BoxGeometry(0.054, 0.065, 0.064), gloveMat);
     rPalm.rotation.x = 0.28;
     rPalm.position.set(0.012, triggerY - 0.004, triggerZ + 0.008);
-    const rKnuckle = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.016, 0.042), knuckleMat);
-    rKnuckle.position.set(0.01, triggerY + 0.018, triggerZ - 0.01);
+    const rKnuckle = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.02, 0.048), knuckleMat);
+    rKnuckle.position.set(0.01, triggerY + 0.02, triggerZ - 0.01);
     const rArmCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0.014, triggerY - 0.014, triggerZ + 0.025),
-      new THREE.Vector3(0.055, triggerY - 0.075, triggerZ + 0.13),
-      new THREE.Vector3(0.115, -0.24, 0.28),
+      new THREE.Vector3(0.014, triggerY - 0.012, triggerZ + 0.025),
+      new THREE.Vector3(0.085, triggerY - 0.055, triggerZ + 0.16),
+      new THREE.Vector3(0.18, -0.17, 0.34),
     ]);
-    const rArm = new THREE.Mesh(new THREE.TubeGeometry(rArmCurve, 12, 0.036, 10, false), sleeveMat);
+    const rArm = new THREE.Mesh(new THREE.TubeGeometry(rArmCurve, 8, 0.032, 7, false), sleeveMat);
+    const rWatch = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.022, 7), knuckleMat);
+    rWatch.rotation.x = Math.PI / 2 - 0.4;
+    rWatch.position.set(0.046, triggerY - 0.03, triggerZ + 0.075);
 
-    // Left support hand & curved arm extending smoothly off-screen bottom-left
-    const lPalm = new THREE.Mesh(new THREE.CapsuleGeometry(0.026, 0.042, 6, 10), gloveMat);
-    lPalm.rotation.z = Math.PI / 2;
-    lPalm.position.set(-0.008, supportY - 0.018, supportZ);
-    const lThumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.012, 0.032, 5, 8), knuckleMat);
-    lThumb.rotation.x = Math.PI / 2 - 0.35;
-    lThumb.position.set(-0.032, supportY + 0.006, supportZ - 0.006);
+    const lPalm = new THREE.Mesh(new THREE.BoxGeometry(0.064, 0.048, 0.068), gloveMat);
+    lPalm.position.set(-0.008, supportY - 0.016, supportZ);
+    const lThumb = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.022, 0.054), knuckleMat);
+    lThumb.rotation.y = 0.28;
+    lThumb.position.set(-0.035, supportY + 0.008, supportZ - 0.008);
     const lArmCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-0.018, supportY - 0.022, supportZ + 0.025),
-      new THREE.Vector3(-0.095, supportY - 0.105, supportZ + 0.17),
-      new THREE.Vector3(-0.22, -0.22, 0.16),
+      new THREE.Vector3(-0.016, supportY - 0.018, supportZ + 0.025),
+      new THREE.Vector3(-0.115, supportY - 0.055, supportZ + 0.19),
+      new THREE.Vector3(-0.24, -0.16, 0.28),
     ]);
-    const lArm = new THREE.Mesh(new THREE.TubeGeometry(lArmCurve, 14, 0.035, 10, false), sleeveMat);
+    const lArm = new THREE.Mesh(new THREE.TubeGeometry(lArmCurve, 9, 0.031, 7, false), sleeveMat);
 
-    g.add(rPalm, rKnuckle, rArm, lPalm, lThumb, lArm);
+    g.add(rPalm, rKnuckle, rWatch, rArm, lPalm, lThumb, lArm);
   };
 
   if (weaponId === 'potato') {
@@ -1038,20 +1209,41 @@ export function createWeaponViewModel(weaponId: WeaponId, country: CountryCode =
 
   if (isAkFamily) {
     const dustCover = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.026, 0.029, 0.34, 12, 1, false, -Math.PI * 0.45, Math.PI * 0.9),
+      new THREE.CylinderGeometry(0.026, 0.029, 0.34, 8, 1, false, -Math.PI * 0.45, Math.PI * 0.9),
       darkSteel
     );
     dustCover.rotation.x = Math.PI / 2;
     dustCover.rotation.y = Math.PI;
     dustCover.position.set(0, 0.036, 0.01);
 
-    const boltHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.011, 0.042, 8), brushedSteel);
+    const boltHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.011, 0.042, 7), brushedSteel);
     boltHandle.rotation.z = -Math.PI / 2;
     boltHandle.position.set(0.044, 0.022, -0.045);
 
     const rearLeaf = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.018, 0.055), darkSteel);
     rearLeaf.position.set(0, 0.056, -0.155);
     g.add(dustCover, boltHandle, rearLeaf);
+  }
+
+  // Synty POLYGON Tactical Attachments: PEQ-15 Laser Module + Angled Foregrip
+  if (!isTubeShotgun) {
+    const peqMat = weaponId === 'scar' || weaponId === 'l119a2' ? tan : polymerBlack;
+    const peqBox = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.024, 0.072), peqMat);
+    peqBox.position.set(0, 0.058, -0.34);
+    const peqDot = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.005, 0.005, 0.008, 6),
+      new THREE.MeshBasicMaterial({ color: weaponId === 'ak74m' || weaponId === 'qbz191' ? 0xef4444 : 0x22c55e })
+    );
+    peqDot.rotation.x = Math.PI / 2;
+    peqDot.position.set(0.012, 0.058, -0.378);
+    g.add(peqBox, peqDot);
+
+    if (!isSniper) {
+      const afg = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.052, 0.065), peqMat);
+      afg.position.set(0, -0.034, -0.31);
+      afg.rotation.x = 0.25;
+      g.add(afg);
+    }
   }
 
   addTacticalHands(-0.31, -0.018, 0.11 + gripZShift, -0.075);
@@ -1202,22 +1394,40 @@ export function createVehicleMesh(vehicleId: VehicleId): THREE.Group {
   const g = new THREE.Group();
   const maxAniso = 4;
 
+  const glowTex = createGlowHaloTexture();
+  const makeGlowSprite = (colorHex: number, scale: number, opacity = 0.72) => {
+    const sm = new THREE.SpriteMaterial({
+      map: glowTex,
+      color: colorHex,
+      transparent: true,
+      opacity,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const sp = new THREE.Sprite(sm);
+    sp.scale.setScalar(scale);
+    return sp;
+  };
+
   const gunmetal = new THREE.MeshPhysicalMaterial({
-    color: 0x161b22,
-    roughness: 0.3,
-    metalness: 0.88,
+    color: 0x1a2028,
+    roughness: 0.32,
+    metalness: 0.86,
     clearcoat: 0.25,
+    flatShading: true,
   });
   const exhaustDark = new THREE.MeshStandardMaterial({
-    color: 0x1f242c,
-    roughness: 0.26,
-    metalness: 0.9,
+    color: 0x20252d,
+    roughness: 0.28,
+    metalness: 0.88,
+    flatShading: true,
   });
   const oliveMat = new THREE.MeshPhysicalMaterial({
     color: 0x3b4935,
-    roughness: 0.58,
-    metalness: 0.28,
-    clearcoat: 0.2,
+    roughness: 0.56,
+    metalness: 0.26,
+    clearcoat: 0.18,
+    flatShading: true,
   });
   const stealthCanopyMat = new THREE.MeshPhysicalMaterial({
     color: vehicleId === 'f35' || vehicleId === 'su57' ? 0xeab308 : 0x7dd3fc,
@@ -1248,6 +1458,7 @@ export function createVehicleMesh(vehicleId: VehicleId): THREE.Group {
     emissive: 0x991b1b,
     emissiveIntensity: 0.9,
     roughness: 0.4,
+    flatShading: true,
   });
 
   // =========================================================================
@@ -1263,6 +1474,7 @@ export function createVehicleMesh(vehicleId: VehicleId): THREE.Group {
       metalness: 0.65,
       clearcoat: 0.42,
       clearcoatRoughness: 0.28,
+      flatShading: true,
     });
 
     // Broad chined stealth fuselage (Lathe scaled wide & flat with chine edge)
@@ -1349,21 +1561,28 @@ export function createVehicleMesh(vehicleId: VehicleId): THREE.Group {
     const eots = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), stealthCanopyMat);
     eots.position.set(0, -0.32, -2.8);
 
-    // SINGLE Central F135 Serrated Nozzle + Burner Cone (F-35 signature!)
-    const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.44, 0.65, 14), exhaustDark);
+    // SINGLE Central F135 Serrated Nozzle + Burner Cone + Additive Heat Halo
+    const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.44, 0.65, 10), exhaustDark);
     nozzle.rotation.x = Math.PI / 2;
     nozzle.position.set(0, 0.04, 3.15);
-    const burnerC = new THREE.Mesh(new THREE.ConeGeometry(0.3, 1.6, 14), burnerMat);
+    const burnerC = new THREE.Mesh(new THREE.ConeGeometry(0.3, 1.6, 10), burnerMat);
     burnerC.rotation.x = Math.PI / 2;
     burnerC.position.set(0, 0.04, 4.15);
     burnerC.name = 'burnerC';
+    const burnerHalo = makeGlowSprite(0xf59e0b, 2.2, 0.72);
+    burnerHalo.position.set(0, 0.04, 3.6);
+    g.add(burnerHalo);
 
-    // Underwing Stealth Pylons & Missiles
+    // Wingtip Nav Strobes + Underwing Stealth Pylons & Missiles
     for (const wx of [-2.15, 2.15]) {
-      const msl = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 1.75, 10), gunmetal);
+      const msl = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 1.75, 8), gunmetal);
       msl.rotation.x = Math.PI / 2;
       msl.position.set(wx, -0.1, 0.65);
-      g.add(msl);
+      const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.14, 0.65), hullMat);
+      pylon.position.set(wx, -0.02, 0.65);
+      const tipLight = makeGlowSprite(wx < 0 ? 0xef4444 : 0x22c55e, 0.55, 0.65);
+      tipLight.position.set(wx < 0 ? -3.55 : 3.55, 0.05, 1.35);
+      g.add(msl, pylon, tipLight);
     }
 
     const muzzle = new THREE.Object3D();
@@ -1391,6 +1610,7 @@ export function createVehicleMesh(vehicleId: VehicleId): THREE.Group {
       metalness: vehicleId === 'su57' ? 0.56 : 0.45,
       clearcoat: 0.35,
       clearcoatRoughness: 0.28,
+      flatShading: true,
     });
 
     const isSu57 = vehicleId === 'su57';
@@ -1845,61 +2065,90 @@ export function createVehicleMesh(vehicleId: VehicleId): THREE.Group {
   }
 
   // =========================================================================
-  // 5b. T-90 PANZER MAIN BATTLE TANK (Composite Russian hull, Kontakt-5 ERA,
-  //     twin track skirts, 12 roadwheels, rotating turret, 125mm smoothbore cannon,
-  //     Shtora-1 red IR dazzler eyes, roof 12.7mm Kord HMG & external fuel drums)
+  // 5b. T-90 PANZER MAIN BATTLE TANK (Synty POLYGON Military Pack faceted armor,
+  //     Kontakt-5 ERA bricks, drive sprockets & track pads, rotating turret +
+  //     CITV panoramic sight + smoke dischargers + 125mm cannon & Kord HMG)
   // =========================================================================
   if (vehicleId === 't90') {
     const armorGreen = new THREE.MeshPhysicalMaterial({
       color: 0x3b4a33,
-      roughness: 0.62,
-      metalness: 0.36,
+      roughness: 0.6,
+      metalness: 0.34,
       clearcoat: 0.16,
+      flatShading: true,
     });
     const darkArmor = new THREE.MeshStandardMaterial({
       color: 0x262f23,
-      roughness: 0.56,
-      metalness: 0.48,
+      roughness: 0.54,
+      metalness: 0.46,
+      flatShading: true,
     });
     const trackRubber = new THREE.MeshStandardMaterial({
       color: 0x15181c,
       roughness: 0.88,
       metalness: 0.18,
+      flatShading: true,
     });
     const shtoraRed = new THREE.MeshBasicMaterial({ color: 0xef4444 });
     const headlightMat = new THREE.MeshBasicMaterial({ color: 0xfef3c7 });
 
-    // Lower armored hull tub
-    const hull = new THREE.Mesh(new THREE.BoxGeometry(2.55, 0.82, 5.45), armorGreen);
-    hull.position.set(0, 0.72, 0.05);
+    // Lower armored hull tub + sloped front glacis + Kontakt-5 ERA bricks merged per material
+    const hullGeos: THREE.BufferGeometry[] = [
+      transformedGeo(new THREE.BoxGeometry(2.55, 0.82, 5.45), 0, 0.72, 0.05),
+      transformedGeo(new THREE.BoxGeometry(2.45, 0.24, 1.55), 0, 0.92, -2.35, 0.42),
+      transformedGeo(new THREE.BoxGeometry(2.38, 0.14, 1.8), 0, 1.15, 1.85), // engine deck louver block
+    ];
+    const hull = new THREE.Mesh(mergeClean(hullGeos), armorGreen);
     hull.castShadow = true;
 
-    // Sloped front glacis plate + Kontakt-5 ERA bricks
-    const glacis = new THREE.Mesh(new THREE.BoxGeometry(2.45, 0.24, 1.55), armorGreen);
-    glacis.position.set(0, 0.92, -2.35);
-    glacis.rotation.x = 0.42;
-    glacis.castShadow = true;
+    const darkGeos: THREE.BufferGeometry[] = [];
     for (let row = 0; row < 2; row++) {
       for (let col = -3; col <= 3; col++) {
-        const era = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.14, 0.42), darkArmor);
-        era.position.set(col * 0.33, 0.96 - row * 0.18, -2.15 - row * 0.48);
-        era.rotation.x = 0.42;
-        g.add(era);
+        darkGeos.push(
+          transformedGeo(
+            new THREE.BoxGeometry(0.3, 0.14, 0.42),
+            col * 0.33,
+            0.96 - row * 0.18,
+            -2.15 - row * 0.48,
+            0.42
+          )
+        );
       }
     }
+    // Side armor skirts + external rear fuel drums + front mudflaps & tow shackles
+    for (const sx of [-1.36, 1.36]) {
+      darkGeos.push(
+        transformedGeo(new THREE.BoxGeometry(0.16, 0.58, 5.55), sx + (sx < 0 ? -0.24 : 0.24), 0.78, 0.05)
+      );
+      // Rubber track cleats / skirt ERA segments
+      for (let seg = -2; seg <= 1; seg++) {
+        darkGeos.push(
+          transformedGeo(
+            new THREE.BoxGeometry(0.08, 0.36, 0.95),
+            sx + (sx < 0 ? -0.34 : 0.34),
+            0.76,
+            seg * 1.15
+          )
+        );
+      }
+    }
+    for (const sx of [-0.62, 0.62]) {
+      darkGeos.push(transformedGeo(new THREE.CylinderGeometry(0.24, 0.24, 0.95, 10), sx, 0.96, 2.86, 0, 0, Math.PI / 2));
+      darkGeos.push(transformedGeo(new THREE.BoxGeometry(0.18, 0.16, 0.32), sx, 0.54, -2.85));
+    }
+    const hullDarkMesh = new THREE.Mesh(mergeClean(darkGeos), darkArmor);
+    hullDarkMesh.castShadow = true;
 
-    // Track sponsons, armored rubber side skirts & 12 steel roadwheels
-    const roadWheelGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.36, 14);
+    // Tracks + 12 steel roadwheels
+    const roadWheelGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.36, 10);
     roadWheelGeo.rotateZ(Math.PI / 2);
-    const hubGeo = new THREE.CylinderGeometry(0.14, 0.14, 0.39, 10);
+    const hubGeo = new THREE.CylinderGeometry(0.14, 0.14, 0.39, 8);
     hubGeo.rotateZ(Math.PI / 2);
     for (const sx of [-1.36, 1.36]) {
       const trackBelt = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.74, 5.75), trackRubber);
       trackBelt.position.set(sx, 0.42, 0.05);
       trackBelt.castShadow = true;
-      const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.56, 5.55), darkArmor);
-      skirt.position.set(sx + (sx < 0 ? -0.25 : 0.25), 0.78, 0.05);
-      g.add(trackBelt, skirt);
+      g.add(trackBelt);
 
       for (let wi = 0; wi < 6; wi++) {
         const wGroup = new THREE.Group();
@@ -1910,17 +2159,12 @@ export function createVehicleMesh(vehicleId: VehicleId): THREE.Group {
       }
     }
 
-    // Rear external fuel drums + engine deck grille
-    for (const sx of [-0.62, 0.62]) {
-      const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.95, 12), darkArmor);
-      drum.rotation.z = Math.PI / 2;
-      drum.position.set(sx, 0.96, 2.86);
-      g.add(drum);
-    }
     for (const hx of [-0.95, 0.95]) {
       const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.14, 0.1), headlightMat);
       lamp.position.set(hx, 1.06, -2.72);
-      g.add(lamp);
+      const lampGlow = makeGlowSprite(0xfef3c7, 0.95, 0.55);
+      lampGlow.position.set(hx, 1.06, -2.82);
+      g.add(lamp, lampGlow);
     }
 
     // Rotating Armored Turret Pivot (tracks aim yaw)
@@ -1928,34 +2172,55 @@ export function createVehicleMesh(vehicleId: VehicleId): THREE.Group {
     turretPivot.name = 'turretPivot';
     turretPivot.position.set(0, 1.32, -0.15);
 
-    const turretCore = new THREE.Mesh(new THREE.CylinderGeometry(1.18, 1.42, 0.68, 8), armorGreen);
+    const turretCore = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.46, 0.68, 8), armorGreen);
     turretCore.castShadow = true;
-    // Arrowhead Kontakt-5 turret cheeks
-    for (const sx of [-0.72, 0.72]) {
-      const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.56, 0.96), darkArmor);
-      cheek.position.set(sx, 0.02, -0.95);
-      cheek.rotation.y = sx > 0 ? -0.45 : 0.45;
-      turretPivot.add(cheek);
+    // Bustle stowage box + Arrowhead Kontakt-5 turret cheeks + Smoke grenade launchers + CITV
+    const turretDarkGeos: THREE.BufferGeometry[] = [
+      transformedGeo(new THREE.BoxGeometry(1.5, 0.42, 0.58), 0, 0.08, 1.25),
+      transformedGeo(new THREE.CylinderGeometry(0.36, 0.4, 0.28, 10), 0.45, 0.46, 0.25),
+      transformedGeo(new THREE.CylinderGeometry(0.16, 0.18, 0.24, 8), -0.48, 0.44, -0.25), // CITV thermal sight
+      transformedGeo(new THREE.BoxGeometry(0.16, 0.22, 0.18), -0.48, 0.52, -0.34),
+    ];
+    for (const sx of [-1, 1]) {
+      turretDarkGeos.push(
+        transformedGeo(new THREE.BoxGeometry(0.76, 0.56, 0.98), sx * 0.72, 0.02, -0.95, 0, sx * -0.45, 0)
+      );
+      // 3x Tucha 81mm smoke grenade discharger tubes per cheek
+      for (let st = 0; st < 3; st++) {
+        turretDarkGeos.push(
+          transformedGeo(
+            new THREE.CylinderGeometry(0.045, 0.045, 0.34, 6),
+            sx * (1.16 + st * 0.06),
+            0.05 + st * 0.06,
+            -0.55 - st * 0.1,
+            Math.PI / 2 - 0.32,
+            0,
+            sx * -0.25
+          )
+        );
+      }
 
-      // Signature T-90 Shtora-1 red IR electro-optical jammer eyes
       const dazzler = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.2, 0.2), shtoraRed);
       dazzler.position.set(sx * 0.78, 0.08, -1.42);
-      turretPivot.add(dazzler);
+      const irHalo = makeGlowSprite(0xef4444, 0.85, 0.6);
+      irHalo.position.set(sx * 0.78, 0.08, -1.55);
+      turretPivot.add(dazzler, irHalo);
     }
+    const turretDarkMesh = new THREE.Mesh(mergeClean(turretDarkGeos), darkArmor);
 
     // 125mm 2A46M-5 Smoothbore Main Gun + Thermal Sleeve + Bore Evacuator
     const barrelPivot = new THREE.Group();
     barrelPivot.name = 'barrelPivot';
     barrelPivot.position.set(0, 0.04, -1.15);
-    const mantlet = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.34, 0.48), darkArmor);
-    const cannonTube = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.098, 4.4, 14), armorGreen);
+    const mantlet = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.34, 0.48), darkArmor);
+    const cannonTube = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.098, 4.4, 10), armorGreen);
     cannonTube.rotation.x = Math.PI / 2;
     cannonTube.position.set(0, 0, -2.25);
     cannonTube.castShadow = true;
-    const evacuator = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.56, 14), darkArmor);
+    const evacuator = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.56, 10), darkArmor);
     evacuator.rotation.x = Math.PI / 2;
     evacuator.position.set(0, 0, -2.45);
-    const muzzleTip = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.09, 0.24, 12), gunmetal);
+    const muzzleTip = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.092, 0.24, 10), gunmetal);
     muzzleTip.rotation.x = Math.PI / 2;
     muzzleTip.position.set(0, 0, -4.45);
 
@@ -1969,88 +2234,108 @@ export function createVehicleMesh(vehicleId: VehicleId): THREE.Group {
 
     barrelPivot.add(mantlet, cannonTube, evacuator, muzzleTip, muzzle, missileMuzzle);
 
-    // Commander Cupola + Roof 12.7mm Kord HMG
-    const cupola = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.4, 0.28, 12), darkArmor);
-    cupola.position.set(0.45, 0.46, 0.25);
     const kordBody = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.72), gunmetal);
     kordBody.position.set(0.45, 0.74, -0.02);
-    const kordBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.026, 0.85, 8), gunmetal);
+    const kordBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.026, 0.85, 7), gunmetal);
     kordBarrel.rotation.x = Math.PI / 2;
     kordBarrel.position.set(0.45, 0.74, -0.75);
 
-    turretPivot.add(turretCore, barrelPivot, cupola, kordBody, kordBarrel);
-    g.add(turretPivot, getShadowDisc(3.8));
+    turretPivot.add(turretCore, turretDarkMesh, barrelPivot, kordBody, kordBarrel);
+    for (const sx of [-1, 1]) {
+      const tailLight = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.08, 0.06), shtoraRed);
+      tailLight.position.set(sx * 1.38, 0.96, 2.71);
+      const tailHalo = makeGlowSprite(0xef4444, 0.65, 0.45);
+      tailHalo.position.set(sx * 1.38, 0.96, 2.78);
+      g.add(tailLight, tailHalo);
+    }
+    g.add(hull, hullDarkMesh, turretPivot, getShadowDisc(3.8));
     return g;
   }
 
   // =========================================================================
   // 5c. RUSSIAN NUCLEAR WEAPON HANDLER (MZKT-79221 8x8 TEL Launcher Truck
-  //     carrying RS-24 Topol-M Strategic Nuclear ICBM inside hydraulic cradle)
+  //     in Synty POLYGON Military Pack faceted armor & ribbed RS-24 Topol-M ICBM)
   // =========================================================================
   if (vehicleId === 'nuclear_truck') {
     const telGreen = new THREE.MeshPhysicalMaterial({
       color: 0x354531,
-      roughness: 0.64,
-      metalness: 0.3,
+      roughness: 0.62,
+      metalness: 0.28,
       clearcoat: 0.14,
+      flatShading: true,
     });
     const chassisSteel = new THREE.MeshStandardMaterial({
-      color: 0x1c2128,
-      roughness: 0.52,
-      metalness: 0.7,
+      color: 0x1e242c,
+      roughness: 0.5,
+      metalness: 0.68,
+      flatShading: true,
     });
     const tireMat = new THREE.MeshStandardMaterial({
       color: 0x121417,
       roughness: 0.9,
       metalness: 0.1,
+      flatShading: true,
     });
     const icbmWhite = new THREE.MeshPhysicalMaterial({
       color: 0xe2e8f0,
       roughness: 0.34,
       metalness: 0.32,
       clearcoat: 0.35,
+      flatShading: true,
     });
     const redHazard = new THREE.MeshBasicMaterial({ color: 0xdc2626 });
     const amberBeacon = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+    const headlightMat = new THREE.MeshBasicMaterial({ color: 0xfef3c7 });
 
-    // Heavy 9.2m 8x8 TEL Frame Chassis
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(2.55, 0.58, 9.2), chassisSteel);
-    frame.position.set(0, 1.02, 0.1);
-    frame.castShadow = true;
-
-    const frontBumper = new THREE.Mesh(new THREE.BoxGeometry(2.78, 0.48, 0.45), chassisSteel);
-    frontBumper.position.set(0, 0.98, -4.65);
-
-    // Split Twin Forward Armored Driver/Commander Cabs flanking front engine bay
-    for (const sx of [-0.9, 0.9]) {
-      const cab = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.55, 2.35), telGreen);
-      cab.position.set(sx, 2.02, -3.35);
-      cab.castShadow = true;
-      const glass = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.62, 0.12), heliGlassMat);
-      glass.position.set(sx, 2.25, -4.52);
-      g.add(cab, glass);
-    }
-    const centerHood = new THREE.Mesh(new THREE.BoxGeometry(0.84, 1.15, 2.2), telGreen);
-    centerHood.position.set(0, 1.82, -3.3);
-    const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 0.18, 10), amberBeacon);
-    beacon.position.set(-0.9, 2.88, -3.65);
-
-    // Heavy Rear Engine Cooling Compartment + 4 Hydraulic Outrigger Jacks
-    const engineDeck = new THREE.Mesh(new THREE.BoxGeometry(2.65, 1.15, 2.45), telGreen);
-    engineDeck.position.set(0, 1.84, 3.25);
-    engineDeck.castShadow = true;
+    // Heavy 9.2m 8x8 TEL Chassis + Bumpers + Side Fuel Tanks + Elevating Lift Rams
+    const chassisGeos: THREE.BufferGeometry[] = [
+      transformedGeo(new THREE.BoxGeometry(2.55, 0.58, 9.2), 0, 1.02, 0.1),
+      transformedGeo(new THREE.BoxGeometry(2.8, 0.48, 0.48), 0, 0.98, -4.65),
+      transformedGeo(new THREE.BoxGeometry(2.72, 0.42, 0.36), 0, 0.96, 4.72),
+      transformedGeo(new THREE.BoxGeometry(0.32, 0.48, 1.6), -1.32, 1.1, 0.15),
+      transformedGeo(new THREE.BoxGeometry(0.32, 0.48, 1.6), 1.32, 1.1, 0.15),
+      // Armored window louver ribs + rear stabilizer jacks
+      transformedGeo(new THREE.BoxGeometry(0.82, 0.1, 0.15), -0.9, 2.52, -4.55),
+      transformedGeo(new THREE.BoxGeometry(0.82, 0.1, 0.15), 0.9, 2.52, -4.55),
+      transformedGeo(new THREE.CylinderGeometry(0.11, 0.13, 1.35, 7), -0.45, 1.68, -0.95, 0.42),
+      transformedGeo(new THREE.CylinderGeometry(0.11, 0.13, 1.35, 7), 0.45, 1.68, -0.95, 0.42),
+    ];
     for (const jz of [-1.2, 4.1]) {
       for (const sx of [-1.36, 1.36]) {
-        const jack = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 1.05, 8), chassisSteel);
-        jack.position.set(sx, 0.65, jz);
-        g.add(jack);
+        chassisGeos.push(transformedGeo(new THREE.CylinderGeometry(0.14, 0.18, 1.05, 8), sx, 0.65, jz));
       }
     }
+    const chassisMesh = new THREE.Mesh(mergeClean(chassisGeos), chassisSteel);
+    chassisMesh.castShadow = true;
 
-    // 8 Giant Off-Road Tires (Front 4 steerable in steerFL / steerFR!)
-    const bigTireGeo = new THREE.CylinderGeometry(0.68, 0.68, 0.5, 16);
+    // Armored Twin Forward Cabs + Center Hood + Wheel Fenders + Rear Engine Bay
+    const greenGeos: THREE.BufferGeometry[] = [
+      transformedGeo(new THREE.BoxGeometry(0.86, 1.15, 2.2), 0, 1.82, -3.3),
+      transformedGeo(new THREE.BoxGeometry(2.65, 1.15, 2.45), 0, 1.84, 3.25),
+    ];
+    for (const sx of [-0.9, 0.9]) {
+      greenGeos.push(transformedGeo(new THREE.BoxGeometry(0.96, 1.56, 2.38), sx, 2.02, -3.35));
+      greenGeos.push(transformedGeo(new THREE.BoxGeometry(0.76, 0.18, 0.72), sx, 2.86, -3.05));
+      const glass = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.62, 0.12), heliGlassMat);
+      glass.position.set(sx, 2.25, -4.52);
+      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.14, 0.08), headlightMat);
+      lamp.position.set(sx * 1.15, 1.05, -4.9);
+      const lGlow = makeGlowSprite(0xfef3c7, 1.05, 0.58);
+      lGlow.position.set(sx * 1.15, 1.05, -5.02);
+      g.add(glass, lamp, lGlow);
+    }
+    const greenBodyMesh = new THREE.Mesh(mergeClean(greenGeos), telGreen);
+    greenBodyMesh.castShadow = true;
+
+    const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 0.18, 8), amberBeacon);
+    beacon.position.set(-0.9, 2.98, -3.65);
+    const beaconGlow = makeGlowSprite(0xf59e0b, 1.1, 0.68);
+    beaconGlow.position.set(-0.9, 3.02, -3.65);
+
+    // 8 Giant Off-Road Faceted Tires (Front 4 steerable in steerFL / steerFR)
+    const bigTireGeo = new THREE.CylinderGeometry(0.68, 0.68, 0.5, 12);
     bigTireGeo.rotateZ(Math.PI / 2);
-    const bigHubGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.54, 12);
+    const bigHubGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.54, 8);
     bigHubGeo.rotateZ(Math.PI / 2);
     const axleZ = [-3.35, -1.35, 1.55, 3.45];
     axleZ.forEach((az, axIdx) => {
@@ -2071,27 +2356,31 @@ export function createVehicleMesh(vehicleId: VehicleId): THREE.Group {
       }
     });
 
-    // Dorsal Hydraulic Missile Cradle carrying massive Nuclear ICBM
+    // Dorsal Hydraulic Missile Cradle carrying massive Nuclear ICBM + Collar Ribs
     const cradle = new THREE.Group();
     cradle.name = 'missileCradle';
     cradle.position.set(0, 2.15, 3.7);
 
-    const launcherTube = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.66, 6.2, 16), telGreen);
-    launcherTube.rotation.x = Math.PI / 2;
-    launcherTube.position.set(0, 0.25, -3.2);
+    const tubeGeos: THREE.BufferGeometry[] = [
+      transformedGeo(new THREE.CylinderGeometry(0.62, 0.66, 6.2, 12), 0, 0.25, -3.2, Math.PI / 2),
+      transformedGeo(new THREE.CylinderGeometry(0.7, 0.7, 0.28, 12), 0, 0.25, -0.55, Math.PI / 2),
+      transformedGeo(new THREE.CylinderGeometry(0.7, 0.7, 0.28, 12), 0, 0.25, -2.95, Math.PI / 2),
+      transformedGeo(new THREE.CylinderGeometry(0.7, 0.7, 0.28, 12), 0, 0.25, -5.45, Math.PI / 2),
+    ];
+    const launcherTube = new THREE.Mesh(mergeClean(tubeGeos), telGreen);
     launcherTube.castShadow = true;
 
-    const icbmBody = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.48, 2.2, 16), icbmWhite);
+    const icbmBody = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.48, 2.2, 12), icbmWhite);
     icbmBody.rotation.x = Math.PI / 2;
     icbmBody.position.set(0, 0.25, -6.95);
     icbmBody.name = 'icbmWarheadVisual';
 
-    const hazardBand = new THREE.Mesh(new THREE.CylinderGeometry(0.47, 0.47, 0.24, 16), redHazard);
+    const hazardBand = new THREE.Mesh(new THREE.CylinderGeometry(0.47, 0.47, 0.24, 12), redHazard);
     hazardBand.rotation.x = Math.PI / 2;
     hazardBand.position.set(0, 0.25, -7.45);
     hazardBand.name = 'icbmHazardBand';
 
-    const icbmNose = new THREE.Mesh(new THREE.ConeGeometry(0.46, 1.55, 16), chassisSteel);
+    const icbmNose = new THREE.Mesh(new THREE.ConeGeometry(0.46, 1.55, 12), chassisSteel);
     icbmNose.rotation.x = -Math.PI / 2;
     icbmNose.position.set(0, 0.25, -8.82);
     icbmNose.name = 'icbmNoseVisual';
@@ -2106,7 +2395,7 @@ export function createVehicleMesh(vehicleId: VehicleId): THREE.Group {
     missileMuzzle.name = 'missileMuzzle';
     missileMuzzle.position.set(0, 3.4, -3.8);
 
-    g.add(frame, frontBumper, centerHood, beacon, engineDeck, cradle, muzzle, missileMuzzle, getShadowDisc(5.6));
+    g.add(chassisMesh, greenBodyMesh, beacon, beaconGlow, cradle, muzzle, missileMuzzle, getShadowDisc(5.6));
     return g;
   }
 
@@ -2725,43 +3014,27 @@ export function createBlackboxMesh(): THREE.Group {
   return g;
 }
 
-export function createWhiteboxSanctuaryMesh(maxAnisotropy = 4): {
-  group: THREE.Group;
-  flagMesh: THREE.Mesh;
-  ringMesh: THREE.Mesh;
-} {
+export function createWhiteboxSanctuaryMesh(maxAnisotropy = 4): THREE.Group {
   const group = new THREE.Group();
   const baseY = groundHeightAt(WHITEBOX_POS.x, WHITEBOX_POS.z);
   group.position.set(WHITEBOX_POS.x, baseY, WHITEBOX_POS.z);
 
   const udlTex = createUniversityTexturePack(maxAnisotropy);
-  const deskWood = new THREE.MeshStandardMaterial({ color: 0xc28e54, roughness: 0.62, metalness: 0.05 });
-  const frameSteel = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.35, metalness: 0.25 });
-  const laptopChassis = new THREE.MeshPhysicalMaterial({
-    color: 0xf8fafc,
-    roughness: 0.16,
-    metalness: 0.24,
-    clearcoat: 0.7,
+  const deskWood = new THREE.MeshStandardMaterial({ color: 0xc28e54, roughness: 0.65, metalness: 0.04 });
+  const frameSteel = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.42, metalness: 0.25 });
+  const laptopChassis = new THREE.MeshStandardMaterial({
+    color: 0x64748b,
+    roughness: 0.38,
+    metalness: 0.42,
   });
-  const keyboardMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.55, metalness: 0.15 });
-  const screenMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
+  const bezelMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.6, metalness: 0.1 });
+  const keyboardMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.62, metalness: 0.12 });
+  const trackpadMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.45, metalness: 0.2 });
+  const screenMat = new THREE.MeshBasicMaterial({
     map: udlTex.laptopScreenMap,
-    emissive: 0x38bdf8,
-    emissiveMap: udlTex.laptopScreenMap,
-    emissiveIntensity: 0.95,
-    roughness: 0.18,
   });
-  const gold = new THREE.MeshStandardMaterial({
-    color: 0xf59e0b,
-    emissive: 0xd97706,
-    emissiveIntensity: 0.75,
-    roughness: 0.22,
-    metalness: 0.25,
-  });
-  const platinum = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.24, metalness: 0.25 });
 
-  // Two-tier EEDIS Research Workstation Desk
+  // Standard EEDIS Research Desk
   const deskTop = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.06, 0.88), deskWood);
   deskTop.position.set(0, 0.78, 0);
   deskTop.castShadow = true;
@@ -2780,7 +3053,7 @@ export function createWhiteboxSanctuaryMesh(maxAnisotropy = 4): {
     group.add(riser);
   }
 
-  // Ergonomic Lab Chair pushed slightly left so player approaches cleanly from front
+  // Lab Chair pushed slightly left for clean front approach
   const seat = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.07, 0.46), keyboardMat);
   seat.position.set(-0.32, 0.48, 0.72);
   const backRest = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.44, 0.06), keyboardMat);
@@ -2788,64 +3061,32 @@ export function createWhiteboxSanctuaryMesh(maxAnisotropy = 4): {
   const chairStem = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.45, 8), frameSteel);
   chairStem.position.set(-0.32, 0.24, 0.72);
 
-  // Gleaming Whitebox Laptop sitting centered atop the EEDIS Desk
+  // Normal Space-Grey Aluminum Laptop sitting cleanly on the EEDIS Desk (no rings, no flag)
   const laptopGroup = new THREE.Group();
   laptopGroup.position.set(0, 0.82, 0.08);
-  const base = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.028, 0.4), laptopChassis);
-  const keysDeck = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.008, 0.22), keyboardMat);
-  keysDeck.position.set(0, 0.016, -0.04);
-  const trackpad = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.006, 0.1), platinum);
-  trackpad.position.set(0, 0.016, 0.12);
+  const base = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.022, 0.36), laptopChassis);
+  const keysDeck = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.006, 0.19), keyboardMat);
+  keysDeck.position.set(0, 0.013, -0.04);
+  const trackpad = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.005, 0.095), trackpadMat);
+  trackpad.position.set(0, 0.013, 0.105);
 
   const lidPivot = new THREE.Group();
-  lidPivot.position.set(0, 0.014, -0.19);
-  lidPivot.rotation.x = -0.32;
-  const lidBack = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.38, 0.022), laptopChassis);
-  lidBack.position.set(0, 0.19, 0);
-  const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.32), screenMat);
-  screen.position.set(0, 0.19, 0.014);
-  const goldTrim = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.022, 0.032), gold);
-  goldTrim.position.set(0, 0.005, 0);
-  lidPivot.add(lidBack, screen, goldTrim);
+  lidPivot.position.set(0, 0.012, -0.175);
+  lidPivot.rotation.x = -0.3;
+  const lidBack = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.34, 0.016), laptopChassis);
+  lidBack.position.set(0, 0.17, 0);
+  const lidBezel = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.32, 0.008), bezelMat);
+  lidBezel.position.set(0, 0.17, 0.006);
+  const hingeBar = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.42, 8), bezelMat);
+  hingeBar.rotation.z = Math.PI / 2;
+  hingeBar.position.set(0, 0.004, 0.002);
+  const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.285), screenMat);
+  screen.position.set(0, 0.172, 0.0115);
+  lidPivot.add(lidBack, lidBezel, hingeBar, screen);
   laptopGroup.add(base, keysDeck, trackpad, lidPivot);
 
-  // Floating Golden Decryption Ring above Whitebox Laptop
-  const ringMesh = new THREE.Mesh(new THREE.TorusGeometry(0.48, 0.035, 10, 28), gold);
-  ringMesh.position.set(0, 1.56, 0.06);
-
-  // Victory Flagpole mounted right behind EEDIS East exterior corner so banner rises visibly above campus roof
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 16.5, 12), platinum);
-  pole.position.set(1.6, 8.25, -2.1);
-  pole.castShadow = true;
-
-  const finial = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10), gold);
-  finial.position.set(1.6, 16.6, -2.1);
-
-  const flagTex = createPrinceFlagTexture();
-  const flagMesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(4.0, 2.0),
-    new THREE.MeshStandardMaterial({
-      map: flagTex,
-      side: THREE.DoubleSide,
-      roughness: 0.45,
-      metalness: 0.12,
-    })
-  );
-  flagMesh.position.set(3.6, 2.4, -2.1);
-
-  group.add(
-    deskTop,
-    upperShelf,
-    seat,
-    backRest,
-    chairStem,
-    laptopGroup,
-    ringMesh,
-    pole,
-    finial,
-    flagMesh
-  );
-  return { group, flagMesh, ringMesh };
+  group.add(deskTop, upperShelf, seat, backRest, chairStem, laptopGroup);
+  return group;
 }
 
 export function createUniversityCampusMesh(
@@ -2870,6 +3111,11 @@ export function createUniversityCampusMesh(
     ...(!isSoftwareGl ? { bumpMap: tex.stuccoBump, bumpScale: 0.025 } : {}),
     roughness: 0.87,
     metalness: 0.03,
+  });
+  const darkSlateRoofMat = new THREE.MeshStandardMaterial({
+    color: 0x2d343e,
+    roughness: 0.88,
+    metalness: 0.08,
   });
   const breezeMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
@@ -2906,6 +3152,11 @@ export function createUniversityCampusMesh(
     roughness: 0.9,
     metalness: 0.03,
   });
+  const earthBermMat = new THREE.MeshStandardMaterial({
+    color: 0x8c7056,
+    roughness: 0.95,
+    metalness: 0.02,
+  });
   const marbleMat = new THREE.MeshPhysicalMaterial({
     color: 0xdce2e8,
     roughness: 0.24,
@@ -2940,9 +3191,9 @@ export function createUniversityCampusMesh(
     metalness: 0.02,
   });
   const roofConcreteMat = new THREE.MeshStandardMaterial({
-    color: 0x8f887b,
+    color: 0xc8bca6,
     roughness: 0.9,
-    metalness: 0.05,
+    metalness: 0.04,
   });
   const greenLawnMat = new THREE.MeshStandardMaterial({
     color: 0x4b8338,
@@ -2964,12 +3215,14 @@ export function createUniversityCampusMesh(
   }> = [
     { mat: ochreMat, normalColor: 0xf2e4c9, falloutColor: 0x5c5750 },
     { mat: creamMat, normalColor: 0xe6dccb, falloutColor: 0x544f49 },
+    { mat: darkSlateRoofMat, normalColor: 0x2d343e, falloutColor: 0x2c2927 },
     { mat: breezeMat, normalColor: 0xffffff, falloutColor: 0x58534d },
     { mat: courtyardTileMat, normalColor: 0xffffff, falloutColor: 0x524e48 },
     { mat: labFloorMat, normalColor: 0xffffff, falloutColor: 0x4d4944 },
     { mat: roadMat, normalColor: 0xffffff, falloutColor: 0x44403c },
     { mat: curbMat, normalColor: 0xffffff, falloutColor: 0x504b45 },
     { mat: sidewalkMat, normalColor: 0xb7b0a2, falloutColor: 0x4b4742 },
+    { mat: earthBermMat, normalColor: 0x8c7056, falloutColor: 0x44403b },
     { mat: marbleMat, normalColor: 0xdce2e8, falloutColor: 0x595550 },
     { mat: royalBlueMat, normalColor: 0x1646a8, falloutColor: 0x474644 },
     { mat: darkMetalMat, normalColor: 0x1e252e, falloutColor: 0x262423 },
@@ -2982,7 +3235,7 @@ export function createUniversityCampusMesh(
       normalEmissiveIntensity: 0.45,
     },
     { mat: labWallMat, normalColor: 0xdde3ea, falloutColor: 0x59554f },
-    { mat: roofConcreteMat, normalColor: 0x8f887b, falloutColor: 0x46423d },
+    { mat: roofConcreteMat, normalColor: 0xc8bca6, falloutColor: 0x4d4943 },
     { mat: greenLawnMat, normalColor: 0x4b8338, falloutColor: 0x49433b },
     { mat: woodDeskMat, normalColor: 0xc68e53, falloutColor: 0x4c443c },
   ];
@@ -3010,27 +3263,54 @@ export function createUniversityCampusMesh(
   };
 
   // =========================================================================
-  // 1. CAMPUS APRON, BOULEVARD ABOU BAKR ESSEDIK & RUE HAYANE IBN QAIS
+  // 1. FULL SATELLITE ROAD NETWORK, HAIRPIN LOOP & CONCRETE PERGOLA SHELTER
   // =========================================================================
-  addBox(72, 0.06, 46, 48, -0.02, -35, sidewalkMat, false, true);
-  // North Boulevard Abou Bakr Essedik (x: 14..82, z: -56..-50)
-  addBox(68, 0.05, 6.2, 48, 0.015, -53, roadMat, false, true);
-  // East Rue Hayane Ibn Qais (x: 76..82, z: -56..-16)
-  addBox(6.2, 0.05, 40, 79, 0.015, -36, roadMat, false, true);
-  // West Access Lane beside PAIISE Café
-  addBox(5.0, 0.05, 34, 15.8, 0.015, -33, roadMat, false, true);
+  addBox(86, 0.06, 48, 49.5, -0.02, -34, sidewalkMat, false, true);
+  // North Boulevard Abou Bakr Essedik (x: 6..95, z: -56..-50)
+  addBox(89, 0.05, 6.0, 50.5, 0.015, -53, roadMat, false, true);
+  // East Perimeter Rue Hayane Ibn Qais (x: 89.2..94.4, cleanly east of East Amphi)
+  addBox(5.2, 0.05, 45, 91.8, 0.015, -34, roadMat, false, true);
+  // West Courtyard Access Road between NW/SW clusters & PAIISE bar
+  addBox(3.4, 0.05, 29, 20.0, 0.015, -36.5, roadMat, false, true);
 
-  // Red & White Painted Algerian Curbs along Boulevard & East Street
-  addBox(64, 0.16, 0.32, 46, 0.08, -49.85, curbMat);
-  addBox(64, 0.16, 0.32, 46, 0.08, -56.15, curbMat);
-  addBox(0.32, 0.16, 36, 75.85, 0.08, -32, curbMat);
+  // Southwest Curved Hairpin Loop around earthen slope + white concrete open-grid pergola
+  addBox(12.5, 0.05, 3.2, 11.8, 0.016, -21.2, roadMat, false, true);
+  addBox(12.5, 0.05, 3.2, 12.2, 0.016, -11.4, roadMat, false, true);
+  const hairpinSteps = 9;
+  for (let i = 0; i <= hairpinSteps; i++) {
+    const theta = -Math.PI * 0.5 + (i / hairpinSteps) * Math.PI;
+    const hr = 4.9;
+    const seg = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.05, 3.1), roadMat);
+    seg.position.set(17.5 + Math.cos(theta) * hr, 0.017, -16.3 + Math.sin(theta) * hr);
+    seg.rotation.y = -theta + Math.PI * 0.5;
+    seg.receiveShadow = true;
+    campus.add(seg);
+  }
+  // Earthen Red-Brown Hairpin Island Berm + White Open-Grid Concrete Pergola (satellite bottom-left)
+  addBox(8.6, 0.36, 6.2, 13.5, 0.18, -16.3, earthBermMat, false, true);
+  addBox(4.8, 0.1, 3.2, 10.6, 0.05, -16.3, courtyardTileMat, false, true);
+  for (const px of [8.6, 12.6]) {
+    for (const pz of [-17.6, -15.0]) {
+      addBox(0.24, 2.8, 0.24, px, 1.4, pz, creamMat, !isSoftwareGl, true);
+    }
+  }
+  addBox(4.5, 0.14, 0.24, 10.6, 2.84, -17.6, creamMat, !isSoftwareGl, true);
+  addBox(4.5, 0.14, 0.24, 10.6, 2.84, -15.0, creamMat, !isSoftwareGl, true);
+  for (let gx = 8.7; gx <= 12.6; gx += 0.65) {
+    addBox(0.14, 0.12, 3.1, gx, 2.88, -16.3, creamMat, false, true);
+  }
 
-  // Perimeter Fence (z = -57) with 3 wide open gates matching colliders
+  // Red & White Algerian Curbs along North Boulevard & East Street
+  addBox(82, 0.16, 0.32, 49, 0.08, -49.9, curbMat);
+  addBox(82, 0.16, 0.32, 49, 0.08, -56.1, curbMat);
+  addBox(0.32, 0.16, 40, 89.0, 0.08, -32, curbMat);
+
+  // North Perimeter Fence (z = -57) matching colliders
   const fenceSegments: Array<[number, number]> = [
-    [14, 23.5],
+    [9.0, 23.5],
     [28.5, 41.5],
     [48.5, 63.0],
-    [69.0, 82.0],
+    [69.0, 87.0],
   ];
   for (const [x1, x2] of fenceSegments) {
     const len = x2 - x1;
@@ -3042,24 +3322,48 @@ export function createUniversityCampusMesh(
     }
   }
 
-  // Whitewashed Boulevard Trees + Pink-Blooming Ornamental Tree (from unnamed__8)
+  // South Retaining Perimeter Concrete Wall (z = -12.5) with Forest Assault Gates matching colliders
+  const southWallSegments: Array<[number, number]> = [
+    [14.0, 25.0],
+    [29.5, 43.0],
+    [48.0, 62.5],
+    [67.5, 86.0],
+  ];
+  for (const [x1, x2] of southWallSegments) {
+    const len = x2 - x1;
+    const cx = (x1 + x2) * 0.5;
+    addBox(len, 2.3, 0.42, cx, 1.15, -12.5, creamMat, !isSoftwareGl, true);
+    addBox(len + 0.2, 0.18, 0.56, cx, 2.36, -12.5, roofConcreteMat);
+    for (let bx = x1 + 0.3; bx <= x2 - 0.2; bx += 4.2) {
+      addBox(0.48, 2.42, 0.62, bx, 1.21, -12.5, roofConcreteMat);
+    }
+  }
+
+  // Whitewashed Boulevard & Courtyard Trees + Ornamental Pink Blossom Trees
   const whiteTrunkMat = new THREE.MeshStandardMaterial({ color: 0xedeae4, roughness: 0.88 });
   const upperBarkMat = new THREE.MeshStandardMaterial({ color: 0x4e3726, roughness: 0.9 });
   const greenLeafMat = new THREE.MeshStandardMaterial({ color: 0x3b7a36, roughness: 0.84 });
+  const cypressLeafMat = new THREE.MeshStandardMaterial({ color: 0x2a5c2d, roughness: 0.86 });
   const pinkBlossomMat = new THREE.MeshStandardMaterial({ color: 0xd9468f, roughness: 0.78 });
   campusMaterials.push(
     { mat: whiteTrunkMat, normalColor: 0xedeae4, falloutColor: 0x46423d },
     { mat: upperBarkMat, normalColor: 0x4e3726, falloutColor: 0x26221f },
     { mat: greenLeafMat, normalColor: 0x3b7a36, falloutColor: 0x454039 },
+    { mat: cypressLeafMat, normalColor: 0x2a5c2d, falloutColor: 0x3f3b35 },
     { mat: pinkBlossomMat, normalColor: 0xd9468f, falloutColor: 0x48433e }
   );
   const boulevardTreeCoords: Array<[number, number, boolean]> = [
-    [22, -49.2, false],
-    [31, -49.2, false],
-    [56, -49.2, true], // Pink flowering boulevard tree right outside Informatics/EEDIS!
-    [71, -49.2, false],
-    [75.0, -42.0, true],
-    [75.0, -26.0, false],
+    [14.5, -49.2, false],
+    [23.5, -49.2, false],
+    [32.2, -49.2, false],
+    [56.0, -49.2, true],
+    [68.0, -49.2, false],
+    [78.5, -48.0, false],
+    [88.2, -45.5, false],
+    [75.6, -42.5, true],
+    [55.6, -24.5, false],
+    [33.4, -22.5, false],
+    [19.5, -24.0, false],
   ];
   for (const [tx, tz, isPink] of boulevardTreeCoords) {
     const baseTrunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 1.4, 8), whiteTrunkMat);
@@ -3067,34 +3371,51 @@ export function createUniversityCampusMesh(
     const topTrunk = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 1.3, 8), upperBarkMat);
     topTrunk.position.set(tx, 2.0, tz);
     const canopy = new THREE.Mesh(
-      new THREE.DodecahedronGeometry(1.75, 1),
+      new THREE.DodecahedronGeometry(1.65, 1),
       isPink ? pinkBlossomMat : greenLeafMat
     );
-    canopy.scale.set(1.15, 0.85, 1.15);
-    canopy.position.set(tx, 3.6, tz);
+    canopy.scale.set(1.12, 0.85, 1.12);
+    canopy.position.set(tx, 3.5, tz);
     campusFoliageMeshes.push(canopy);
     campus.add(baseTrunk, topTrunk, canopy);
   }
+  // Slender Mediterranean Cypress Trees flanking Central Plaza (like satellite middle courtyard)
+  for (const [cx, cz] of [
+    [35.2, -16.8],
+    [40.0, -15.5],
+    [46.5, -16.2],
+    [52.5, -21.5],
+  ]) {
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 1.4, 6), upperBarkMat);
+    trunk.position.set(cx, 0.7, cz);
+    const crown = new THREE.Mesh(new THREE.ConeGeometry(0.95, 4.4, 7), cypressLeafMat);
+    crown.position.set(cx, 3.4, cz);
+    campusFoliageMeshes.push(crown);
+    campus.add(trunk, crown);
+  }
 
   // =========================================================================
-  // 2. DÉPARTEMENT D'INFORMATIQUE (x: [34, 54], z: [-45, -31], h = 5.6)
+  // 2. DÉPARTEMENT D'INFORMATIQUE — SIGNATURE DARK-SLATE ROOF PAVILION
+  //    (x: [34, 54], z: [-45, -31], h = 5.6)
   // =========================================================================
   addBox(20, 0.08, 14, 44, 0.04, -38, courtyardTileMat, false, true);
-  // Roof parapet slab + crisp dark roof trim
-  addBox(20.4, 0.35, 14.4, 44, 5.55, -38, ochreMat, !isSoftwareGl, true);
-  addBox(20.55, 0.14, 14.55, 44, 5.75, -38, darkMetalMat, false, true);
+  // Perimeter Cream Roof Coping + Dead-Center Dark Charcoal Membrane Roof + Stepped East Bar
+  addBox(20.4, 0.34, 14.4, 44, 5.55, -38, creamMat, !isSoftwareGl, true);
+  addBox(19.3, 0.16, 13.3, 44, 5.76, -38, darkSlateRoofMat, false, true);
+  addBox(4.8, 0.42, 14.8, 51.6, 5.98, -38, creamMat, !isSoftwareGl, true);
+  addBox(4.2, 0.16, 14.1, 51.6, 6.2, -38, darkSlateRoofMat, false, true);
 
-  // North Wall (split around 3.6m portico doorway [43.2..46.8])
+  // North Wall (3.6m portico doorway [43.2..46.8])
   addBox(9.2, 5.6, 0.45, 38.6, 2.8, -45.0, ochreMat, !isSoftwareGl, true);
   addBox(7.2, 5.6, 0.45, 50.4, 2.8, -45.0, ochreMat, !isSoftwareGl, true);
   addBox(3.6, 2.2, 0.45, 45.0, 4.5, -45.0, ochreMat, false, true);
 
-  // South Wall (split around doorway [42.5..46.0])
+  // South Wall (3.5m courtyard doorway [42.5..46.0])
   addBox(8.5, 5.6, 0.45, 38.25, 2.8, -31.0, ochreMat, !isSoftwareGl, true);
   addBox(8.0, 5.6, 0.45, 50.0, 2.8, -31.0, ochreMat, !isSoftwareGl, true);
   addBox(3.5, 2.2, 0.45, 44.25, 4.5, -31.0, ochreMat, false, true);
 
-  // West Wall (doorway [-40..-36.5]) & East Wall (doorway [-40..-36.5])
+  // West Wall ([-40..-36.5]) & East Wall ([-40..-36.5])
   addBox(0.45, 5.6, 5.0, 34.22, 2.8, -42.5, ochreMat, !isSoftwareGl, true);
   addBox(0.45, 5.6, 5.5, 34.22, 2.8, -33.75, ochreMat, !isSoftwareGl, true);
   addBox(0.45, 2.2, 3.5, 34.22, 4.5, -38.25, ochreMat, false, true);
@@ -3107,29 +3428,39 @@ export function createUniversityCampusMesh(
   addBox(3.6, 0.25, 4.6, 55.5, 3.45, -38.25, roofConcreteMat, false, true);
   addBox(3.6, 0.06, 4.2, 55.5, 0.03, -38.25, courtyardTileMat, false, true);
 
-  // North Facade Windows (Upper multi-pane windows + low basement slit windows) & Split AC Unit
+  // Facade Pilasters, Window Sills & HVAC Equipment
+  for (const px of [34.25, 42.9, 47.05, 53.75]) {
+    addBox(0.38, 5.55, 0.56, px, 2.78, -45.12, ochreMat, !isSoftwareGl, true);
+  }
   for (const wx of [35.9, 38.7, 41.3, 49.0, 52.1]) {
     addBox(2.15, 1.35, 0.12, wx, 3.0, -45.26, darkMetalMat);
     addBox(1.95, 1.15, 0.15, wx, 3.0, -45.27, windowGlassMat);
+    addBox(2.35, 0.12, 0.24, wx, 2.28, -45.3, roofConcreteMat);
+    addBox(0.08, 1.18, 0.16, wx, 3.0, -45.3, darkMetalMat);
   }
   for (const bx of [36.0, 39.2]) {
     addBox(2.3, 0.45, 0.12, bx, 0.85, -45.26, darkMetalMat);
     addBox(2.1, 0.32, 0.15, bx, 0.85, -45.27, windowGlassMat);
   }
-  // External split AC condenser unit left of stairs
   addBox(0.75, 0.55, 0.34, 37.3, 3.25, -45.4, labWallMat);
+  addBox(1.6, 0.85, 1.25, 38.2, 6.2, -35.5, labWallMat, !isSoftwareGl, true);
+  addBox(1.6, 0.85, 1.25, 45.8, 6.2, -40.5, labWallMat, !isSoftwareGl, true);
+  addBox(4.2, 0.36, 0.55, 42.8, 6.0, -37.8, darkMetalMat);
+  const dishMast = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 2.2, 8), darkMetalMat);
+  dishMast.position.set(51.6, 7.2, -35.5);
+  const dishBowl = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.18, 0.45, 10), labWallMat);
+  dishBowl.position.set(51.6, 8.2, -35.5);
+  dishBowl.rotation.set(0.68, 0.4, 0);
+  campus.add(dishMast, dishBowl);
 
-  // Signboard: قسم الإعلام الآلي (North Upper Facade Left)
+  // Signboard: قسم الإعلام الآلي
   const signInformaticsMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     map: tex.signInformaticsMap,
     roughness: 0.38,
   });
   campusMaterials.push({ mat: signInformaticsMat, normalColor: 0xffffff, falloutColor: 0x55504a });
-  const signInformatics = new THREE.Mesh(
-    new THREE.PlaneGeometry(4.6, 1.35),
-    signInformaticsMat
-  );
+  const signInformatics = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 1.35), signInformaticsMat);
   signInformatics.position.set(38.0, 4.55, -45.26);
   signInformatics.rotation.y = Math.PI;
   campus.add(signInformatics);
@@ -3140,15 +3471,12 @@ export function createUniversityCampusMesh(
     const stepD = 3.2 - s * 0.54;
     addBox(stepW, 0.14, stepD, 45.0, 0.07 + s * 0.14, -46.6 + s * 0.27, marbleMat, false, true);
   }
-  // Portico Canopy + Royal Blue Edge Fascia
   addBox(6.8, 0.38, 3.4, 45.0, 4.35, -46.7, creamMat, !isSoftwareGl, true);
   addBox(6.95, 0.16, 3.55, 45.0, 4.46, -46.7, royalBlueMat);
-  // Iconic Royal-Blue Cylindrical Column at x=45, z=-47.6
   const bluePillar = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.34, 3.65, 16), royalBlueMat);
   bluePillar.position.set(45.0, 2.52, -47.6);
   bluePillar.castShadow = !isSoftwareGl;
   campus.add(bluePillar);
-  // Royal Blue Sloped Tubular Handrails flanking the marble stairs
   for (const rx of [41.2, 48.8]) {
     const railTop = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 3.1), royalBlueMat);
     railTop.position.set(rx, 1.15, -46.6);
@@ -3161,57 +3489,105 @@ export function createUniversityCampusMesh(
   }
 
   // =========================================================================
-  // 3. WEST PAVILION — PAIISE CAFÉ (x: [19, 31], z: [-44, -27], h = 4.6)
+  // 3. WEST-CENTRAL LONG BAR — PAIISE CAFÉ & WING (x: [21, 31], z: [-45, -23], h = 4.8)
   // =========================================================================
-  addBox(12, 0.08, 17, 25, 0.04, -35.5, courtyardTileMat, false, true);
-  addBox(12.4, 0.35, 17.4, 25, 4.55, -35.5, creamMat, !isSoftwareGl, true);
-  addBox(12.55, 0.14, 17.55, 25, 4.74, -35.5, darkMetalMat, false, true);
-  addBox(12, 4.6, 0.45, 25, 2.3, -44.0, creamMat, !isSoftwareGl, true);
-  addBox(4.2, 4.6, 0.45, 21.1, 2.3, -27.0, creamMat);
-  addBox(4.2, 4.6, 0.45, 28.9, 2.3, -27.0, creamMat);
-  addBox(3.6, 1.6, 0.45, 25.0, 3.8, -27.0, creamMat);
-  // West wall doorway [-38..-34.5]
-  addBox(0.45, 4.6, 6.0, 19.22, 2.3, -41.0, creamMat);
-  addBox(0.45, 4.6, 7.5, 19.22, 2.3, -30.75, creamMat);
-  addBox(0.45, 1.6, 3.5, 19.22, 3.8, -36.25, creamMat);
-  // East wall doorway [-37.5..-34]
-  addBox(0.45, 4.6, 6.5, 30.78, 2.3, -40.75, creamMat);
-  addBox(0.45, 4.6, 7.0, 30.78, 2.3, -30.5, creamMat);
-  addBox(0.45, 1.6, 3.5, 30.78, 3.8, -35.75, creamMat);
+  addBox(10.0, 0.08, 22.0, 26.0, 0.04, -34.0, courtyardTileMat, false, true);
+  addBox(10.4, 0.35, 22.4, 26.0, 4.75, -34.0, creamMat, !isSoftwareGl, true);
+  addBox(10.55, 0.14, 22.55, 26.0, 4.94, -34.0, darkMetalMat, false, true);
+  // Raised North Roof Bay & East Cantilever Canopy Matching Satellite Double-Step Roof
+  addBox(10.2, 0.28, 7.5, 26.0, 5.06, -41.2, ochreMat, false, true);
+  addBox(3.4, 0.28, 6.2, 32.3, 4.65, -41.5, creamMat, !isSoftwareGl, true);
+  addBox(2.8, 0.24, 5.5, 32.1, 4.45, -30.5, creamMat, !isSoftwareGl, true);
+  // Main Perimeter Walls matching worldLayout.ts colliders
+  addBox(10.0, 4.8, 0.45, 26.0, 2.4, -45.0, creamMat, !isSoftwareGl, true);
+  addBox(3.4, 4.8, 0.45, 22.7, 2.4, -23.0, creamMat);
+  addBox(3.4, 4.8, 0.45, 29.3, 2.4, -23.0, creamMat);
+  addBox(3.2, 1.6, 0.45, 26.0, 4.0, -23.0, creamMat);
+  // West wall doorway [-38.0..-34.0]
+  addBox(0.45, 4.8, 7.0, 21.25, 2.4, -41.5, creamMat, !isSoftwareGl, true);
+  addBox(0.45, 4.8, 11.0, 21.25, 2.4, -28.5, creamMat, !isSoftwareGl, true);
+  addBox(0.45, 1.6, 4.0, 21.25, 4.0, -36.0, creamMat);
+  // East wall doorway [-37.5..-34.0]
+  addBox(0.45, 4.8, 7.5, 30.75, 2.4, -41.25, creamMat, !isSoftwareGl, true);
+  addBox(0.45, 4.8, 11.0, 30.75, 2.4, -28.5, creamMat, !isSoftwareGl, true);
+  addBox(0.45, 1.6, 3.5, 30.75, 4.0, -35.75, creamMat);
 
-  // PAIISE Café Corner Sign + Café Counter & Glass Windows
+  // PAIISE Café Sign + Glass Windows + Interior Espresso Bar (BLACKBOX-13 at 24.5,-35.5 clear)
   const paiiseSignMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: tex.signPaiiseMap, roughness: 0.6 });
   campusMaterials.push({ mat: paiiseSignMat, normalColor: 0xffffff, falloutColor: 0x534e48 });
-  const paiiseSign = new THREE.Mesh(
-    new THREE.PlaneGeometry(3.4, 1.85),
-    paiiseSignMat
-  );
-  paiiseSign.position.set(29.0, 2.75, -44.26);
+  const paiiseSign = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 1.85), paiiseSignMat);
+  paiiseSign.position.set(27.8, 2.85, -45.28);
   paiiseSign.rotation.y = Math.PI;
   campus.add(paiiseSign);
-  for (const wz of [-41.2, -31.0]) {
-    addBox(0.12, 1.9, 3.8, 31.04, 2.3, wz, darkMetalMat);
-    addBox(0.14, 1.7, 3.6, 31.05, 2.3, wz, windowGlassMat);
+  for (const wz of [-41.5, -31.2, -26.5]) {
+    addBox(0.12, 1.9, 3.6, 31.02, 2.4, wz, darkMetalMat);
+    addBox(0.14, 1.7, 3.4, 31.03, 2.4, wz, windowGlassMat);
   }
-  // Café Espresso Counter inside PAIISE
-  addBox(1.1, 1.05, 4.2, 21.8, 0.52, -40.6, woodDeskMat);
+  addBox(1.1, 1.05, 4.2, 22.8, 0.52, -41.6, woodDeskMat);
 
   // =========================================================================
-  // 4. LANDSCAPED COURTYARD & 2-STORY SOUTH CLASSROOM WING
+  // 4. NW COURTYARD ADMIN CLUSTER (x: [9.5, 19.0], z: [-51.5, -40.5], h = 4.6)
   // =========================================================================
-  // Tiled Courtyard Plaza + Lush Lawn Strips
-  addBox(24, 0.04, 13, 44, 0.02, -24.5, courtyardTileMat, false, true);
-  addBox(9.2, 0.14, 6.2, 37.5, 0.07, -23.5, greenLawnMat, false, true);
-  addBox(9.2, 0.14, 6.2, 49.5, 0.07, -23.5, greenLawnMat, false, true);
+  addBox(9.5, 0.08, 11.0, 14.25, 0.04, -46.0, courtyardTileMat, false, true);
+  // Walls matching colliders (North solid, West solid, East partial + opening, South doorway [13..16])
+  addBox(9.5, 4.6, 0.45, 14.25, 2.3, -51.4, ochreMat, !isSoftwareGl, true);
+  addBox(0.45, 4.6, 11.0, 9.8, 2.3, -46.0, ochreMat, !isSoftwareGl, true);
+  addBox(0.45, 4.6, 7.0, 18.7, 2.3, -48.0, ochreMat, !isSoftwareGl, true);
+  addBox(3.5, 4.6, 0.45, 11.25, 2.3, -40.8, ochreMat, !isSoftwareGl, true);
+  addBox(3.0, 4.6, 0.45, 17.5, 2.3, -40.8, ochreMat, !isSoftwareGl, true);
+  addBox(3.0, 1.5, 0.45, 14.5, 3.85, -40.8, ochreMat);
+  // Stepped Courtyard Roof Wings + Inner Open Atrium Cutout (top-left of satellite)
+  addBox(9.8, 0.34, 5.2, 14.25, 4.55, -49.0, creamMat, !isSoftwareGl, true);
+  addBox(5.2, 0.34, 6.2, 12.1, 4.55, -43.6, creamMat, !isSoftwareGl, true);
+  addBox(9.9, 0.14, 5.3, 14.25, 4.74, -49.0, roofConcreteMat);
+  addBox(5.3, 0.14, 6.3, 12.1, 4.74, -43.6, roofConcreteMat);
+  // Roof Skylight Box & North Exterior Windows
+  addBox(1.8, 0.55, 1.8, 16.5, 4.95, -49.0, ochreMat);
+  for (const wx of [12.0, 16.2]) {
+    addBox(2.2, 1.35, 0.12, wx, 2.6, -51.65, darkMetalMat);
+    addBox(2.0, 1.15, 0.14, wx, 2.6, -51.66, windowGlassMat);
+  }
+
+  // =========================================================================
+  // 5. SW STEPPED CLASSROOM WING ABOVE HAIRPIN (x: [8.5, 19.0], z: [-33.5, -22.5], h = 5.2)
+  // =========================================================================
+  addBox(10.5, 0.08, 11.0, 13.75, 0.04, -28.0, courtyardTileMat, false, true);
+  // Walls matching colliders (East doorway [-29.8..-26.2])
+  addBox(10.5, 5.2, 0.45, 13.75, 2.6, -33.4, ochreMat, !isSoftwareGl, true);
+  addBox(10.5, 5.2, 0.45, 13.75, 2.6, -22.8, ochreMat, !isSoftwareGl, true);
+  addBox(0.45, 5.2, 11.0, 8.8, 2.6, -28.0, ochreMat, !isSoftwareGl, true);
+  addBox(0.45, 5.2, 3.7, 18.7, 2.6, -31.65, ochreMat, !isSoftwareGl, true);
+  addBox(0.45, 5.2, 3.7, 18.7, 2.6, -24.35, ochreMat, !isSoftwareGl, true);
+  addBox(0.45, 1.8, 3.6, 18.7, 4.3, -28.0, ochreMat);
+  // Twin Stepped Parapet Roof Bays & Roof Vents (matching long bar above hairpin road)
+  addBox(10.8, 0.34, 11.3, 13.75, 5.15, -28.0, creamMat, !isSoftwareGl, true);
+  addBox(10.3, 0.16, 10.7, 13.75, 5.36, -28.0, roofConcreteMat);
+  addBox(7.2, 0.28, 3.8, 12.2, 5.5, -31.4, ochreMat);
+  addBox(1.4, 0.45, 1.4, 15.8, 5.55, -25.6, labWallMat);
+  for (const wx of [11.2, 15.6]) {
+    addBox(2.4, 1.35, 0.12, wx, 2.8, -22.52, darkMetalMat);
+    addBox(2.2, 1.15, 0.14, wx, 2.8, -22.51, windowGlassMat);
+  }
+
+  // =========================================================================
+  // 6. CENTRAL COURTYARD PLAZA, GARDEN POOL & SOUTH CLASSROOM TERRACE
+  // =========================================================================
+  addBox(44.0, 0.04, 17.5, 53.5, 0.02, -22.2, courtyardTileMat, false, true);
+  // Lush Lawns + Signature Satellite Rectangular Sunken Garden Basin (z: -20.2..-17.0, x: 37..47)
+  // Keeping (38, -24) and (42.0, -23.5) BLACKBOX-10 cleanly unobstructed!
+  addBox(9.2, 0.12, 4.6, 37.5, 0.06, -26.2, greenLawnMat, false, true);
+  addBox(9.2, 0.12, 4.6, 49.5, 0.06, -26.2, greenLawnMat, false, true);
+  addBox(10.6, 0.26, 3.4, 42.0, 0.13, -18.6, creamMat, false, true);
+  addBox(9.8, 0.28, 2.6, 42.0, 0.15, -18.6, greenLawnMat, false, true);
 
   // Moucharabieh Perforated Breeze-Block Partition along West Courtyard
-  addBox(0.32, 3.4, 8.5, 31.3, 1.7, -22.5, breezeMat, !isSoftwareGl, true);
+  addBox(0.32, 3.4, 7.5, 31.3, 1.7, -23.5, breezeMat, !isSoftwareGl, true);
 
-  // Wrought-Iron Courtyard Benches + Painted Tire Planters + White Arched Garden Trellises (unnamed__3)
+  // Wrought-Iron Courtyard Benches + Arched Garden Trellises
   for (const [bx, bz] of [
-    [35.2, -26.8],
-    [40.4, -26.8],
-    [47.5, -20.2],
+    [35.2, -28.2],
+    [40.4, -28.2],
+    [48.2, -21.2],
   ]) {
     addBox(1.85, 0.1, 0.56, bx, 0.45, bz, darkMetalMat);
     addBox(1.85, 0.48, 0.08, bx, 0.72, bz - 0.25, darkMetalMat);
@@ -3221,16 +3597,15 @@ export function createUniversityCampusMesh(
   const archMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.48, metalness: 0.2 });
   campusMaterials.push({ mat: archMat, normalColor: 0xe2e8f0, falloutColor: 0x4f4b46 });
   for (const ax of [34.5, 38.0, 41.5]) {
-    const arch = new THREE.Mesh(new THREE.TorusGeometry(1.55, 0.055, 8, 18, Math.PI), archMat);
-    arch.position.set(ax, 2.35, -23.5);
+    const arch = new THREE.Mesh(new THREE.TorusGeometry(1.45, 0.055, 8, 18, Math.PI), archMat);
+    arch.position.set(ax, 2.35, -26.2);
     arch.rotation.y = Math.PI / 2;
     const postL = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.35, 6), archMat);
-    postL.position.set(ax, 1.18, -25.05);
+    postL.position.set(ax, 1.18, -27.65);
     const postR = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.35, 6), archMat);
-    postR.position.set(ax, 1.18, -21.95);
+    postR.position.set(ax, 1.18, -24.75);
     campus.add(arch, postL, postR);
   }
-  // Tire Planters & Purple Café Pots
   const tireMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.86 });
   const potMat = new THREE.MeshStandardMaterial({ color: 0x9d4edd, roughness: 0.6 });
   campusMaterials.push(
@@ -3238,10 +3613,10 @@ export function createUniversityCampusMesh(
     { mat: potMat, normalColor: 0x9d4edd, falloutColor: 0x4b4642 }
   );
   for (const [px, pz, isPot] of [
-    [35.8, -22.2, false],
-    [48.2, -24.4, false],
-    [31.8, -43.5, true],
-    [31.8, -30.2, true],
+    [36.2, -21.2, false],
+    [47.8, -21.2, false],
+    [32.2, -44.2, true],
+    [32.2, -29.8, true],
   ] as Array<[number, number, boolean]>) {
     const vessel = new THREE.Mesh(
       new THREE.CylinderGeometry(0.45, 0.4, 0.44, 12),
@@ -3254,21 +3629,18 @@ export function createUniversityCampusMesh(
     campus.add(vessel, shrub);
   }
 
-  // 2-Story South Classroom Wing Backdrop (x: [20, 48], z: [-18, -14], h = 6.8)
-  addBox(12.0, 6.8, 3.6, 26.0, 3.4, -16.0, creamMat, !isSoftwareGl, true);
-  addBox(12.0, 6.8, 3.6, 42.0, 3.4, -16.0, creamMat, !isSoftwareGl, true);
-  addBox(4.0, 3.4, 3.6, 34.0, 5.1, -16.0, creamMat, !isSoftwareGl, true);
-  for (const wx of [22.5, 26.5, 29.5, 38.5, 42.0, 45.5]) {
-    addBox(2.2, 1.35, 0.12, wx, 2.0, -17.85, windowGlassMat);
-    addBox(2.2, 1.35, 0.12, wx, 4.9, -17.85, windowGlassMat);
-  }
-
   // =========================================================================
-  // 5. LABORATOIRE DE RECHERCHE EEDIS (x: [57, 74], z: [-45, -31], h = 4.9)
+  // 7. LABORATOIRE DE RECHERCHE EEDIS (x: [57, 74], z: [-45, -31], h = 4.9)
   // =========================================================================
   addBox(17, 0.08, 14, 65.5, 0.04, -38, labFloorMat, false, true);
   addBox(17.4, 0.35, 14.4, 65.5, 4.85, -38, roofConcreteMat, !isSoftwareGl, true);
   addBox(17.55, 0.14, 14.55, 65.5, 5.05, -38, darkMetalMat, false, true);
+  // Satellite-Matched Stepped Double-Bar EEDIS Roof Parapets (NW & SE stepped offsets)
+  addBox(11.0, 0.26, 7.2, 62.6, 5.18, -41.4, creamMat, false, true);
+  addBox(13.0, 0.26, 6.8, 67.4, 5.18, -34.5, creamMat, false, true);
+  addBox(1.5, 0.55, 1.5, 61.5, 5.5, -41.4, labWallMat);
+  addBox(1.5, 0.55, 1.5, 69.2, 5.5, -34.5, labWallMat);
+
   // Crisp White Interior Ceiling Light Fixtures
   for (const lx of [61.5, 69.5]) {
     for (const lz of [-41.0, -35.0]) {
@@ -3281,48 +3653,57 @@ export function createUniversityCampusMesh(
   addBox(6.5, 4.9, 0.45, 70.75, 2.45, -45.0, labWallMat, !isSoftwareGl, true);
   addBox(4.0, 1.7, 0.45, 65.5, 4.05, -45.0, labWallMat);
 
-  // South Wall (doorway [63.5..67.5] opening to Radial Fan Amphitheater)
+  // South Wall (doorway [63.5..67.5] opening to South Plaza Fan)
   addBox(6.5, 4.9, 0.45, 60.25, 2.45, -31.0, labWallMat, !isSoftwareGl, true);
   addBox(6.5, 4.9, 0.45, 70.75, 2.45, -31.0, labWallMat, !isSoftwareGl, true);
   addBox(4.0, 1.7, 0.45, 65.5, 4.05, -31.0, labWallMat);
 
-  // West Wall (bridge doorway [-40..-36.5]) & East Wall (solid facing Rue Hayane Ibn Qais)
+  // West Wall (bridge doorway [-40..-36.5])
   addBox(0.45, 4.9, 5.0, 57.22, 2.45, -42.5, labWallMat, !isSoftwareGl, true);
   addBox(0.45, 4.9, 5.5, 57.22, 2.45, -33.75, labWallMat, !isSoftwareGl, true);
   addBox(0.45, 1.7, 3.5, 57.22, 4.05, -38.25, labWallMat);
-  addBox(0.45, 4.9, 14.0, 73.78, 2.45, -38.0, labWallMat, !isSoftwareGl, true);
 
-  // Exterior EEDIS Laboratory Signboard on North Wall
+  // East Wall with Doorway [-39.5..-36.0] matching collider toward East 4-Wedge Amphitheater Plaza
+  addBox(0.45, 4.9, 5.5, 73.78, 2.45, -42.25, labWallMat, !isSoftwareGl, true);
+  addBox(0.45, 4.9, 5.0, 73.78, 2.45, -33.5, labWallMat, !isSoftwareGl, true);
+  addBox(0.45, 1.7, 3.5, 73.78, 4.05, -37.75, labWallMat);
+
+  // Exterior EEDIS Architectural Plinth & Doorway Trim for East/South Facades
+  addBox(6.5, 0.48, 0.14, 60.25, 0.24, -30.76, roofConcreteMat);
+  addBox(6.5, 0.48, 0.14, 70.75, 0.24, -30.76, roofConcreteMat);
+  addBox(0.14, 3.2, 0.52, 63.5, 1.6, -31.0, darkMetalMat);
+  addBox(0.14, 3.2, 0.52, 67.5, 1.6, -31.0, darkMetalMat);
+  addBox(0.14, 0.48, 5.5, 74.02, 0.24, -42.25, roofConcreteMat);
+  addBox(0.14, 0.48, 5.0, 74.02, 0.24, -33.5, roofConcreteMat);
+
+  // Exterior EEDIS Signboard on North Wall
   const signEedisMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: tex.signEedisMap, roughness: 0.35 });
   campusMaterials.push({ mat: signEedisMat, normalColor: 0xffffff, falloutColor: 0x55504a });
-  const signEedis = new THREE.Mesh(
-    new THREE.PlaneGeometry(5.2, 1.25),
-    signEedisMat
-  );
+  const signEedis = new THREE.Mesh(new THREE.PlaneGeometry(5.2, 1.25), signEedisMat);
   signEedis.position.set(70.5, 3.9, -45.26);
   signEedis.rotation.y = Math.PI;
   campus.add(signEedis);
 
-  // High Blue-Framed Ribbon Clerestory Windows (signature look from unnamed__6)
-  for (const rz of [-41.8, -34.2]) {
-    addBox(0.52, 0.92, 4.6, 73.78, 3.95, rz, royalBlueMat);
-    addBox(0.56, 0.74, 4.4, 73.78, 3.95, rz, clerestoryMat);
+  // Blue-Framed Ribbon Clerestory Windows on solid wall spans
+  for (const [rz, len] of [
+    [-42.2, 3.8],
+    [-33.5, 3.6],
+  ]) {
+    addBox(0.52, 0.92, len, 73.78, 3.95, rz, royalBlueMat);
+    addBox(0.56, 0.74, len - 0.2, 73.78, 3.95, rz, clerestoryMat);
   }
   addBox(4.8, 0.92, 0.52, 70.4, 3.95, -45.0, royalBlueMat);
   addBox(4.6, 0.74, 0.56, 70.4, 3.95, -45.0, clerestoryMat);
 
-  // Interior 3-Panel Blue-Framed Whiteboard + Wooden Lectern (North-West EEDIS wall)
+  // Interior 3-Panel Whiteboard + Wooden Lectern
   const whiteboardMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: tex.whiteboardMap, roughness: 0.25 });
   campusMaterials.push({ mat: whiteboardMat, normalColor: 0xffffff, falloutColor: 0x524e48 });
-  const whiteboard = new THREE.Mesh(
-    new THREE.PlaneGeometry(4.4, 1.55),
-    whiteboardMat
-  );
+  const whiteboard = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 1.55), whiteboardMat);
   whiteboard.position.set(60.4, 2.15, -44.72);
   campus.add(whiteboard);
   addBox(1.1, 0.85, 0.65, 60.4, 0.42, -43.4, woodDeskMat);
 
-  // Rows of 2-Tier Wooden Computer Desks with Monitors & PCs inside EEDIS Lab (wide central aisles preserved)
+  // EEDIS Research Computer Desks (wide aisles preserved around WHITEBOX_POS 70.2,-38.0)
   const monGlowMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
   campusMaterials.push({ mat: monGlowMat, normalColor: 0x38bdf8, falloutColor: 0x262422 });
   const deskPositions: Array<[number, number, number]> = [
@@ -3350,19 +3731,50 @@ export function createUniversityCampusMesh(
   }
 
   // =========================================================================
-  // 6. RADIAL FAN AMPHITHEATER SOUTH OF EEDIS LAB (x: [57, 74], z: [-30.5, -16])
+  // 8. FAR-EAST 4-WEDGE RADIAL AMPHITHEATER COMPLEX (x: [75, 89], z: [-42, -14])
   // =========================================================================
-  const fanRibAngles = [-0.52, -0.35, -0.17, 0, 0.17, 0.35, 0.52];
-  for (const ang of fanRibAngles) {
-    const rib = new THREE.Mesh(new THREE.BoxGeometry(1.45, 2.2, 11.2), roofConcreteMat);
-    const cx = 65.5 + Math.sin(ang) * 7.2;
-    const cz = -29.2 + Math.cos(ang) * 6.5;
-    rib.position.set(cx, 1.1, cz);
-    rib.rotation.y = ang;
-    rib.rotation.x = 0.08;
-    campus.add(rib);
+
+  // East Amphitheater Lobby Head-House (x: [77.5, 88.5], z: [-42.0, -35.0], h = 5.2) matching colliders
+  addBox(11.0, 0.08, 7.0, 83.0, 0.04, -38.5, courtyardTileMat, false, true);
+  addBox(11.4, 0.36, 7.4, 83.0, 5.15, -38.5, roofConcreteMat, !isSoftwareGl, true);
+  addBox(11.55, 0.14, 7.55, 83.0, 5.36, -38.5, darkMetalMat, false, true);
+  addBox(11.0, 5.2, 0.45, 83.0, 2.6, -42.0, creamMat, !isSoftwareGl, true);
+  addBox(4.0, 5.2, 0.45, 79.5, 2.6, -35.0, creamMat, !isSoftwareGl, true);
+  addBox(3.5, 5.2, 0.45, 86.75, 2.6, -35.0, creamMat, !isSoftwareGl, true);
+  addBox(3.5, 1.8, 0.45, 83.25, 4.3, -35.0, creamMat);
+  addBox(0.45, 5.2, 7.0, 88.2, 2.6, -38.5, creamMat, !isSoftwareGl, true);
+  // Lobby Upper Glass Strip & South Cantilever Canopy
+  addBox(8.6, 1.35, 0.14, 83.0, 3.2, -42.26, windowGlassMat);
+
+  // Monumental 4-Wedge Radial Fan Auditorium Halls (exact signature shape from right side of satellite!)
+  const wedgeFans: Array<{ ang: number; len: number; width: number }> = [
+    { ang: -0.44, len: 12.6, width: 1.9 },
+    { ang: -0.17, len: 13.4, width: 2.0 },
+    { ang: 0.1, len: 13.4, width: 2.0 },
+    { ang: 0.37, len: 12.6, width: 1.9 },
+  ];
+  for (const w of wedgeFans) {
+    const wg = new THREE.Group();
+    wg.position.set(82.4, 0, -34.2);
+    wg.rotation.y = -w.ang;
+    const shell = new THREE.Mesh(new THREE.BoxGeometry(w.width, 4.1, w.len), creamMat);
+    shell.position.set(0, 2.05, w.len * 0.5);
+    shell.rotation.x = 0.09;
+    shell.castShadow = !isSoftwareGl;
+    shell.receiveShadow = true;
+    const roofCap = new THREE.Mesh(new THREE.BoxGeometry(w.width + 0.25, 0.22, w.len + 0.2), roofConcreteMat);
+    roofCap.position.set(0, 4.12, w.len * 0.5);
+    roofCap.rotation.x = 0.09;
+    const ribDark = new THREE.Mesh(new THREE.BoxGeometry(w.width + 0.32, 0.12, w.len + 0.25), darkMetalMat);
+    ribDark.position.set(0, 4.24, w.len * 0.5);
+    ribDark.rotation.x = 0.09;
+    wg.add(shell, roofCap, ribDark);
+    campus.add(wg);
   }
-  addBox(14.0, 0.45, 4.2, 65.5, 0.22, -28.0, courtyardTileMat, false, true);
+
+  // Southeast Long Rectangular Concrete Gallery / Shelter Bar (satellite bottom-right)
+  addBox(14.5, 2.9, 2.6, 78.2, 1.45, -15.2, creamMat, !isSoftwareGl, true);
+  addBox(14.8, 0.22, 2.9, 78.2, 2.96, -15.2, roofConcreteMat, false, true);
 
   const applyCampusFallout = (active: boolean) => {
     for (const entry of campusMaterials) {
@@ -3437,27 +3849,30 @@ export function buildForestWorld(
   scene.add(terrainMesh);
   worldCollidableMeshes.push(terrainMesh);
 
-  // Shared Structure Materials
+  // Shared Structure Materials (Synty POLYGON flatShading faceted architecture)
   const woodMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     map: woodMap,
     normalMap: isSoftwareGl ? null : woodNormal,
     roughness: 0.82,
     metalness: 0.05,
+    flatShading: true,
   });
-  const roofMat = new THREE.MeshStandardMaterial({ color: 0x332821, roughness: 0.88, metalness: 0.08 });
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0x332821, roughness: 0.88, metalness: 0.08, flatShading: true });
   const stoneMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     map: stoneMap,
     normalMap: isSoftwareGl ? null : stoneNormal,
     roughness: 0.86,
     metalness: 0.08,
+    flatShading: true,
   });
   const bunkerMat = new THREE.MeshStandardMaterial({
     color: 0x525a61,
     normalMap: isSoftwareGl ? null : stoneNormal,
-    roughness: 0.8,
-    metalness: 0.14,
+    roughness: 0.78,
+    metalness: 0.16,
+    flatShading: true,
   });
   const windowGlowMat = new THREE.MeshStandardMaterial({
     color: 0xfde68a,
@@ -3510,6 +3925,15 @@ export function buildForestWorld(
       const lintel = new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.1, 0.45), mat);
       lintel.position.set(0, h - 0.55, hd - 0.22);
 
+      // Corner concrete structural buttress columns (Synty POLYGON military architecture detail)
+      for (const cx of [-hw + 0.16, hw - 0.16]) {
+        for (const cz of [-hd + 0.16, hd - 0.16]) {
+          const col = new THREE.Mesh(new THREE.BoxGeometry(0.62, h + 0.12, 0.62), stoneMat);
+          col.position.set(cx, h * 0.5, cz);
+          sg.add(col);
+        }
+      }
+
       if (s.kind === 'house') {
         const roof = new THREE.Mesh(new THREE.ConeGeometry(s.width * 0.8, 2.45, 4), roofMat);
         roof.rotation.y = Math.PI / 4;
@@ -3528,6 +3952,12 @@ export function buildForestWorld(
       } else {
         const roof = new THREE.Mesh(new THREE.BoxGeometry(s.width + 0.6, 0.55, s.depth + 0.6), bunkerMat);
         roof.position.y = h + 0.26;
+        // Battlement parapet blocks along bunker roof edge
+        for (const bx of [-hw * 0.72, 0, hw * 0.72]) {
+          const battlement = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.48, 0.38), stoneMat);
+          battlement.position.set(bx, h + 0.72, hd - 0.1);
+          sg.add(battlement);
+        }
         const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.04, 2.6, 6), bunkerMat);
         antenna.position.set(hw * 0.6, h + 1.5, -hd * 0.6);
         sg.add(roof, antenna);
@@ -3535,7 +3965,7 @@ export function buildForestWorld(
 
       sg.add(floor, backWall, leftWall, rightWall, frontL, frontR, lintel);
     } else if (s.kind === 'cave') {
-      const arch = new THREE.Mesh(new THREE.TorusGeometry(4.4, 2.15, 10, 16, Math.PI), stoneMat);
+      const arch = new THREE.Mesh(new THREE.TorusGeometry(4.4, 2.15, 7, 12, Math.PI), stoneMat);
       arch.position.set(0, 0.6, 2.2);
       const backRock = new THREE.Mesh(new THREE.DodecahedronGeometry(4.9, 1), stoneMat);
       backRock.scale.set(1.2, 0.85, 1.1);
@@ -3547,7 +3977,7 @@ export function buildForestWorld(
       const roof = new THREE.Mesh(new THREE.DodecahedronGeometry(4.6, 1), stoneMat);
       roof.scale.set(1.3, 0.45, 1.3);
       roof.position.set(0, 4.4, -0.5);
-      const lantern = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 10), lanternMat);
+      const lantern = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 8), lanternMat);
       lantern.position.set(0, 2.8, -0.8);
       sg.add(arch, backRock, sideL, sideR, roof, lantern);
     } else if (s.id === 'ruin_north') {
@@ -3579,32 +4009,43 @@ export function buildForestWorld(
       sg.add(beam);
     }
 
+    sg.updateMatrixWorld(true);
     scene.add(sg);
     structureGroups.push({ group: sg, baseY });
     worldCollidableMeshes.push(sg);
   }
 
-  // Dense Multi-Tier Pine Forest
+  // Dense Synty POLYGON Faceted 4-Tier Pine Forest
   const treeCount = 440;
-  const trunkGeo = new THREE.CylinderGeometry(0.21, 0.4, 3.6, 8);
-  trunkGeo.translate(0, 1.8, 0);
+  const trunkBase = transformedGeo(new THREE.CylinderGeometry(0.2, 0.42, 3.6, 7), 0, 1.8, 0);
+  const trunkRoot = transformedGeo(new THREE.ConeGeometry(0.56, 1.15, 6), 0, 0.55, 0);
+  const trunkGeo = mergeClean([trunkBase, trunkRoot]);
   const trunkMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     map: barkTex,
     roughness: 0.92,
     metalness: 0.02,
+    flatShading: true,
   });
   const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
 
-  const crownLowGeo = new THREE.ConeGeometry(2.35, 3.9, 9);
-  crownLowGeo.translate(0, 4.2, 0);
-  const crownMidGeo = new THREE.ConeGeometry(1.8, 3.5, 9);
-  crownMidGeo.translate(0, 6.0, 0);
-  const crownTopGeo = new THREE.ConeGeometry(1.18, 2.9, 9);
-  crownTopGeo.translate(0, 7.8, 0);
-  const foliageMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.84, metalness: 0.02 });
+  const crownLowGeo = new THREE.ConeGeometry(2.4, 3.7, 7);
+  crownLowGeo.translate(0, 4.0, 0);
+  const crownMidGeo = new THREE.ConeGeometry(1.88, 3.4, 7);
+  crownMidGeo.translate(0, 5.7, 0);
+  const crownUpperGeo = new THREE.ConeGeometry(1.38, 2.9, 7);
+  crownUpperGeo.translate(0, 7.2, 0);
+  const crownTopGeo = new THREE.ConeGeometry(0.86, 2.3, 6);
+  crownTopGeo.translate(0, 8.6, 0);
+  const foliageMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.82,
+    metalness: 0.02,
+    flatShading: true,
+  });
   const crownsLow = new THREE.InstancedMesh(crownLowGeo, foliageMat, treeCount);
   const crownsMid = new THREE.InstancedMesh(crownMidGeo, foliageMat, treeCount);
+  const crownsUpper = new THREE.InstancedMesh(crownUpperGeo, foliageMat, treeCount);
   const crownsTop = new THREE.InstancedMesh(crownTopGeo, foliageMat, treeCount);
 
   const shrubCount = 280;
@@ -3662,13 +4103,15 @@ export function buildForestWorld(
     trunks.setMatrixAt(placed, dummy.matrix);
     crownsLow.setMatrixAt(placed, dummy.matrix);
     crownsMid.setMatrixAt(placed, dummy.matrix);
+    crownsUpper.setMatrixAt(placed, dummy.matrix);
     crownsTop.setMatrixAt(placed, dummy.matrix);
 
     const gVal = 0.095 + ((attempt * 17) % 55) / 1000;
     tint.setRGB(0.028, gVal, 0.026);
     crownsLow.setColorAt(placed, tint);
-    crownsMid.setColorAt(placed, tint.clone().multiplyScalar(1.14));
-    crownsTop.setColorAt(placed, tint.clone().multiplyScalar(1.26));
+    crownsMid.setColorAt(placed, tint.clone().multiplyScalar(1.12));
+    crownsUpper.setColorAt(placed, tint.clone().multiplyScalar(1.22));
+    crownsTop.setColorAt(placed, tint.clone().multiplyScalar(1.32));
 
     if (placed < shrubCount) {
       const sx = tx + Math.cos(attempt) * 1.9;
@@ -3684,22 +4127,22 @@ export function buildForestWorld(
   trunks.count = placed;
   crownsLow.count = placed;
   crownsMid.count = placed;
+  crownsUpper.count = placed;
   crownsTop.count = placed;
   shrubs.count = Math.min(placed, shrubCount);
-  trunks.computeBoundingSphere();
-  crownsLow.computeBoundingSphere();
-  crownsMid.computeBoundingSphere();
-  crownsTop.computeBoundingSphere();
-  shrubs.computeBoundingSphere();
-  scene.add(trunks, crownsLow, crownsMid, crownsTop, shrubs);
+  for (const im of [trunks, crownsLow, crownsMid, crownsUpper, crownsTop, shrubs]) {
+    im.computeBoundingSphere();
+    im.matrixAutoUpdate = false;
+  }
+  scene.add(trunks, crownsLow, crownsMid, crownsUpper, crownsTop, shrubs);
   worldCollidableMeshes.push(trunks);
 
-  // Deterministic Tactical Cover Boulders & Fallen Logs
+  // Deterministic Synty POLYGON Faceted Boulders & Fallen Logs
   const coverSpecs = getEnvironmentCoverSpecs();
   const boulderSpecs = coverSpecs.filter((c) => c.kind === 'boulder');
   const logSpecs = coverSpecs.filter((c) => c.kind === 'log');
 
-  const rockGeo = new THREE.DodecahedronGeometry(1.18, 1);
+  const rockGeo = new THREE.DodecahedronGeometry(1.18, 0);
   const rocks = new THREE.InstancedMesh(rockGeo, stoneMat, Math.max(1, boulderSpecs.length));
   boulderSpecs.forEach((b, idx) => {
     const ry = groundHeightAt(b.x, b.z);
@@ -3711,10 +4154,11 @@ export function buildForestWorld(
   });
   rocks.count = boulderSpecs.length;
   rocks.computeBoundingSphere();
+  rocks.matrixAutoUpdate = false;
   scene.add(rocks);
   worldCollidableMeshes.push(rocks);
 
-  const logGeo = new THREE.CylinderGeometry(0.42, 0.52, 4.4, 8);
+  const logGeo = new THREE.CylinderGeometry(0.42, 0.52, 4.4, 7);
   logGeo.rotateZ(Math.PI / 2);
   const fallenLogs = new THREE.InstancedMesh(logGeo, trunkMat, Math.max(1, logSpecs.length));
   logSpecs.forEach((l, idx) => {
@@ -3727,8 +4171,163 @@ export function buildForestWorld(
   });
   fallenLogs.count = logSpecs.length;
   fallenLogs.computeBoundingSphere();
+  fallenLogs.matrixAutoUpdate = false;
   scene.add(fallenLogs);
   worldCollidableMeshes.push(fallenLogs);
+
+  // Synty POLYGON Military Outpost Props (Corrugated Containers, Concrete Jersey Barriers, Sandbag Walls, Ammo Crates)
+  const containerTex = createCorrugatedContainerTexture('#3e523e', maxAnisotropy);
+  const containerMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: containerTex,
+    roughness: 0.72,
+    metalness: 0.35,
+    flatShading: true,
+  });
+  const barrierMat = new THREE.MeshStandardMaterial({
+    color: 0x9ca3af,
+    roughness: 0.88,
+    metalness: 0.06,
+    flatShading: true,
+  });
+  const crateMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: createMilitaryCrateTexture(maxAnisotropy),
+    roughness: 0.76,
+    metalness: 0.16,
+    flatShading: true,
+  });
+  const sandbagMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: createSandbagTexture(maxAnisotropy),
+    roughness: 0.92,
+    metalness: 0.02,
+    flatShading: true,
+  });
+
+  const canPlaceProp = (px: number, pz: number, clearance = 2.6): boolean => {
+    if (isInsideUniversityClearZone(px, pz, clearance)) return false;
+    for (const sp of SPAWN_POINTS) {
+      if (Math.hypot(px - sp.x, pz - sp.z) < 6.5) return false;
+    }
+    for (const b of BLACKBOX_CHALLENGES) {
+      if (Math.hypot(px - b.x, pz - b.z) < 3.4) return false;
+    }
+    for (const s of STRUCTURES) {
+      if (s.kind === 'university' || s.kind === 'whitebox') continue;
+      if (Math.hypot(px - s.x, pz - s.z) < Math.max(s.width, s.depth) * 0.65) return false;
+    }
+    return true;
+  };
+
+  // Corrugated Shipping Containers placed safely beside bunkers & perimeter outposts
+  const containerPlacements: Array<[number, number, number]> = [
+    [-64, 58, 0.2],
+    [66, 62, -0.35],
+    [-62, -46, 0.9],
+    [10, 68, 0.0],
+    [-28, 72, 1.57],
+    [88, 22, -0.4],
+  ].filter(([px, pz]) => canPlaceProp(px, pz, 4.0)) as Array<[number, number, number]>;
+  const containerGeo = new THREE.BoxGeometry(2.5, 2.6, 6.0);
+  const containers = new THREE.InstancedMesh(
+    containerGeo,
+    containerMat,
+    Math.max(1, containerPlacements.length)
+  );
+  containerPlacements.forEach(([cx, cz, ry], idx) => {
+    dummy.position.set(cx, groundHeightAt(cx, cz) + 1.3, cz);
+    dummy.rotation.set(0, ry, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    containers.setMatrixAt(idx, dummy.matrix);
+    if (idx % 2 === 1) tint.setHex(0xcbd5e1);
+    else tint.setHex(0xffffff);
+    containers.setColorAt(idx, tint);
+  });
+  containers.count = containerPlacements.length;
+  containers.castShadow = !isSoftwareGl;
+  containers.receiveShadow = true;
+  containers.computeBoundingSphere();
+  containers.matrixAutoUpdate = false;
+  scene.add(containers);
+  worldCollidableMeshes.push(containers);
+
+  // Jersey Barriers & Stacked Sandbag Emplacements
+  const barrierShape = new THREE.Shape();
+  barrierShape.moveTo(-0.32, 0);
+  barrierShape.lineTo(0.32, 0);
+  barrierShape.lineTo(0.18, 0.45);
+  barrierShape.lineTo(0.11, 1.05);
+  barrierShape.lineTo(-0.11, 1.05);
+  barrierShape.lineTo(-0.18, 0.45);
+  barrierShape.closePath();
+  const barrierGeo = new THREE.ExtrudeGeometry(barrierShape, { depth: 2.8, bevelEnabled: false });
+  barrierGeo.translate(0, 0, -1.4);
+
+  const barrierSeeds: Array<[number, number, number]> = [
+    [-44, 48, 0.4],
+    [-40, 50, 0.4],
+    [42, 48, -0.5],
+    [46, 50, -0.5],
+    [-42, -32, 1.1],
+    [8, -52, 0.1],
+    [-12, 52, 1.5],
+    [2, 56, 1.5],
+  ].filter(([px, pz]) => canPlaceProp(px, pz, 2.5)) as Array<[number, number, number]>;
+  const barriers = new THREE.InstancedMesh(barrierGeo, barrierMat, Math.max(1, barrierSeeds.length));
+  barrierSeeds.forEach(([bx, bz, ry], idx) => {
+    dummy.position.set(bx, groundHeightAt(bx, bz), bz);
+    dummy.rotation.set(0, ry, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    barriers.setMatrixAt(idx, dummy.matrix);
+  });
+  barriers.count = barrierSeeds.length;
+  barriers.castShadow = !isSoftwareGl;
+  barriers.receiveShadow = true;
+  barriers.computeBoundingSphere();
+  barriers.matrixAutoUpdate = false;
+  scene.add(barriers);
+  worldCollidableMeshes.push(barriers);
+
+  // Military Supply Crates & Sandbag Clusters
+  const crateGeo = new THREE.BoxGeometry(1.1, 0.85, 1.1);
+  const sandbagGeo = new THREE.BoxGeometry(2.2, 0.72, 0.78);
+  const outpostSeeds: Array<[number, number, number]> = [
+    [-60, 52, 0.3],
+    [60, 56, -0.2],
+    [-56, -42, 0.7],
+    [14, 62, 0.1],
+    [-22, 66, 1.2],
+    [82, 18, -0.3],
+    [-36, 44, 0.4],
+    [36, 44, -0.5],
+  ].filter(([px, pz]) => canPlaceProp(px, pz, 2.2)) as Array<[number, number, number]>;
+  const ammoCrates = new THREE.InstancedMesh(crateGeo, crateMat, Math.max(1, outpostSeeds.length));
+  const sandbagWalls = new THREE.InstancedMesh(sandbagGeo, sandbagMat, Math.max(1, outpostSeeds.length));
+  outpostSeeds.forEach(([ox, oz, ry], idx) => {
+    dummy.position.set(ox, groundHeightAt(ox, oz) + 0.425, oz);
+    dummy.rotation.set(0, ry, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    ammoCrates.setMatrixAt(idx, dummy.matrix);
+
+    const sx = ox + Math.cos(ry) * 1.9;
+    const sz = oz - Math.sin(ry) * 1.9;
+    dummy.position.set(sx, groundHeightAt(sx, sz) + 0.36, sz);
+    dummy.rotation.set(0, ry + 0.15, 0);
+    dummy.updateMatrix();
+    sandbagWalls.setMatrixAt(idx, dummy.matrix);
+  });
+  ammoCrates.count = outpostSeeds.length;
+  ammoCrates.computeBoundingSphere();
+  ammoCrates.matrixAutoUpdate = false;
+  sandbagWalls.count = outpostSeeds.length;
+  sandbagWalls.computeBoundingSphere();
+  sandbagWalls.matrixAutoUpdate = false;
+  scene.add(ammoCrates, sandbagWalls);
+  worldCollidableMeshes.push(ammoCrates, sandbagWalls);
 
   // Pre-allocated Burned Graveyard Tree Limbs (hidden until WWIII nuclear blast)
   const graveyardBranchCount = 150;
@@ -3739,6 +4338,7 @@ export function buildForestWorld(
     color: 0x1e1612,
     roughness: 0.96,
     metalness: 0.02,
+    flatShading: true,
   });
   const graveyardBranches = new THREE.InstancedMesh(
     graveyardBranchGeo,
@@ -3758,6 +4358,7 @@ export function buildForestWorld(
   }
   graveyardBranches.count = gbIdx;
   graveyardBranches.computeBoundingSphere();
+  graveyardBranches.matrixAutoUpdate = false;
   scene.add(graveyardBranches);
 
   // Pre-allocated Crushed Building Rubble Slabs (University, EEDIS Lab, Houses, Bunkers, Ruins)
@@ -3767,6 +4368,7 @@ export function buildForestWorld(
     color: 0x524c46,
     roughness: 0.94,
     metalness: 0.06,
+    flatShading: true,
   });
   const rubbleGroup = new THREE.InstancedMesh(rubbleGeo, rubbleMat, rubbleCount);
   rubbleGroup.visible = false;
@@ -3789,6 +4391,7 @@ export function buildForestWorld(
   }
   rubbleGroup.count = rIdx;
   rubbleGroup.computeBoundingSphere();
+  rubbleGroup.matrixAutoUpdate = false;
   scene.add(rubbleGroup);
 
   // Pre-allocated WWIII Crows & Ravens Flock + Reusable Mushroom Cloud Rig
@@ -3817,12 +4420,16 @@ export function buildForestWorld(
     skyMat.needsUpdate = true;
     terrainMat.color.setHex(active ? 0x5c5045 : 0xffffff);
 
-    // 2. Dusty Ghost-Town University Buildings, Roads, Curbs, Signs, Windows & Courtyard + Houses/Rocks
+    // 2. Dusty Ghost-Town University Buildings, Outpost Containers/Crates/Barriers & Houses/Rocks
     applyCampusFallout(active);
     woodMat.color.setHex(active ? 0x504942 : 0xffffff);
     roofMat.color.setHex(active ? 0x3a3632 : 0x332821);
     stoneMat.color.setHex(active ? 0x524e49 : 0xffffff);
     bunkerMat.color.setHex(active ? 0x45413d : 0x525a61);
+    containerMat.color.setHex(active ? 0x4e4943 : 0xffffff);
+    barrierMat.color.setHex(active ? 0x55504a : 0x9ca3af);
+    crateMat.color.setHex(active ? 0x524c45 : 0xffffff);
+    sandbagMat.color.setHex(active ? 0x5a544d : 0xffffff);
     windowGlowMat.color.setHex(active ? 0x3a3733 : 0xfde68a);
     windowGlowMat.emissive.setHex(active ? 0x000000 : 0xf59e0b);
     windowGlowMat.emissiveIntensity = active ? 0 : 0.75;
@@ -3833,6 +4440,7 @@ export function buildForestWorld(
     // 3. Burned Graveyard Trees replace living forest canopy & shrubs
     crownsLow.visible = !active;
     crownsMid.visible = !active;
+    crownsUpper.visible = !active;
     crownsTop.visible = !active;
     shrubs.visible = !active;
     trunks.count = active ? Math.min(placed, 130) : placed;

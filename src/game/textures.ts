@@ -91,31 +91,36 @@ export function createSkyDomeTexture(): THREE.CanvasTexture {
   ctx.fillStyle = sunGrad;
   ctx.fillRect(0, 0, 1024, 512);
 
-  // Soft sunlit cumulus / cirrus cloud wisps
+  // Soft sunlit cumulus / cirrus cloud wisps (toroidally wrapped at x=0/1024 for zero sky seam)
   for (let i = 0; i < 40; i++) {
-    const cx = hash2d(i, 3) * 1024;
+    const cxBase = hash2d(i, 3) * 1024;
     const cy = 78 + hash2d(i, 9) * 135;
     const rw = 85 + hash2d(i, 14) * 165;
     const rh = 12 + hash2d(i, 21) * 20;
-    const cg = ctx.createRadialGradient(cx, cy, 4, cx, cy, rw);
-    cg.addColorStop(0, 'rgba(255, 255, 255, 0.24)');
-    cg.addColorStop(0.55, 'rgba(242, 248, 255, 0.1)');
-    cg.addColorStop(1, 'rgba(242, 248, 255, 0)');
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.scale(1, rh / rw);
-    ctx.translate(-cx, -cy);
-    ctx.fillStyle = cg;
-    ctx.fillRect(cx - rw, cy - rw, rw * 2, rw * 2);
-    ctx.restore();
+    for (const shift of [0, -1024, 1024]) {
+      const cx = cxBase + shift;
+      if (cx + rw < 0 || cx - rw > 1024) continue;
+      const cg = ctx.createRadialGradient(cx, cy, 4, cx, cy, rw);
+      cg.addColorStop(0, 'rgba(255, 255, 255, 0.24)');
+      cg.addColorStop(0.55, 'rgba(242, 248, 255, 0.1)');
+      cg.addColorStop(1, 'rgba(242, 248, 255, 0)');
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(1, rh / rw);
+      ctx.translate(-cx, -cy);
+      ctx.fillStyle = cg;
+      ctx.fillRect(cx - rw, cy - rw, rw * 2, rw * 2);
+      ctx.restore();
+    }
   }
 
-  // Distant atmospheric blue-green Atlas ridge silhouette along horizon
+  // Distant atmospheric blue-green Atlas ridge silhouette along horizon (periodic at u=0/1)
   ctx.fillStyle = '#7d9db8';
   ctx.beginPath();
   ctx.moveTo(0, 268);
   for (let x = 0; x <= 1024; x += 16) {
-    const ridge = Math.sin(x * 0.018) * 6 + Math.cos(x * 0.043) * 4;
+    const theta = (x / 1024) * Math.PI * 2;
+    const ridge = Math.sin(theta * 3) * 6 + Math.cos(theta * 7) * 4 + Math.sin(theta * 11) * 2.2;
     ctx.lineTo(x, 254 - Math.abs(ridge));
   }
   ctx.lineTo(1024, 300);
@@ -125,6 +130,8 @@ export function createSkyDomeTexture(): THREE.CanvasTexture {
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
   return tex;
 }
 
@@ -150,31 +157,36 @@ export function createApocalypticSkyDomeTexture(): THREE.CanvasTexture {
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, 1024, 512);
 
-  // Dark soot & ash cloud bands drifting across the red sky
+  // Dark soot & ash cloud bands drifting across the red sky (toroidally wrapped)
   for (let i = 0; i < 55; i++) {
-    const cx = hash2d(i, 71) * 1024;
+    const cxBase = hash2d(i, 71) * 1024;
     const cy = 60 + hash2d(i, 89) * 160;
     const rw = 80 + hash2d(i, 43) * 170;
     const rh = 14 + hash2d(i, 57) * 24;
-    const cg = ctx.createRadialGradient(cx, cy, 4, cx, cy, rw);
-    cg.addColorStop(0, i % 3 === 0 ? 'rgba(42, 10, 6, 0.38)' : 'rgba(235, 88, 28, 0.2)');
-    cg.addColorStop(0.6, 'rgba(105, 24, 10, 0.14)');
-    cg.addColorStop(1, 'rgba(80, 20, 8, 0)');
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.scale(1, rh / rw);
-    ctx.translate(-cx, -cy);
-    ctx.fillStyle = cg;
-    ctx.fillRect(cx - rw, cy - rw, rw * 2, rw * 2);
-    ctx.restore();
+    for (const shift of [0, -1024, 1024]) {
+      const cx = cxBase + shift;
+      if (cx + rw < 0 || cx - rw > 1024) continue;
+      const cg = ctx.createRadialGradient(cx, cy, 4, cx, cy, rw);
+      cg.addColorStop(0, i % 3 === 0 ? 'rgba(42, 10, 6, 0.38)' : 'rgba(235, 88, 28, 0.2)');
+      cg.addColorStop(0.6, 'rgba(105, 24, 10, 0.14)');
+      cg.addColorStop(1, 'rgba(80, 20, 8, 0)');
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(1, rh / rw);
+      ctx.translate(-cx, -cy);
+      ctx.fillStyle = cg;
+      ctx.fillRect(cx - rw, cy - rw, rw * 2, rw * 2);
+      ctx.restore();
+    }
   }
 
-  // Smoky burnt-crimson distant horizon ridge silhouette (blends into orange fog cleanly)
+  // Smoky burnt-crimson distant horizon ridge silhouette (periodic at u=0/1)
   ctx.fillStyle = '#7c280e';
   ctx.beginPath();
   ctx.moveTo(0, 272);
   for (let x = 0; x <= 1024; x += 16) {
-    const ridge = Math.sin(x * 0.018) * 5 + Math.cos(x * 0.043) * 3;
+    const theta = (x / 1024) * Math.PI * 2;
+    const ridge = Math.sin(theta * 3) * 5 + Math.cos(theta * 7) * 3 + Math.sin(theta * 11) * 1.8;
     ctx.lineTo(x, 257 - Math.abs(ridge));
   }
   ctx.lineTo(1024, 300);
@@ -184,6 +196,8 @@ export function createApocalypticSkyDomeTexture(): THREE.CanvasTexture {
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
   return tex;
 }
 
@@ -366,27 +380,178 @@ export function createCamoTexture(country: CountryCode): THREE.CanvasTexture {
   const cached = camoCache.get(country);
   if (cached) return cached;
 
-  const [canvas, ctx] = createCanvas(128, 128);
+  const size = 256;
+  const [canvas, ctx] = createCanvas(size, size);
   const palettes: Record<CountryCode, [string, string, string, string]> = {
-    usa: ['#4b5542', '#3a4233', '#7a6f51', '#272c22'],
-    russia: ['#354937', '#222f24', '#506449', '#19211b'],
-    china: ['#3d4c3e', '#2c392e', '#65735c', '#1e2720'],
-    algeria: ['#685c42', '#4c4530', '#8c7853', '#2f3224'],
-    uk: ['#5b5543', '#423f31', '#857c5e', '#2d2b22'],
+    usa: ['#55604a', '#3d4535', '#877b5a', '#262b21'],
+    russia: ['#3a4f3c', '#243226', '#566c4e', '#1a231c'],
+    china: ['#415243', '#2d3b2f', '#6b7b61', '#1e2820'],
+    algeria: ['#706347', '#504833', '#968159', '#313525'],
+    uk: ['#615b48', '#464334', '#8e8464', '#2d2b22'],
   };
   const pal = palettes[country];
   ctx.fillStyle = pal[0];
-  ctx.fillRect(0, 0, 128, 128);
-  for (let i = 0; i < 160; i++) {
+  ctx.fillRect(0, 0, size, size);
+
+  // Crisp Synty-style angular polygonal camo facets (seamless wrap + multi-scale)
+  for (let i = 0; i < 95; i++) {
     ctx.fillStyle = pal[(i % 3) + 1];
-    const rx = hash2d(i, 31) * 128;
-    const ry = hash2d(i, 67) * 128;
-    ctx.fillRect(rx, ry, 6 + (i % 14), 5 + (i % 10));
+    const cx = hash2d(i, 31) * size;
+    const cy = hash2d(i, 67) * size;
+    const r1 = 12 + hash2d(i, 11) * 26;
+    const r2 = 10 + hash2d(i, 17) * 22;
+    const ang = hash2d(i, 43) * Math.PI * 2;
+    for (const ox of [0, -size, size]) {
+      for (const oy of [0, -size, size]) {
+        const px = cx + ox;
+        const py = cy + oy;
+        if (px < -40 || px > size + 40 || py < -40 || py > size + 40) continue;
+        ctx.beginPath();
+        ctx.moveTo(px + Math.cos(ang) * r1, py + Math.sin(ang) * r2);
+        ctx.lineTo(px + Math.cos(ang + 1.3) * r2, py + Math.sin(ang + 1.3) * r1);
+        ctx.lineTo(px + Math.cos(ang + 2.6) * r1 * 0.9, py + Math.sin(ang + 2.6) * r2 * 0.9);
+        ctx.lineTo(px + Math.cos(ang + 4.1) * r2 * 0.85, py + Math.sin(ang + 4.1) * r1 * 0.85);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
   }
+
+  // Subtle tactical ripstop micro-weave & seam lines
+  ctx.strokeStyle = 'rgba(15, 18, 15, 0.14)';
+  ctx.lineWidth = 1;
+  for (let g = 0; g < size; g += 16) {
+    ctx.beginPath();
+    ctx.moveTo(g, 0);
+    ctx.lineTo(g, size);
+    ctx.moveTo(0, g);
+    ctx.lineTo(size, g);
+    ctx.stroke();
+  }
+
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   camoCache.set(country, tex);
+  return tex;
+}
+
+let glowHaloTexCache: THREE.CanvasTexture | null = null;
+export function createGlowHaloTexture(): THREE.CanvasTexture {
+  if (glowHaloTexCache) return glowHaloTexCache;
+  const [canvas, ctx] = createCanvas(128, 128);
+  const grad = ctx.createRadialGradient(64, 64, 2, 64, 64, 62);
+  grad.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+  grad.addColorStop(0.24, 'rgba(255, 240, 200, 0.72)');
+  grad.addColorStop(0.58, 'rgba(255, 210, 140, 0.18)');
+  grad.addColorStop(1.0, 'rgba(255, 180, 90, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  glowHaloTexCache = tex;
+  return tex;
+}
+
+const corrugatedCache = new Map<string, THREE.CanvasTexture>();
+export function createCorrugatedContainerTexture(
+  baseHex = '#3c4e3d',
+  maxAnisotropy = 4
+): THREE.CanvasTexture {
+  const key = `${baseHex}_${maxAnisotropy}`;
+  const existing = corrugatedCache.get(key);
+  if (existing) return existing;
+
+  const size = 256;
+  const [canvas, ctx] = createCanvas(size, size);
+  ctx.fillStyle = baseHex;
+  ctx.fillRect(0, 0, size, size);
+
+  // Bold vertical corrugated ribs + recessed shadows (Synty POLYGON shipping container aesthetic)
+  for (let x = 0; x < size; x += 16) {
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.11)';
+    ctx.fillRect(x, 0, 6, size);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
+    ctx.fillRect(x + 6, 0, 5, size);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.08)';
+    ctx.fillRect(x + 11, 0, 5, size);
+  }
+  // Top & bottom welded structural frame rails + subtle weathering
+  ctx.fillStyle = 'rgba(15, 20, 24, 0.38)';
+  ctx.fillRect(0, 0, size, 16);
+  ctx.fillRect(0, size - 16, size, 16);
+  ctx.fillStyle = 'rgba(245, 158, 11, 0.75)';
+  ctx.fillRect(18, 28, 42, 10);
+  ctx.fillStyle = 'rgba(226, 232, 240, 0.55)';
+  ctx.fillRect(18, 44, 28, 5);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = maxAnisotropy;
+  corrugatedCache.set(key, tex);
+  return tex;
+}
+
+let militaryCrateTexCache: THREE.CanvasTexture | null = null;
+export function createMilitaryCrateTexture(maxAnisotropy = 4): THREE.CanvasTexture {
+  if (militaryCrateTexCache) return militaryCrateTexCache;
+  const size = 256;
+  const [canvas, ctx] = createCanvas(size, size);
+  ctx.fillStyle = '#4c593c';
+  ctx.fillRect(0, 0, size, size);
+  // Perimeter reinforcement frame & X-bracing slats
+  ctx.strokeStyle = '#2d3623';
+  ctx.lineWidth = 22;
+  ctx.strokeRect(11, 11, size - 22, size - 22);
+  ctx.fillStyle = '#3b462e';
+  ctx.fillRect(22, 64, size - 44, 14);
+  ctx.fillRect(22, size - 78, size - 44, 14);
+  // Hardware corner brackets & stencil hazard band
+  ctx.fillStyle = '#1f2428';
+  for (const [bx, by] of [
+    [6, 6],
+    [size - 28, 6],
+    [6, size - 28],
+    [size - 28, size - 28],
+  ]) {
+    ctx.fillRect(bx, by, 22, 22);
+  }
+  ctx.fillStyle = '#eab308';
+  ctx.fillRect(58, 110, 140, 32);
+  ctx.fillStyle = '#1e293b';
+  ctx.font = 'bold 20px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('7.62 NATO', 128, 133);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  militaryCrateTexCache = tex;
+  return tex;
+}
+
+let sandbagTexCache: THREE.CanvasTexture | null = null;
+export function createSandbagTexture(maxAnisotropy = 4): THREE.CanvasTexture {
+  if (sandbagTexCache) return sandbagTexCache;
+  const size = 128;
+  const [canvas, ctx] = createCanvas(size, size);
+  ctx.fillStyle = '#9c8b68';
+  ctx.fillRect(0, 0, size, size);
+  for (let y = 0; y < size; y += 6) {
+    for (let x = 0; x < size; x += 6) {
+      ctx.fillStyle = (x + y) % 12 === 0 ? 'rgba(65, 52, 34, 0.14)' : 'rgba(224, 210, 178, 0.12)';
+      ctx.fillRect(x, y, 4, 4);
+    }
+  }
+  ctx.strokeStyle = 'rgba(54, 42, 26, 0.35)';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(4, 4, size - 8, size - 8);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = maxAnisotropy;
+  sandbagTexCache = tex;
   return tex;
 }
 
@@ -471,27 +636,6 @@ export function getCountryFlagTexture(country: CountryCode): THREE.CanvasTexture
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   flagCache.set(country, tex);
-  return tex;
-}
-
-export function createPrinceFlagTexture(): THREE.CanvasTexture {
-  const [canvas, ctx] = createCanvas(512, 256);
-  ctx.fillStyle = '#0f172a';
-  ctx.fillRect(0, 0, 512, 256);
-  ctx.strokeStyle = '#f59e0b';
-  ctx.lineWidth = 12;
-  ctx.strokeRect(10, 10, 492, 236);
-
-  ctx.fillStyle = '#f59e0b';
-  ctx.font = 'bold 46px sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('THE PRINCE', 256, 110);
-  ctx.fillStyle = '#f8fafc';
-  ctx.font = 'bold 34px sans-serif';
-  ctx.fillText('OF THE GAME', 256, 165);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
@@ -647,13 +791,16 @@ export function getWeaponSurfaceTextures(maxAnisotropy = 4) {
 
   // Brushed anisotropic anodized gunmetal with micro-scratch grain
   const [gmCanvas, gmCtx] = createCanvas(256, 256);
-  gmCtx.fillStyle = '#20262e';
+  gmCtx.fillStyle = '#252c36';
   gmCtx.fillRect(0, 0, 256, 256);
   for (let y = 0; y < 256; y++) {
-    const streak = 24 + Math.round(hash2d(y, 13) * 18);
-    gmCtx.fillStyle = `rgb(${streak}, ${streak + 4}, ${streak + 9})`;
+    const streak = 28 + Math.round(hash2d(y, 13) * 22);
+    gmCtx.fillStyle = `rgb(${streak}, ${streak + 5}, ${streak + 11})`;
     gmCtx.fillRect(0, y, 256, 1);
   }
+  gmCtx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
+  gmCtx.lineWidth = 2;
+  gmCtx.strokeRect(4, 4, 248, 248);
   const gunmetalMap = new THREE.CanvasTexture(gmCanvas);
   gunmetalMap.colorSpace = THREE.SRGBColorSpace;
   gunmetalMap.wrapS = gunmetalMap.wrapT = THREE.RepeatWrapping;
@@ -938,23 +1085,22 @@ export function createUniversityTexturePack(maxAnisotropy = 4): UniversityTextur
   whiteboardMap.colorSpace = THREE.SRGBColorSpace;
   whiteboardMap.anisotropy = maxAnisotropy;
 
-  // 12. Whitebox Laptop Glowing Terminal Screen
+  // 12. Whitebox Laptop Terminal Screen
   const [lsCanvas, lsCtx] = createCanvas(256, 160);
   lsCtx.fillStyle = '#07111e';
   lsCtx.fillRect(0, 0, 256, 160);
-  lsCtx.strokeStyle = '#38bdf8';
-  lsCtx.lineWidth = 4;
+  lsCtx.strokeStyle = '#64748b';
+  lsCtx.lineWidth = 3;
   lsCtx.strokeRect(6, 6, 244, 148);
+  lsCtx.fillStyle = '#e2e8f0';
+  lsCtx.font = 'bold 17px monospace';
+  lsCtx.fillText('WHITEBOX TERMINAL', 28, 44);
   lsCtx.fillStyle = '#38bdf8';
-  lsCtx.font = 'bold 18px monospace';
-  lsCtx.fillText('WHITEBOX TERMINAL', 28, 42);
-  lsCtx.fillStyle = '#fbbf24';
-  lsCtx.font = 'bold 14px monospace';
-  lsCtx.fillText('EEDIS LAB // UDL', 28, 70);
+  lsCtx.font = 'bold 13px monospace';
+  lsCtx.fillText('EEDIS LAB // UDL', 28, 72);
   lsCtx.fillStyle = '#34d399';
   lsCtx.font = '13px monospace';
-  lsCtx.fillText('STATUS: READY [20 CARDS]', 28, 102);
-  lsCtx.fillText('> PRESS [E] TO ACCESS', 28, 128);
+  lsCtx.fillText('> PRESS [E] TO OPEN', 28, 114);
   const laptopScreenMap = new THREE.CanvasTexture(lsCanvas);
   laptopScreenMap.colorSpace = THREE.SRGBColorSpace;
 

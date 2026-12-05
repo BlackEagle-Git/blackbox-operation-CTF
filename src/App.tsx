@@ -2547,8 +2547,6 @@ export default function App() {
           hud={hud}
           pingMs={pingMs}
           players={remotePlayersRef.current}
-          companions={companionsRef.current}
-          localPlayerId={localPlayerId}
           cardsCollected={cardsCollected}
           score={score}
           kills={kills}

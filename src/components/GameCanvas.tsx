@@ -1,10 +1,6 @@
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import {
   animateCrowFlock,
   animateMushroomCloudRig,
@@ -401,6 +397,15 @@ const _centerNdc = new THREE.Vector2(0, 0);
 const _raycaster = new THREE.Raycaster();
 const _dummy = new THREE.Object3D();
 const _colorTmp = new THREE.Color();
+const _shellSpawnPos = new THREE.Vector3();
+const _hitPoint = new THREE.Vector3();
+const _rangeTargets: THREE.Object3D[] = [];
+const SUN_SHADOW_HALF = 66;
+const SUN_SHADOW_MAP_RES = 1536;
+const SUN_SHADOW_TEXEL = (SUN_SHADOW_HALF * 2) / SUN_SHADOW_MAP_RES;
+const SUN_OFFSET_X = 55;
+const SUN_OFFSET_Y = 78;
+const SUN_OFFSET_Z = -62;
 
 interface Particle {
   active: boolean;
@@ -509,8 +514,8 @@ export function GameCanvas(props: GameCanvasProps) {
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.94;
-    renderer.setPixelRatio(isSoftwareGl ? 0.75 : Math.min(window.devicePixelRatio, 2));
+    renderer.toneMappingExposure = 0.96;
+    renderer.setPixelRatio(isSoftwareGl ? 0.75 : Math.min(window.devicePixelRatio, 1.5));
     renderer.setSize(initW, initH);
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -535,20 +540,26 @@ export function GameCanvas(props: GameCanvasProps) {
     const weaponCam = new THREE.PerspectiveCamera(62, 1, 0.08, 240);
     weaponCam.rotation.order = 'YXZ';
 
-    // Crisp Farlight-84 Style Outdoor Lighting Rig (Warm Sun Key + Sky Fill + Cool Rim)
-    const sunLight = new THREE.DirectionalLight(0xfff1d6, 1.58);
-    sunLight.position.set(55, 78, -62);
+    // Crisp POLYGON Outdoor Lighting Rig (Warm Sun Key + Sky Fill + Cool Rim, player-centered texel-snapped shadows)
+    const sunLight = new THREE.DirectionalLight(0xfff1d6, 1.62);
+    sunLight.position.set(SUN_OFFSET_X, SUN_OFFSET_Y, SUN_OFFSET_Z);
     sunLight.castShadow = !isSoftwareGl;
-    sunLight.shadow.mapSize.set(isSoftwareGl ? 512 : 2048, isSoftwareGl ? 512 : 2048);
-    sunLight.shadow.camera.left = -85;
-    sunLight.shadow.camera.right = 85;
-    sunLight.shadow.camera.top = 85;
-    sunLight.shadow.camera.bottom = -85;
+    sunLight.shadow.mapSize.set(
+      isSoftwareGl ? 512 : SUN_SHADOW_MAP_RES,
+      isSoftwareGl ? 512 : SUN_SHADOW_MAP_RES
+    );
+    sunLight.shadow.camera.left = -SUN_SHADOW_HALF;
+    sunLight.shadow.camera.right = SUN_SHADOW_HALF;
+    sunLight.shadow.camera.top = SUN_SHADOW_HALF;
+    sunLight.shadow.camera.bottom = -SUN_SHADOW_HALF;
     sunLight.shadow.camera.near = 10;
-    sunLight.shadow.camera.far = 230;
+    sunLight.shadow.camera.far = 215;
     sunLight.shadow.bias = -0.0005;
     sunLight.shadow.normalBias = 0.02;
     scene.add(sunLight);
+    scene.add(sunLight.target);
+    let lastSunSnapX = NaN;
+    let lastSunSnapZ = NaN;
 
     const hemi = new THREE.HemisphereLight(0xaad5f7, 0x2c3b24, 0.68);
     scene.add(hemi);
@@ -557,19 +568,8 @@ export function GameCanvas(props: GameCanvasProps) {
     rimLight.position.set(-70, 50, 80);
     scene.add(rimLight);
 
-    // Optional GPU Post-Processing Bloom (skipped on software WebGL)
-    let composer: EffectComposer | null = null;
-    if (!isSoftwareGl) {
-      composer = new EffectComposer(renderer);
-      composer.addPass(new RenderPass(scene, camera));
-      const bloom = new UnrealBloomPass(new THREE.Vector2(initW, initH), 0.26, 0.35, 0.9);
-      composer.addPass(bloom);
-      composer.addPass(new OutputPass());
-    }
-
     const renderScene = (renderWeaponCam = false) => {
-      if (composer) composer.render();
-      else renderer.render(scene, camera);
+      renderer.render(scene, camera);
 
       if (renderWeaponCam && lastW > 0 && lastH > 0) {
         const feedEl = document.getElementById('weapon-corner-cam-feed');
@@ -623,7 +623,7 @@ export function GameCanvas(props: GameCanvasProps) {
       mushroomRig,
       applyWorldFallout,
     } = buildForestWorld(scene, maxAniso, isSoftwareGl);
-    const { group: whiteboxGroup, flagMesh, ringMesh } = createWhiteboxSanctuaryMesh(maxAniso);
+    const whiteboxGroup = createWhiteboxSanctuaryMesh(maxAniso);
     scene.add(whiteboxGroup);
     worldCollidableMeshes.push(whiteboxGroup);
 
@@ -2422,7 +2422,7 @@ export function GameCanvas(props: GameCanvasProps) {
       if (spec.splashRadius === 0 && activeWeaponId !== 'potato') {
         _right.set(Math.cos(sim.yaw), 0, -Math.sin(sim.yaw)).normalize();
         ejectBrassShell(
-          _v1.clone().addScaledVector(_right, 0.08).addScaledVector(_forward, -0.25),
+          _shellSpawnPos.copy(_v1).addScaledVector(_right, 0.08).addScaledVector(_forward, -0.25),
           _right
         );
       }
@@ -2486,7 +2486,6 @@ export function GameCanvas(props: GameCanvasProps) {
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
-      if (composer) composer.setSize(w, h);
       skyDome.position.copy(camera.position);
       renderScene();
     };
@@ -2671,13 +2670,6 @@ export function GameCanvas(props: GameCanvasProps) {
         muzzleLight.intensity = 0;
         muzzleFlashMesh.visible = false;
       }
-
-      // Animate Whitebox Flag raising + golden cipher ring
-      const targetFlagY = matchWinnerActive ? 13.8 : 2.4;
-      flagMesh.position.y = THREE.MathUtils.damp(flagMesh.position.y, targetFlagY, 2.2, dt);
-      flagMesh.rotation.y = Math.sin(now * 0.0025) * 0.14;
-      ringMesh.rotation.y += dt * 0.9;
-      ringMesh.rotation.x = Math.sin(now * 0.0012) * 0.28;
 
       // Drain incoming multiplayer gunfire, explosions & Evil Eyes casts
       while (netEventsRef.current.length > 0) {
@@ -3325,7 +3317,7 @@ export function GameCanvas(props: GameCanvasProps) {
         let hitCompanionId: string | undefined;
         let hitMineId: string | undefined;
         let hitHead = false;
-        let hitPoint: THREE.Vector3 | null = null;
+        let hasHitPoint = false;
         let hitKind: 'player' | 'mine' | 'world' | 'none' = 'none';
 
         if (segLen > 0.0001) {
@@ -3348,13 +3340,15 @@ export function GameCanvas(props: GameCanvasProps) {
                 bestDist = pHits[0].distance;
                 hitPlayerId = obj.userData.playerId as string;
                 hitHead = isHeadMesh;
-                hitPoint = pHits[0].point.clone();
+                _hitPoint.copy(pHits[0].point);
+                hasHitPoint = true;
                 hitKind = 'player';
               } else if (obj && obj.userData.companionId) {
                 bestDist = pHits[0].distance;
                 hitCompanionId = obj.userData.companionId as string;
                 hitHead = false;
-                hitPoint = pHits[0].point.clone();
+                _hitPoint.copy(pHits[0].point);
+                hasHitPoint = true;
                 hitKind = 'player';
               }
             }
@@ -3371,7 +3365,8 @@ export function GameCanvas(props: GameCanvasProps) {
                 hitCompanionId = undefined;
                 hitHead = false;
                 hitMineId = obj.userData.mineId as string;
-                hitPoint = mHits[0].point.clone();
+                _hitPoint.copy(mHits[0].point);
+                hasHitPoint = true;
                 hitKind = 'mine';
               }
             }
@@ -3384,7 +3379,8 @@ export function GameCanvas(props: GameCanvasProps) {
             hitCompanionId = undefined;
             hitMineId = undefined;
             hitHead = false;
-            hitPoint = wHits[0].point.clone();
+            _hitPoint.copy(wHits[0].point);
+            hasHitPoint = true;
             hitKind = 'world';
           }
         }
@@ -3392,16 +3388,17 @@ export function GameCanvas(props: GameCanvasProps) {
         const gh = groundHeightAt(nextX, nextZ);
         if (hitKind === 'none' && nextY <= gh + 0.08) {
           hitKind = 'world';
-          hitPoint = new THREE.Vector3(nextX, gh + 0.08, nextZ);
+          _hitPoint.set(nextX, gh + 0.08, nextZ);
+          hasHitPoint = true;
         }
 
         if (hitKind !== 'none' || pr.life <= 0) {
           scene.remove(pr.mesh);
           activeProjectiles.splice(i, 1);
 
-          const impX = hitPoint ? hitPoint.x : nextX;
-          const impY = hitPoint ? hitPoint.y : nextY;
-          const impZ = hitPoint ? hitPoint.z : nextZ;
+          const impX = hasHitPoint ? _hitPoint.x : nextX;
+          const impY = hasHitPoint ? _hitPoint.y : nextY;
+          const impZ = hasHitPoint ? _hitPoint.z : nextZ;
 
           if (hitKind === 'mine' && hitMineId) {
             spawnParticles(impX, impY + 0.15, impZ, 12, 8, 0xf97316, 0.75, 0.9);
@@ -3602,13 +3599,13 @@ export function GameCanvas(props: GameCanvasProps) {
         sim.localSpecialReadyAt = 0;
         sim.localEvilEyeReadyAt = 0;
         sim.flyoverAngle += dt * 0.11;
-        const a = sim.flyoverAngle + Math.PI * 0.92;
-        const r = 34;
+        const a = sim.flyoverAngle + Math.PI * 0.88;
+        const r = 44;
         const cx = 48 + Math.sin(a) * r;
-        const cz = -42 + Math.cos(a) * r;
-        camera.position.set(cx, groundHeightAt(cx, cz) + 12.5, cz);
-        // Frame Boulevard Abou Bakr Essedik & iconic Département d'Informatique / EEDIS / PAIISE facades
-        camera.lookAt(46, groundHeightAt(46, -40) + 2.6, -40);
+        const cz = -35 + Math.cos(a) * r;
+        camera.position.set(cx, groundHeightAt(cx, cz) + 15.5, cz);
+        // Frame full Djillali Liabes satellite campus (NW/SW wings, PAIISE, CS Dept, EEDIS, East Amphi)
+        camera.lookAt(48, groundHeightAt(48, -35) + 2.4, -35);
         if (currentWeaponVm) currentWeaponVm.visible = false;
       } else if (phase === 'playing') {
         const selfPlayer = remotePlayersRef.current.find((p) => p.id === localPlayerId);
@@ -4424,10 +4421,14 @@ export function GameCanvas(props: GameCanvasProps) {
           if (isScopedOptic) {
             _raycaster.setFromCamera(_centerNdc, camera);
             _raycaster.far = 320;
-            const rangeHits = _raycaster.intersectObjects(
-              remoteTargets.length > 0 ? [...remoteTargets, ...worldCollidableMeshes] : worldCollidableMeshes,
-              true
-            );
+            let rangeTargetList = worldCollidableMeshes;
+            if (remoteTargets.length > 0) {
+              _rangeTargets.length = 0;
+              for (let ti = 0; ti < remoteTargets.length; ti++) _rangeTargets.push(remoteTargets[ti]);
+              for (let wi = 0; wi < worldCollidableMeshes.length; wi++) _rangeTargets.push(worldCollidableMeshes[wi]);
+              rangeTargetList = _rangeTargets;
+            }
+            const rangeHits = _raycaster.intersectObjects(rangeTargetList, true);
             rangeMeters = rangeHits.length > 0 ? Math.round(rangeHits[0].distance) : null;
           }
           sim.scopeRangeMeters = rangeMeters;
@@ -4523,21 +4524,72 @@ export function GameCanvas(props: GameCanvasProps) {
             fps: sim.fps,
           });
         }
+        if (
+          Number.isNaN(lastSunSnapX) ||
+          Math.abs(sim.x - lastSunSnapX) > 6 ||
+          Math.abs(sim.z - lastSunSnapZ) > 6
+        ) {
+          const snapX = Math.round(sim.x / SUN_SHADOW_TEXEL) * SUN_SHADOW_TEXEL;
+          const snapZ = Math.round(sim.z / SUN_SHADOW_TEXEL) * SUN_SHADOW_TEXEL;
+          lastSunSnapX = snapX;
+          lastSunSnapZ = snapZ;
+          sunLight.target.position.set(snapX, 0, snapZ);
+          sunLight.position.set(snapX + SUN_OFFSET_X, SUN_OFFSET_Y, snapZ + SUN_OFFSET_Z);
+        }
+        if (testCameraOverride) {
+          camera.position.set(testCameraOverride.px, testCameraOverride.py, testCameraOverride.pz);
+          camera.lookAt(testCameraOverride.lx, testCameraOverride.ly, testCameraOverride.lz);
+          if (currentWeaponVm) currentWeaponVm.visible = false;
+        }
         skyDome.position.copy(camera.position);
-        renderScene(weaponCamActive);
+        renderScene(weaponCamActive && !testCameraOverride);
       } else {
         soundEngine.stopVehicleAudio();
+        if (testCameraOverride) {
+          camera.position.set(testCameraOverride.px, testCameraOverride.py, testCameraOverride.pz);
+          camera.lookAt(testCameraOverride.lx, testCameraOverride.ly, testCameraOverride.lz);
+        }
         skyDome.position.copy(camera.position);
         renderScene(false);
       }
+      winAny.__renderedFrames = (Number(winAny.__renderedFrames) || 0) + 1;
       if (isSoftwareGl) afterDraw(tick);
       else frameId = requestAnimationFrame(tick);
     }
+
+    let testCameraOverride: {
+      px: number;
+      py: number;
+      pz: number;
+      lx: number;
+      ly: number;
+      lz: number;
+    } | null = null;
+    const winAny = window as unknown as Record<string, unknown>;
+    winAny.__setSimPose = (x: number, z: number, yaw = 0, pitch = 0) => {
+      testCameraOverride = null;
+      sim.x = x;
+      sim.z = z;
+      sim.y = groundHeightAt(x, z);
+      sim.vx = 0;
+      sim.vy = 0;
+      sim.vz = 0;
+      sim.yaw = yaw;
+      sim.pitch = pitch;
+      sim.grounded = true;
+    };
+    winAny.__setTestCamera = (
+      cam: { px: number; py: number; pz: number; lx: number; ly: number; lz: number } | null
+    ) => {
+      testCameraOverride = cam;
+    };
 
     tick();
 
     return () => {
       disposed = true;
+      delete winAny.__setSimPose;
+      delete winAny.__setTestCamera;
       soundEngine.stopVehicleAudio();
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
@@ -4551,7 +4603,6 @@ export function GameCanvas(props: GameCanvasProps) {
       window.removeEventListener('contextmenu', onContextMenu);
       window.removeEventListener('resize', onResize);
       document.removeEventListener('pointerlockchange', onPointerLockChange);
-      composer?.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
