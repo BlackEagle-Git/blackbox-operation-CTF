@@ -14,7 +14,7 @@ import {
   recordMatchScore,
 } from './src/db/users.ts';
 import { verifyAdminCode } from './src/server/adminAuth.ts';
-import { syncArenaState } from './src/server/arenaStore.ts';
+import { resetArenaStoreSession, syncArenaState } from './src/server/arenaStore.ts';
 import { verifyBlackboxSecretKey } from './src/server/cipherSecrets.ts';
 import {
   adminCreateSession,
@@ -146,6 +146,57 @@ function resetWwiiiState() {
     wwiiiGameoverTimer = null;
   }
   wwiiiState = createDefaultWwiiiState();
+}
+
+function resetArenaMatchState(resetPlayers: boolean, emitMatchReset = true) {
+  matchWinner = null;
+  resetWwiiiState();
+  for (const t of respawnTimers.values()) clearTimeout(t);
+  respawnTimers.clear();
+  mines.clear();
+  evilEyeCasts.clear();
+  companions.clear();
+  fpvDrones.clear();
+  vehicleRamCooldowns.clear();
+  resetPickups();
+
+  if (resetPlayers) {
+    for (const { ws: cws, player: cp } of clients.values()) {
+      const spawn = getSpawnPosition(cp.vehicleId);
+      cp.x = spawn.x;
+      cp.y = spawn.y;
+      cp.z = spawn.z;
+      cp.yaw = spawn.yaw;
+      cp.vx = 0;
+      cp.vy = 0;
+      cp.vz = 0;
+      cp.hp = cp.maxHp;
+      cp.armor = 0;
+      cp.alive = true;
+      cp.respawnAt = 0;
+      cp.cardsCollected = [];
+      cp.score = 0;
+      cp.kills = 0;
+      cp.frozenUntil = 0;
+      cp.evilEyeReadyAt = 0;
+      cp.specialReadyAt = 0;
+      cp.inFpvDrone = false;
+      cp.inRobotDog = false;
+      playerMinesLeft.set(cp.id, 1);
+      if (emitMatchReset) {
+        sendTo(cws, {
+          type: 'match_reset',
+          x: spawn.x,
+          y: spawn.y,
+          z: spawn.z,
+          yaw: spawn.yaw,
+          hp: cp.hp,
+          armor: 0,
+          wwiiiState,
+        });
+      }
+    }
+  }
 }
 
 function getOccupiedSupplyNodes(excludeId?: string): Array<{ x: number; z: number }> {
@@ -736,18 +787,12 @@ async function startServer() {
     try {
       const action = req.body?.action === 'end' ? 'end' : 'start';
       const session = action === 'end' ? await adminEndSession() : await adminCreateSession();
+      killFeed.length = 0;
+      resetArenaMatchState(true, action === 'start');
+      await resetArenaStoreSession(true);
       if (action === 'end') {
-        for (const t of respawnTimers.values()) clearTimeout(t);
-        respawnTimers.clear();
         pushFeed('Admin ended the current game session!', 'victory');
       } else {
-        matchWinner = null;
-        resetWwiiiState();
-        mines.clear();
-        evilEyeCasts.clear();
-        companions.clear();
-        fpvDrones.clear();
-        resetPickups();
         pushFeed('Admin started a fresh match session!', 'card');
       }
       broadcast({ type: 'session_updated', action, session, wwiiiState });
@@ -762,7 +807,7 @@ async function startServer() {
           },
         ],
       });
-      res.json({ ok: true, session });
+      res.json({ ok: true, session, wwiiiState });
     } catch (error) {
       console.error('Admin session control error:', error);
       res.status(500).json({ ok: false, error: 'Unable to update match session.' });
@@ -1904,44 +1949,9 @@ async function startServer() {
       }
 
       if (msg.type === 'reset_match') {
-        matchWinner = null;
-        resetWwiiiState();
-        for (const t of respawnTimers.values()) clearTimeout(t);
-        respawnTimers.clear();
-        mines.clear();
-        evilEyeCasts.clear();
-        companions.clear();
-        fpvDrones.clear();
-        resetPickups();
-        for (const { ws: cws, player: cp } of clients.values()) {
-          const spawn = getSpawnPosition(cp.vehicleId);
-          cp.x = spawn.x;
-          cp.y = spawn.y;
-          cp.z = spawn.z;
-          cp.hp = cp.maxHp;
-          cp.armor = 0;
-          cp.alive = true;
-          cp.respawnAt = 0;
-          cp.cardsCollected = [];
-          cp.score = 0;
-          cp.kills = 0;
-          cp.frozenUntil = 0;
-          cp.evilEyeReadyAt = 0;
-          cp.specialReadyAt = 0;
-          cp.inFpvDrone = false;
-          cp.inRobotDog = false;
-          playerMinesLeft.set(cp.id, 1);
-          sendTo(cws, {
-            type: 'match_reset',
-            x: spawn.x,
-            y: spawn.y,
-            z: spawn.z,
-            yaw: spawn.yaw,
-            hp: cp.hp,
-            armor: 0,
-            wwiiiState,
-          });
-        }
+        killFeed.length = 0;
+        resetArenaMatchState(true);
+        void resetArenaStoreSession(true);
         broadcast(buildStateSnapshot());
       }
     });

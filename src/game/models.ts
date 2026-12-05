@@ -2851,7 +2851,7 @@ export function createWhiteboxSanctuaryMesh(maxAnisotropy = 4): {
 export function createUniversityCampusMesh(
   maxAnisotropy: number,
   isSoftwareGl: boolean
-): THREE.Group {
+): { campus: THREE.Group; applyCampusFallout: (active: boolean) => void } {
   const campus = new THREE.Group();
   campus.position.set(0, UNIVERSITY_BASE_Y, 0);
 
@@ -2955,6 +2955,39 @@ export function createUniversityCampusMesh(
     metalness: 0.05,
   });
 
+  const campusMaterials: Array<{
+    mat: THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial | THREE.MeshBasicMaterial;
+    normalColor: number;
+    falloutColor: number;
+    normalEmissive?: number;
+    normalEmissiveIntensity?: number;
+  }> = [
+    { mat: ochreMat, normalColor: 0xf2e4c9, falloutColor: 0x5c5750 },
+    { mat: creamMat, normalColor: 0xe6dccb, falloutColor: 0x544f49 },
+    { mat: breezeMat, normalColor: 0xffffff, falloutColor: 0x58534d },
+    { mat: courtyardTileMat, normalColor: 0xffffff, falloutColor: 0x524e48 },
+    { mat: labFloorMat, normalColor: 0xffffff, falloutColor: 0x4d4944 },
+    { mat: roadMat, normalColor: 0xffffff, falloutColor: 0x44403c },
+    { mat: curbMat, normalColor: 0xffffff, falloutColor: 0x504b45 },
+    { mat: sidewalkMat, normalColor: 0xb7b0a2, falloutColor: 0x4b4742 },
+    { mat: marbleMat, normalColor: 0xdce2e8, falloutColor: 0x595550 },
+    { mat: royalBlueMat, normalColor: 0x1646a8, falloutColor: 0x474644 },
+    { mat: darkMetalMat, normalColor: 0x1e252e, falloutColor: 0x262423 },
+    { mat: windowGlassMat, normalColor: 0x16293a, falloutColor: 0x22201f },
+    {
+      mat: clerestoryMat,
+      normalColor: 0xdbeafe,
+      falloutColor: 0x494642,
+      normalEmissive: 0x93c5fd,
+      normalEmissiveIntensity: 0.45,
+    },
+    { mat: labWallMat, normalColor: 0xdde3ea, falloutColor: 0x59554f },
+    { mat: roofConcreteMat, normalColor: 0x8f887b, falloutColor: 0x46423d },
+    { mat: greenLawnMat, normalColor: 0x4b8338, falloutColor: 0x49433b },
+    { mat: woodDeskMat, normalColor: 0xc68e53, falloutColor: 0x4c443c },
+  ];
+  const campusFoliageMeshes: THREE.Mesh[] = [];
+
   const addBox = (
     w: number,
     h: number,
@@ -3014,6 +3047,12 @@ export function createUniversityCampusMesh(
   const upperBarkMat = new THREE.MeshStandardMaterial({ color: 0x4e3726, roughness: 0.9 });
   const greenLeafMat = new THREE.MeshStandardMaterial({ color: 0x3b7a36, roughness: 0.84 });
   const pinkBlossomMat = new THREE.MeshStandardMaterial({ color: 0xd9468f, roughness: 0.78 });
+  campusMaterials.push(
+    { mat: whiteTrunkMat, normalColor: 0xedeae4, falloutColor: 0x46423d },
+    { mat: upperBarkMat, normalColor: 0x4e3726, falloutColor: 0x26221f },
+    { mat: greenLeafMat, normalColor: 0x3b7a36, falloutColor: 0x454039 },
+    { mat: pinkBlossomMat, normalColor: 0xd9468f, falloutColor: 0x48433e }
+  );
   const boulevardTreeCoords: Array<[number, number, boolean]> = [
     [22, -49.2, false],
     [31, -49.2, false],
@@ -3033,6 +3072,7 @@ export function createUniversityCampusMesh(
     );
     canopy.scale.set(1.15, 0.85, 1.15);
     canopy.position.set(tx, 3.6, tz);
+    campusFoliageMeshes.push(canopy);
     campus.add(baseTrunk, topTrunk, canopy);
   }
 
@@ -3080,13 +3120,15 @@ export function createUniversityCampusMesh(
   addBox(0.75, 0.55, 0.34, 37.3, 3.25, -45.4, labWallMat);
 
   // Signboard: قسم الإعلام الآلي (North Upper Facade Left)
+  const signInformaticsMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: tex.signInformaticsMap,
+    roughness: 0.38,
+  });
+  campusMaterials.push({ mat: signInformaticsMat, normalColor: 0xffffff, falloutColor: 0x55504a });
   const signInformatics = new THREE.Mesh(
     new THREE.PlaneGeometry(4.6, 1.35),
-    new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      map: tex.signInformaticsMap,
-      roughness: 0.38,
-    })
+    signInformaticsMat
   );
   signInformatics.position.set(38.0, 4.55, -45.26);
   signInformatics.rotation.y = Math.PI;
@@ -3138,9 +3180,11 @@ export function createUniversityCampusMesh(
   addBox(0.45, 1.6, 3.5, 30.78, 3.8, -35.75, creamMat);
 
   // PAIISE Café Corner Sign + Café Counter & Glass Windows
+  const paiiseSignMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: tex.signPaiiseMap, roughness: 0.6 });
+  campusMaterials.push({ mat: paiiseSignMat, normalColor: 0xffffff, falloutColor: 0x534e48 });
   const paiiseSign = new THREE.Mesh(
     new THREE.PlaneGeometry(3.4, 1.85),
-    new THREE.MeshStandardMaterial({ color: 0xffffff, map: tex.signPaiiseMap, roughness: 0.6 })
+    paiiseSignMat
   );
   paiiseSign.position.set(29.0, 2.75, -44.26);
   paiiseSign.rotation.y = Math.PI;
@@ -3175,6 +3219,7 @@ export function createUniversityCampusMesh(
     addBox(0.1, 0.45, 0.5, bx + 0.8, 0.22, bz, darkMetalMat);
   }
   const archMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.48, metalness: 0.2 });
+  campusMaterials.push({ mat: archMat, normalColor: 0xe2e8f0, falloutColor: 0x4f4b46 });
   for (const ax of [34.5, 38.0, 41.5]) {
     const arch = new THREE.Mesh(new THREE.TorusGeometry(1.55, 0.055, 8, 18, Math.PI), archMat);
     arch.position.set(ax, 2.35, -23.5);
@@ -3188,6 +3233,10 @@ export function createUniversityCampusMesh(
   // Tire Planters & Purple Café Pots
   const tireMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.86 });
   const potMat = new THREE.MeshStandardMaterial({ color: 0x9d4edd, roughness: 0.6 });
+  campusMaterials.push(
+    { mat: tireMat, normalColor: 0x1e293b, falloutColor: 0x2a2725 },
+    { mat: potMat, normalColor: 0x9d4edd, falloutColor: 0x4b4642 }
+  );
   for (const [px, pz, isPot] of [
     [35.8, -22.2, false],
     [48.2, -24.4, false],
@@ -3201,6 +3250,7 @@ export function createUniversityCampusMesh(
     vessel.position.set(px, 0.22, pz);
     const shrub = new THREE.Mesh(new THREE.DodecahedronGeometry(0.44, 0), greenLeafMat);
     shrub.position.set(px, 0.62, pz);
+    campusFoliageMeshes.push(shrub);
     campus.add(vessel, shrub);
   }
 
@@ -3243,9 +3293,11 @@ export function createUniversityCampusMesh(
   addBox(0.45, 4.9, 14.0, 73.78, 2.45, -38.0, labWallMat, !isSoftwareGl, true);
 
   // Exterior EEDIS Laboratory Signboard on North Wall
+  const signEedisMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: tex.signEedisMap, roughness: 0.35 });
+  campusMaterials.push({ mat: signEedisMat, normalColor: 0xffffff, falloutColor: 0x55504a });
   const signEedis = new THREE.Mesh(
     new THREE.PlaneGeometry(5.2, 1.25),
-    new THREE.MeshStandardMaterial({ color: 0xffffff, map: tex.signEedisMap, roughness: 0.35 })
+    signEedisMat
   );
   signEedis.position.set(70.5, 3.9, -45.26);
   signEedis.rotation.y = Math.PI;
@@ -3260,15 +3312,19 @@ export function createUniversityCampusMesh(
   addBox(4.6, 0.74, 0.56, 70.4, 3.95, -45.0, clerestoryMat);
 
   // Interior 3-Panel Blue-Framed Whiteboard + Wooden Lectern (North-West EEDIS wall)
+  const whiteboardMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: tex.whiteboardMap, roughness: 0.25 });
+  campusMaterials.push({ mat: whiteboardMat, normalColor: 0xffffff, falloutColor: 0x524e48 });
   const whiteboard = new THREE.Mesh(
     new THREE.PlaneGeometry(4.4, 1.55),
-    new THREE.MeshStandardMaterial({ color: 0xffffff, map: tex.whiteboardMap, roughness: 0.25 })
+    whiteboardMat
   );
   whiteboard.position.set(60.4, 2.15, -44.72);
   campus.add(whiteboard);
   addBox(1.1, 0.85, 0.65, 60.4, 0.42, -43.4, woodDeskMat);
 
   // Rows of 2-Tier Wooden Computer Desks with Monitors & PCs inside EEDIS Lab (wide central aisles preserved)
+  const monGlowMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+  campusMaterials.push({ mat: monGlowMat, normalColor: 0x38bdf8, falloutColor: 0x262422 });
   const deskPositions: Array<[number, number, number]> = [
     [68.0, -43.6, 0],
     [70.2, -43.6, 0],
@@ -3287,10 +3343,7 @@ export function createUniversityCampusMesh(
     tower.position.set(0.36, 0.24, 0);
     const monitor = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.34, 0.04), darkMetalMat);
     monitor.position.set(-0.08, 0.98, -0.15);
-    const monGlow = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.42, 0.26),
-      new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
-    );
+    const monGlow = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.26), monGlowMat);
     monGlow.position.set(-0.08, 0.98, -0.125);
     dg.add(top, tower, monitor, monGlow);
     campus.add(dg);
@@ -3311,7 +3364,20 @@ export function createUniversityCampusMesh(
   }
   addBox(14.0, 0.45, 4.2, 65.5, 0.22, -28.0, courtyardTileMat, false, true);
 
-  return campus;
+  const applyCampusFallout = (active: boolean) => {
+    for (const entry of campusMaterials) {
+      entry.mat.color.setHex(active ? entry.falloutColor : entry.normalColor);
+      if ('emissive' in entry.mat && entry.normalEmissive !== undefined) {
+        entry.mat.emissive.setHex(active ? 0x000000 : entry.normalEmissive);
+        entry.mat.emissiveIntensity = active ? 0 : (entry.normalEmissiveIntensity ?? 0);
+      }
+    }
+    for (const mesh of campusFoliageMeshes) {
+      mesh.visible = !active;
+    }
+  };
+
+  return { campus, applyCampusFallout };
 }
 
 export function buildForestWorld(
@@ -3339,7 +3405,10 @@ export function buildForestWorld(
   scene.add(skyDome);
 
   // Djillali Liabès University — Computer Science & Mathematics Faculty Campus
-  const universityCampus = createUniversityCampusMesh(maxAnisotropy, isSoftwareGl);
+  const { campus: universityCampus, applyCampusFallout } = createUniversityCampusMesh(
+    maxAnisotropy,
+    isSoftwareGl
+  );
   scene.add(universityCampus);
   worldCollidableMeshes.push(universityCampus);
 
@@ -3395,6 +3464,11 @@ export function buildForestWorld(
     emissive: 0xf59e0b,
     emissiveIntensity: 0.75,
     roughness: 0.3,
+  });
+  const lanternMat = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 2.0,
   });
 
   for (const s of STRUCTURES) {
@@ -3473,10 +3547,7 @@ export function buildForestWorld(
       const roof = new THREE.Mesh(new THREE.DodecahedronGeometry(4.6, 1), stoneMat);
       roof.scale.set(1.3, 0.45, 1.3);
       roof.position.set(0, 4.4, -0.5);
-      const lantern = new THREE.Mesh(
-        new THREE.SphereGeometry(0.24, 10, 10),
-        new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xf59e0b, emissiveIntensity: 2.0 })
-      );
+      const lantern = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 10), lanternMat);
       lantern.position.set(0, 2.8, -0.8);
       sg.add(arch, backRock, sideL, sideR, roof, lantern);
     } else if (s.id === 'ruin_north') {
@@ -3693,7 +3764,7 @@ export function buildForestWorld(
   const rubbleCount = 180;
   const rubbleGeo = new THREE.DodecahedronGeometry(1.15, 0);
   const rubbleMat = new THREE.MeshStandardMaterial({
-    color: 0x3b302a,
+    color: 0x524c46,
     roughness: 0.94,
     metalness: 0.06,
   });
@@ -3741,21 +3812,34 @@ export function buildForestWorld(
     if (falloutActive === active) return;
     falloutActive = active;
 
-    // 1. Orange-Red Post-Nuclear Sky & Scorched Terrain
+    // 1. Orange-Red Post-Nuclear Sky & Dusty Ash-Scorched Terrain
     skyMat.map = active ? apocalypticSkyTex : skyTex;
     skyMat.needsUpdate = true;
-    terrainMat.color.setHex(active ? 0x6b4b38 : 0xffffff);
+    terrainMat.color.setHex(active ? 0x5c5045 : 0xffffff);
 
-    // 2. Burned Graveyard Trees replace living forest canopy & shrubs
+    // 2. Dusty Ghost-Town University Buildings, Roads, Curbs, Signs, Windows & Courtyard + Houses/Rocks
+    applyCampusFallout(active);
+    woodMat.color.setHex(active ? 0x504942 : 0xffffff);
+    roofMat.color.setHex(active ? 0x3a3632 : 0x332821);
+    stoneMat.color.setHex(active ? 0x524e49 : 0xffffff);
+    bunkerMat.color.setHex(active ? 0x45413d : 0x525a61);
+    windowGlowMat.color.setHex(active ? 0x3a3733 : 0xfde68a);
+    windowGlowMat.emissive.setHex(active ? 0x000000 : 0xf59e0b);
+    windowGlowMat.emissiveIntensity = active ? 0 : 0.75;
+    lanternMat.color.setHex(active ? 0x3a3733 : 0xf59e0b);
+    lanternMat.emissive.setHex(active ? 0x000000 : 0xf59e0b);
+    lanternMat.emissiveIntensity = active ? 0 : 2.0;
+
+    // 3. Burned Graveyard Trees replace living forest canopy & shrubs
     crownsLow.visible = !active;
     crownsMid.visible = !active;
     crownsTop.visible = !active;
     shrubs.visible = !active;
     trunks.count = active ? Math.min(placed, 130) : placed;
-    trunkMat.color.setHex(active ? 0x1b1512 : 0xffffff);
+    trunkMat.color.setHex(active ? 0x26221e : 0xffffff);
     graveyardBranches.visible = active;
 
-    // 3. Crush all buildings (Djillali Liabes University, EEDIS Lab, houses, bunkers, watchtowers)
+    // 4. Crush all buildings (Djillali Liabes University, EEDIS Lab, houses, bunkers, watchtowers)
     if (active) {
       universityCampus.scale.set(1, 0.055, 1);
       universityCampus.position.y = UNIVERSITY_BASE_Y + 0.04;
@@ -3773,7 +3857,7 @@ export function buildForestWorld(
     }
     rubbleGroup.visible = active;
 
-    // 4. Dismiss all 20 Blackboxes & summon circling Crows/Ravens
+    // 5. Dismiss all 20 Blackboxes & summon circling Crows/Ravens
     for (const bm of blackboxMeshes.values()) {
       bm.visible = !active;
     }

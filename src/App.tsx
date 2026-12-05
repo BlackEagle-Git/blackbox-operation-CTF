@@ -461,6 +461,106 @@ export default function App() {
     pendingArenaEventsRef.current.push({ id, kind, senderId, payload });
   }, []);
 
+  const resetClientMatchToZero = useCallback(
+    (nextPhase?: 'playing' | 'title') => {
+      if (serverlessRespawnTimerRef.current) {
+        window.clearTimeout(serverlessRespawnTimerRef.current);
+        serverlessRespawnTimerRef.current = null;
+      }
+      if (nukeLaunchTimerRef.current) {
+        window.clearTimeout(nukeLaunchTimerRef.current);
+        nukeLaunchTimerRef.current = null;
+      }
+      if (radiationTimerRef.current) {
+        window.clearInterval(radiationTimerRef.current);
+        radiationTimerRef.current = null;
+      }
+      pendingDeadReportRef.current = null;
+      syncWwiiiState(DEFAULT_WWIII_STATE);
+      netEventsRef.current.push({ kind: 'wwiii_reset' });
+      setActiveBlackbox(null);
+      setWinnerInfo(null);
+      setGameoverReason(null);
+      setScore(0);
+      setKills(0);
+      setCardsCollected([]);
+      setKillFeed([]);
+      setRespawning(false);
+      setRespawnAtMs(0);
+      setRespawnRemainingSec(0);
+      setRespawnMessage('');
+      pickupsRef.current = createInitialArenaPickups();
+      minesRef.current = [];
+      companionsRef.current = [];
+      fpvDronesRef.current = [];
+      recentlyPlacedMinesRef.current.clear();
+      recentlyDestroyedMinesRef.current.clear();
+      pendingArenaEventsRef.current = [];
+
+      const me = localPlayerRef.current;
+      if (me) {
+        const sp = pickInitialSpawn(me.vehicleId);
+        const vSpec = VEHICLES[me.vehicleId] || VEHICLES.none;
+        me.x = sp.x;
+        me.y = sp.y;
+        me.z = sp.z;
+        me.yaw = sp.yaw;
+        me.vx = 0;
+        me.vy = 0;
+        me.vz = 0;
+        me.hp = vSpec.maxHp;
+        me.maxHp = vSpec.maxHp;
+        me.armor = 0;
+        me.alive = true;
+        me.respawnAt = 0;
+        me.cardsCollected = [];
+        me.score = 0;
+        me.kills = 0;
+        me.frozenUntil = 0;
+        me.evilEyeReadyAt = 0;
+        me.specialReadyAt = 0;
+        me.inFpvDrone = false;
+        me.inRobotDog = false;
+        remotePlayersRef.current = [me];
+        pendingSpawnRef.current = { ...sp, isRespawn: true };
+        const defW = getDefaultWeaponForCountry(me.country);
+        setLocalWeaponId(defW);
+        setHud((prev) => ({
+          ...prev,
+          hp: vSpec.maxHp,
+          maxHp: vSpec.maxHp,
+          armor: 0,
+          ammo: getWeaponInitialAmmo(defW),
+          reserve: getWeaponInitialReserve(defW),
+          magSize: WEAPONS[defW].magSize,
+          weaponId: defW,
+          vehicleId: me.vehicleId,
+          missileAmmo: vSpec.missileCapacity,
+          missileMax: vSpec.missileCapacity,
+          missileReloadPct: 100,
+          specialCooldownSec: 0,
+          evilEyeCooldownSec: 0,
+          frozenSec: 0,
+          tacMode: 'none',
+          fpvActive: false,
+          companionActive: false,
+          dogActive: false,
+          dyingActive: false,
+          peekMode: 'none',
+          weaponCamActive: false,
+        }));
+      } else {
+        remotePlayersRef.current = [];
+      }
+
+      if (nextPhase) {
+        setPhase(nextPhase);
+        document.body.dataset.state = nextPhase;
+      }
+    },
+    [syncWwiiiState]
+  );
+
   const handleAdminSessionAction = useCallback(
     async (action: 'start' | 'end') => {
       if (!profile.isAdmin || !profile.adminCode) return;
@@ -479,45 +579,20 @@ export default function App() {
           setSessionInfo(data.session);
         }
         setDeployError('');
+        resetClientMatchToZero();
         if (action === 'end') {
-          if (serverlessRespawnTimerRef.current) {
-            window.clearTimeout(serverlessRespawnTimerRef.current);
-            serverlessRespawnTimerRef.current = null;
-          }
-          if (nukeLaunchTimerRef.current) {
-            window.clearTimeout(nukeLaunchTimerRef.current);
-            nukeLaunchTimerRef.current = null;
-          }
-          if (radiationTimerRef.current) {
-            window.clearInterval(radiationTimerRef.current);
-            radiationTimerRef.current = null;
-          }
-          syncWwiiiState(DEFAULT_WWIII_STATE);
-          netEventsRef.current.push({ kind: 'wwiii_reset' });
-          setRespawning(false);
-          setRespawnAtMs(0);
-          setRespawnRemainingSec(0);
-          setRespawnMessage('');
-          showToast('Session ended — military force locks & bans cleared.');
+          showToast('Session ended — WWIII aftermath, force locks & bans cleared.');
         } else {
-          if (nukeLaunchTimerRef.current) {
-            window.clearTimeout(nukeLaunchTimerRef.current);
-            nukeLaunchTimerRef.current = null;
+          if (!wsConnectedRef.current) {
+            queueArenaEvent('admin_session', { action: 'start' });
           }
-          if (radiationTimerRef.current) {
-            window.clearInterval(radiationTimerRef.current);
-            radiationTimerRef.current = null;
-          }
-          syncWwiiiState(DEFAULT_WWIII_STATE);
-          netEventsRef.current.push({ kind: 'wwiii_reset' });
-          queueArenaEvent('admin_session', { action: 'start' });
-          showToast('Fresh match session opened!');
+          showToast('Fresh match session opened — everything reset to 0!');
         }
       } catch {
         showToast('Unable to reach server for session control.');
       }
     },
-    [profile.isAdmin, profile.adminCode, showToast]
+    [profile.isAdmin, profile.adminCode, queueArenaEvent, resetClientMatchToZero, showToast]
   );
 
   const connectAndDeploy = useCallback(
@@ -593,6 +668,8 @@ export default function App() {
       }
       pendingDeadReportRef.current = null;
       syncWwiiiState(DEFAULT_WWIII_STATE);
+      netEventsRef.current.push({ kind: 'wwiii_reset' });
+      seenArenaEventIdsRef.current.clear();
       setWinnerInfo(null);
       setGameoverReason(null);
       setActiveBlackbox(null);
@@ -603,6 +680,7 @@ export default function App() {
       setScore(0);
       setKills(0);
       setCardsCollected([]);
+      setKillFeed([]);
       setPingMs(null);
       lastPingUiUpdateRef.current = 0;
       setPhase('playing');
@@ -957,14 +1035,21 @@ export default function App() {
               setSessionInfo(msg.session as MatchSessionInfo);
             }
             refreshSessionStatus();
+            resetClientMatchToZero();
             if (msg.action === 'end') {
-              setRespawning(false);
-              setRespawnAtMs(0);
-              setRespawnRemainingSec(0);
-              setRespawnMessage('');
+              setPhase((cur) => {
+                const next = cur === 'gameover' || (!p.isAdmin && cur === 'playing') ? 'title' : cur;
+                document.body.dataset.state = next;
+                return next;
+              });
               showToast('Admin ended the session — forces & bans unlocked!');
             } else {
-              showToast('Admin started a fresh match session!');
+              setPhase((cur) => {
+                const next = cur === 'gameover' ? 'playing' : cur;
+                document.body.dataset.state = next;
+                return next;
+              });
+              showToast('Admin started a fresh match session — all stats reset to 0!');
             }
             return;
           }
@@ -1142,32 +1227,40 @@ export default function App() {
           }
 
           if (msg.type === 'match_reset') {
-            syncWwiiiState(DEFAULT_WWIII_STATE);
-            netEventsRef.current.push({ kind: 'wwiii_reset' });
-            setWinnerInfo(null);
-            setGameoverReason(null);
-            setCardsCollected([]);
-            setScore(0);
-            setKills(0);
-            setRespawning(false);
-            setRespawnAtMs(0);
-            setRespawnRemainingSec(0);
-            setRespawnMessage('');
+            resetClientMatchToZero();
+            if (localPlayerRef.current) {
+              localPlayerRef.current.x = Number(msg.x) || 0;
+              localPlayerRef.current.y = Number(msg.y) || 0;
+              localPlayerRef.current.z = Number(msg.z) || 14;
+              localPlayerRef.current.yaw = Number(msg.yaw) || 0;
+            }
             pendingSpawnRef.current = {
               x: Number(msg.x) || 0,
               y: Number(msg.y) || 0,
               z: Number(msg.z) || 14,
               yaw: Number(msg.yaw) || 0,
+              isRespawn: true,
             };
-            setPhase('playing');
-            document.body.dataset.state = 'playing';
+            setPhase((cur) => {
+              const next = cur === 'paused' ? 'paused' : 'playing';
+              document.body.dataset.state = next;
+              return next;
+            });
           }
         };
       } catch {
         wsConnectedRef.current = false;
       }
     },
-    [acceptedRules, profile, refreshSessionStatus, saveScoreRecord, showToast, syncWwiiiState]
+    [
+      acceptedRules,
+      profile,
+      refreshSessionStatus,
+      resetClientMatchToZero,
+      saveScoreRecord,
+      showToast,
+      syncWwiiiState,
+    ]
   );
 
   // ?autostart=1 support
@@ -1464,8 +1557,8 @@ export default function App() {
             startServerlessRadiationLoop('Admin');
             showToast('WWIII FALLOUT ACTIVE — RADIATION (-1 SCORE/S) · MISSION DISMISSED!');
           }
-          if (!nextW.active && !nextW.launching && prevW.active) {
-            netEventsRef.current.push({ kind: 'wwiii_reset' });
+          if (!nextW.active && !nextW.launching && (prevW.active || prevW.launching)) {
+            resetClientMatchToZero();
           }
           syncWwiiiState(nextW);
         }
@@ -1531,18 +1624,23 @@ export default function App() {
               continue;
             }
 
-            if (ev.kind === 'admin_session') {
+            if (ev.kind === 'admin_session' || ev.kind === 'match_reset') {
               refreshSessionStatus();
+              resetClientMatchToZero();
               if (p.action === 'end') {
-                if (serverlessRespawnTimerRef.current) {
-                  window.clearTimeout(serverlessRespawnTimerRef.current);
-                  serverlessRespawnTimerRef.current = null;
-                }
-                setRespawning(false);
-                setRespawnAtMs(0);
-                setRespawnRemainingSec(0);
-                setRespawnMessage('');
+                setPhase((cur) => {
+                  const next = cur === 'gameover' || (!profile.isAdmin && cur === 'playing') ? 'title' : cur;
+                  document.body.dataset.state = next;
+                  return next;
+                });
                 showToast('Admin ended the session — forces & bans cleared.');
+              } else {
+                setPhase((cur) => {
+                  const next = cur === 'gameover' ? 'playing' : cur;
+                  document.body.dataset.state = next;
+                  return next;
+                });
+                showToast('Admin started a fresh match session!');
               }
               continue;
             }
@@ -1725,7 +1823,16 @@ export default function App() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [phase, queueArenaEvent, refreshSessionStatus, saveScoreRecord, showToast, syncWwiiiState]);
+  }, [
+    phase,
+    profile.isAdmin,
+    queueArenaEvent,
+    refreshSessionStatus,
+    resetClientMatchToZero,
+    saveScoreRecord,
+    showToast,
+    syncWwiiiState,
+  ]);
 
   const handleSubmitBlackboxKey = useCallback(
     async (boxId: number, key: string): Promise<{ ok: boolean; error?: string }> => {
@@ -2497,7 +2604,8 @@ export default function App() {
           onReturnTitle={() => {
             wsRef.current?.close();
             wsRef.current = null;
-            setPhase('title');
+            wsConnectedRef.current = false;
+            resetClientMatchToZero('title');
             refreshSessionStatus();
           }}
         />
@@ -2514,13 +2622,15 @@ export default function App() {
           gameoverReason={gameoverReason}
           onPlayAgain={() => {
             if (!sendWs({ type: 'reset_match' })) {
+              queueArenaEvent('match_reset', {});
               connectAndDeploy();
             }
           }}
           onReturnTitle={() => {
             wsRef.current?.close();
             wsRef.current = null;
-            setPhase('title');
+            wsConnectedRef.current = false;
+            resetClientMatchToZero('title');
             refreshSessionStatus();
           }}
         />

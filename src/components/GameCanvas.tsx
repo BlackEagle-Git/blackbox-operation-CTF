@@ -2653,7 +2653,12 @@ export function GameCanvas(props: GameCanvasProps) {
           sim.crouched = false;
           sim.ads = false;
           sim.localFrozenUntil = 0;
+          sim.localSpecialReadyAt = 0;
+          sim.localEvilEyeReadyAt = 0;
           sim.isFrozen = false;
+          clearPeekState();
+          sim.missileAmmo = VEHICLES[localVehicleId].missileCapacity;
+          sim.missileNextRechargeAt = 0;
           resetWeaponInventory();
         }
         snapChaseCamera = true;
@@ -2808,7 +2813,22 @@ export function GameCanvas(props: GameCanvasProps) {
           nukeFlightState.active = false;
           nukeFlightMesh.visible = false;
           mushroomRig.active = false;
+          mushroomRig.group.visible = false;
           applyWorldFallout(false);
+          sim.dyingStartedAt = 0;
+          sim.localSpecialReadyAt = 0;
+          sim.localEvilEyeReadyAt = 0;
+          sim.localFrozenUntil = 0;
+          sim.isFrozen = false;
+          sim.tacMode = 'none';
+          sim.dogActive = false;
+          sim.fpvActive = false;
+          sim.missileAmmo = VEHICLES[localVehicleId].missileCapacity;
+          sim.missileNextRechargeAt = 0;
+          sim.trauma = 0;
+          clearPeekState();
+          resetWeaponInventory();
+          sim.lastHudSync = 0;
         }
       }
 

@@ -77,6 +77,30 @@ export async function clearArenaMines(): Promise<void> {
   }
 }
 
+export async function resetArenaStoreSession(clearPlayersAndEvents = true): Promise<void> {
+  memWwiiiState = createDefaultWwiiiState();
+  memMines.clear();
+  if (clearPlayersAndEvents) {
+    memPlayers.clear();
+    memEvents.length = 0;
+  }
+  if (isSqlConfigured()) {
+    try {
+      await ensureSchema();
+      const pool = createPool();
+      if (pool) {
+        await pool.query(`DELETE FROM arena_mines`);
+        if (clearPlayersAndEvents) {
+          await pool.query(`DELETE FROM arena_players`);
+          await pool.query(`DELETE FROM arena_events`);
+        }
+      }
+    } catch {
+      // ignore SQL cleanup failure
+    }
+  }
+}
+
 export async function syncArenaState(params: {
   player?: NetworkPlayer | null;
   companion?: NetworkCompanion | null;
@@ -144,9 +168,14 @@ export async function syncArenaState(params: {
               await pool.query(`DELETE FROM arena_mines WHERE id = ANY($1::text[])`, [ids]);
             }
           } else if (ev.kind === 'admin_session' || ev.kind === 'match_reset') {
+            memWwiiiState = createDefaultWwiiiState();
+            memMines.clear();
             await pool.query(`DELETE FROM arena_mines`);
-            if (ev.kind === 'match_reset' || p.action === 'start') {
-              memWwiiiState = createDefaultWwiiiState();
+            await pool.query(`DELETE FROM arena_events`);
+            if (params.player?.id) {
+              await pool.query(`DELETE FROM arena_players WHERE id <> $1`, [params.player.id]);
+            } else {
+              await pool.query(`DELETE FROM arena_players`);
             }
           } else if (ev.kind === 'nuclear_launched') {
             memWwiiiState = {
@@ -281,9 +310,12 @@ export async function syncArenaState(params: {
         memMines.delete(id);
       }
     } else if (ev.kind === 'admin_session' || ev.kind === 'match_reset') {
+      memWwiiiState = createDefaultWwiiiState();
       memMines.clear();
-      if (ev.kind === 'match_reset' || p.action === 'start') {
-        memWwiiiState = createDefaultWwiiiState();
+      memEvents.length = 0;
+      const keepPid = params.player?.id;
+      for (const pid of Array.from(memPlayers.keys())) {
+        if (pid !== keepPid) memPlayers.delete(pid);
       }
     } else if (ev.kind === 'nuclear_launched') {
       memWwiiiState = {
