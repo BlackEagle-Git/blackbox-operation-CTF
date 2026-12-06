@@ -57,8 +57,8 @@ test('drones retain agile forward, backward, and strafe flight capability', () =
   assert.ok(drone.z > 10, 'Drone should be able to fly backward cleanly unlike fixed-wing jets');
 });
 
-test('ground RC bot, T-90 Panzer, and Russian Nuclear Handler drive, steer, reverse, and align to terrain slope', () => {
-  for (const vid of ['kamikaze_car', 't90', 'nuclear_truck'] as const) {
+test('ground RC bot, T-90 Panzer, Russian Nuclear Handler, and Gendarmerie 4x4 drive, steer, reverse, and align to terrain slope', () => {
+  for (const vid of ['kamikaze_car', 't90', 'nuclear_truck', 'gendarmerie_4x4'] as const) {
     const state = createInitialVehicleState(vid, 0, 0, 0, 0);
     // 1. Drive forward straight along -Z and conform to terrain slope
     for (let i = 0; i < 30; i++) {

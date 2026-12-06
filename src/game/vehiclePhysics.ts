@@ -233,9 +233,10 @@ export function stepVehiclePhysics(
     return;
   }
 
-  // 4. GROUND WHEELED / TRACKED VEHICLE PHYSICS (Kamikaze RC Bot, T-90 Panzer, Russian Nuclear Handler)
+  // 4. GROUND WHEELED / TRACKED VEHICLE PHYSICS (Kamikaze RC Bot, T-90 Panzer, Nuclear Handler, Gendarmerie 4x4)
   const isTank = vehicleId === 't90';
   const isNukeTruck = vehicleId === 'nuclear_truck';
+  const isGendarmerie = vehicleId === 'gendarmerie_4x4';
   const targetSpd =
     input.forwardIn > 0
       ? (input.boost ? spec.maxSpeed : spec.cruiseSpeed) * input.forwardIn
@@ -251,17 +252,21 @@ export function stepVehiclePhysics(
     ? input.forwardIn !== 0
       ? 3.1
       : 2.8
+    : isGendarmerie
+    ? input.forwardIn !== 0
+      ? 4.3
+      : 3.6
     : input.forwardIn !== 0
     ? 4.4
     : 3.2;
   state.airspeed = damp(state.airspeed, targetSpd, accelLambda, dt);
 
   // Real wheeled / tracked steering: A/D steers wheels/tracks and turns chassis cleanly
-  const targetSteer = -input.strafeIn * (isNukeTruck ? 0.36 : isTank ? 0.28 : 0.55);
+  const targetSteer = -input.strafeIn * (isNukeTruck ? 0.36 : isTank ? 0.28 : isGendarmerie ? 0.48 : 0.55);
   state.steerAngle = damp(state.steerAngle, targetSteer, isNukeTruck ? 6 : 10, dt);
 
   const steerDirection = state.airspeed >= -0.2 ? 1 : -1;
-  const minTurn = isTank ? 0.65 : isNukeTruck ? 0.22 : 0.38; // Tanks can pivot-turn in place
+  const minTurn = isTank ? 0.65 : isNukeTruck ? 0.22 : isGendarmerie ? 0.28 : 0.38; // Tanks can pivot-turn in place
   const speedTurnAuthority = Math.max(minTurn, Math.min(1, Math.abs(state.airspeed) / 8));
   state.yaw += -input.strafeIn * spec.turnRate * speedTurnAuthority * steerDirection * dt;
 
@@ -272,11 +277,11 @@ export function stepVehiclePhysics(
 
   state.x += state.vx * dt;
   state.z += state.vz * dt;
-  const wheelRadius = isNukeTruck ? 0.72 : isTank ? 0.48 : 0.22;
+  const wheelRadius = isNukeTruck ? 0.72 : isTank ? 0.48 : isGendarmerie ? 0.42 : 0.22;
   state.wheelAngle += (state.airspeed / wheelRadius) * dt;
 
   // Keep heavy ground armor inside combat arena perimeter (137m)
-  const boundR = isNukeTruck ? 131 : isTank ? 133 : 136;
+  const boundR = isNukeTruck ? 131 : isTank ? 133 : isGendarmerie ? 134 : 136;
   const r = Math.hypot(state.x, state.z);
   if (r > boundR) {
     state.x *= boundR / r;
@@ -284,8 +289,8 @@ export function stepVehiclePhysics(
   }
 
   // Compute terrain slope pitch & roll alignment over vehicle footprint
-  const halfLen = isNukeTruck ? 4.4 : isTank ? 2.6 : 0.7;
-  const halfWid = isNukeTruck ? 1.45 : isTank ? 1.45 : 0.55;
+  const halfLen = isNukeTruck ? 4.4 : isTank ? 2.6 : isGendarmerie ? 2.15 : 0.7;
+  const halfWid = isNukeTruck ? 1.45 : isTank ? 1.45 : isGendarmerie ? 1.0 : 0.55;
   const gCenter = groundAt(state.x, state.z);
   const gAhead = groundAt(state.x + fx * halfLen, state.z + fz * halfLen);
   const gRight = groundAt(state.x + Math.cos(state.yaw) * halfWid, state.z - Math.sin(state.yaw) * halfWid);

@@ -349,6 +349,7 @@ export function createOperativeMesh(gender: Gender, country: CountryCode): THREE
     );
     hair.position.set(0, 1.54, 0.19);
     hair.rotation.x = 0.45;
+    hair.userData.hitZone = 'head';
     group.add(hair);
   }
 
@@ -2396,6 +2397,486 @@ export function createVehicleMesh(vehicleId: VehicleId): THREE.Group {
     missileMuzzle.position.set(0, 3.4, -3.8);
 
     g.add(chassisMesh, greenBodyMesh, beacon, beaconGlow, cradle, muzzle, missileMuzzle, getShadowDisc(5.6));
+    return g;
+  }
+
+  // =========================================================================
+  // 5d. ALGERIAN GENDARMERIE 4x4 MERCEDES G-CLASS (100% Low-Poly Synty POLYGON
+  //     model: White/Forest-Green two-tone livery, الدرك الوطني door & rear
+  //     calligraphy, classic round headlamps + fender blinkers + MB star grille,
+  //     A-pillar snorkel, rear riot-mesh window guards, stone-guard visor &
+  //     animated blue/red roof emergency strobe bar)
+  // =========================================================================
+  if (vehicleId === 'gendarmerie_4x4') {
+    const whiteBodyMat = new THREE.MeshPhysicalMaterial({
+      color: 0xf4f6f8,
+      roughness: 0.34,
+      metalness: 0.14,
+      clearcoat: 0.38,
+      flatShading: true,
+    });
+    const gendarmeGreenMat = new THREE.MeshPhysicalMaterial({
+      color: 0x166534,
+      roughness: 0.32,
+      metalness: 0.16,
+      clearcoat: 0.42,
+      flatShading: true,
+    });
+    const matteBlackTrimMat = new THREE.MeshStandardMaterial({
+      color: 0x14181f,
+      roughness: 0.62,
+      metalness: 0.42,
+      flatShading: true,
+    });
+    const tireRubberMat = new THREE.MeshStandardMaterial({
+      color: 0x111317,
+      roughness: 0.9,
+      metalness: 0.1,
+      flatShading: true,
+    });
+    const alloyRimMat = new THREE.MeshPhysicalMaterial({
+      color: 0x1e242d,
+      roughness: 0.28,
+      metalness: 0.78,
+      clearcoat: 0.25,
+      flatShading: true,
+    });
+    const chromeSilverMat = new THREE.MeshPhysicalMaterial({
+      color: 0xdbe3ec,
+      roughness: 0.18,
+      metalness: 0.92,
+      clearcoat: 0.6,
+      flatShading: true,
+    });
+    const orangeIndicatorMat = new THREE.MeshPhysicalMaterial({
+      color: 0xf97316,
+      emissive: 0xc2410c,
+      emissiveIntensity: 0.45,
+      roughness: 0.2,
+      clearcoat: 0.5,
+      flatShading: true,
+    });
+    const headlightLensMat = new THREE.MeshBasicMaterial({ color: 0xfef9c3 });
+    const tailRedMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+    const strobeBlueMat = new THREE.MeshStandardMaterial({
+      color: 0x2563eb,
+      emissive: 0x3b82f6,
+      emissiveIntensity: 2.4,
+      roughness: 0.16,
+    });
+    const strobeRedMat = new THREE.MeshStandardMaterial({
+      color: 0xdc2626,
+      emissive: 0xef4444,
+      emissiveIntensity: 2.4,
+      roughness: 0.16,
+    });
+
+    // Procedural Crisp Arabic Door Panel Texture ("الدرك الوطني" on Gendarmerie Green)
+    const makeArabicDoorDecalMat = (isRightSide: boolean): THREE.MeshPhysicalMaterial => {
+      const c = document.createElement('canvas');
+      c.width = 640;
+      c.height = 208;
+      const ctx = c.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = '#166534';
+        ctx.fillRect(0, 0, c.width, c.height);
+        // Subtle polygon horizontal highlight band & black upper molding trim
+        ctx.fillStyle = '#14532d';
+        ctx.fillRect(0, 148, c.width, 60);
+        ctx.fillStyle = '#111827';
+        ctx.fillRect(0, 0, c.width, 14);
+        // Door divider seam (front door vs rear door)
+        ctx.fillStyle = '#0b1220';
+        const seamX = isRightSide ? Math.round(c.width * 0.48) : Math.round(c.width * 0.52);
+        ctx.fillRect(seamX - 3, 14, 6, c.height - 14);
+        // Door handles
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(seamX + (isRightSide ? -46 : 18), 54, 28, 11);
+        ctx.fillRect(seamX + (isRightSide ? 116 : -144), 54, 28, 11);
+        // Crisp bold white "الدرك الوطني" centered across both doors
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = 'rgba(0,0,0,0.28)';
+        ctx.lineWidth = 4;
+        ctx.font = '900 72px "Noto Sans Arabic", "Amiri", "Segoe UI", Arial, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.direction = 'rtl';
+        ctx.strokeText('الدرك الوطني', c.width * 0.5, 116);
+        ctx.fillText('الدرك الوطني', c.width * 0.5, 116);
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = maxAniso;
+      tex.needsUpdate = true;
+      return new THREE.MeshPhysicalMaterial({
+        map: tex,
+        roughness: 0.34,
+        metalness: 0.14,
+        clearcoat: 0.38,
+      });
+    };
+
+    const makeRearGatePlateMat = (): THREE.MeshStandardMaterial => {
+      const c = document.createElement('canvas');
+      c.width = 384;
+      c.height = 128;
+      const ctx = c.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = '#166534';
+        ctx.fillRect(0, 0, c.width, c.height);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 5;
+        ctx.strokeRect(6, 6, c.width - 12, c.height - 12);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '900 44px "Noto Sans Arabic", "Amiri", "Segoe UI", Arial, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.direction = 'rtl';
+        ctx.fillText('الدرك الوطني', c.width * 0.5, c.height * 0.52);
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = maxAniso;
+      tex.needsUpdate = true;
+      return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.38, metalness: 0.12 });
+    };
+
+    const makeHoodCrestMat = (): THREE.MeshStandardMaterial => {
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 256;
+      const ctx = c.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = '#166534';
+        ctx.fillRect(0, 0, 256, 256);
+        // Circular gold/white Gendarmerie Nationale crest
+        ctx.beginPath();
+        ctx.arc(128, 128, 92, 0, Math.PI * 2);
+        ctx.fillStyle = '#14532d';
+        ctx.fill();
+        ctx.lineWidth = 10;
+        ctx.strokeStyle = '#facc15';
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(128, 128, 72, 0, Math.PI * 2);
+        ctx.lineWidth = 5;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+        // Inner white star crest motif
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 34px "Noto Sans Arabic", Arial, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('★', 128, 102);
+        ctx.font = 'bold 26px "Noto Sans Arabic", Arial, sans-serif';
+        ctx.fillText('الدرك الوطني', 128, 152);
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = maxAniso;
+      tex.needsUpdate = true;
+      return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.35, metalness: 0.2 });
+    };
+
+    // 1. White G-Class Boxy Body Shell (Fenders, Lower Sill, Rear Quarters, Pillars, Roof)
+    const whiteGeos: THREE.BufferGeometry[] = [
+      // Lower white rocker sill & tub floor
+      transformedGeo(new THREE.BoxGeometry(1.82, 0.18, 4.32), 0, 0.62, 0.0),
+      // Front left & right white fenders flanking the center green hood
+      transformedGeo(new THREE.BoxGeometry(0.36, 0.62, 1.38), -0.73, 1.02, -1.52),
+      transformedGeo(new THREE.BoxGeometry(0.36, 0.62, 1.38), 0.73, 1.02, -1.52),
+      // White upper front valance below grille / around headlights
+      transformedGeo(new THREE.BoxGeometry(1.78, 0.18, 0.14), 0, 0.78, -2.14),
+      // Rear left & right white quarter panels behind rear green doors
+      transformedGeo(new THREE.BoxGeometry(0.18, 0.64, 1.08), -0.82, 1.02, 1.62),
+      transformedGeo(new THREE.BoxGeometry(0.18, 0.64, 1.08), 0.82, 1.02, 1.62),
+      // Full white rear lower tailgate body & spare carrier backing
+      transformedGeo(new THREE.BoxGeometry(1.8, 0.68, 0.28), 0, 1.04, 2.02),
+      // Upper cabin pillars: A-pillars (slanted), B-pillars, C-pillars, D-pillars + header bar
+      transformedGeo(new THREE.BoxGeometry(0.11, 0.78, 0.12), -0.84, 1.65, -0.68, -0.34),
+      transformedGeo(new THREE.BoxGeometry(0.11, 0.78, 0.12), 0.84, 1.65, -0.68, -0.34),
+      transformedGeo(new THREE.BoxGeometry(0.1, 0.72, 0.13), -0.84, 1.66, 0.04),
+      transformedGeo(new THREE.BoxGeometry(0.1, 0.72, 0.13), 0.84, 1.66, 0.04),
+      transformedGeo(new THREE.BoxGeometry(0.1, 0.72, 0.15), -0.84, 1.66, 1.04),
+      transformedGeo(new THREE.BoxGeometry(0.1, 0.72, 0.15), 0.84, 1.66, 1.04),
+      transformedGeo(new THREE.BoxGeometry(0.16, 0.72, 0.18), -0.82, 1.66, 2.07),
+      transformedGeo(new THREE.BoxGeometry(0.16, 0.72, 0.18), 0.82, 1.66, 2.07),
+      // Upper tailgate window header + side window upper rails
+      transformedGeo(new THREE.BoxGeometry(1.76, 0.11, 0.14), 0, 1.98, 2.08),
+      transformedGeo(new THREE.BoxGeometry(0.12, 0.09, 2.7), -0.84, 1.98, 0.76),
+      transformedGeo(new THREE.BoxGeometry(0.12, 0.09, 2.7), 0.84, 1.98, 0.76),
+      // Full crisp flat white G-Class roof cap
+      transformedGeo(new THREE.BoxGeometry(1.78, 0.09, 2.74), 0, 2.04, 0.74),
+    ];
+    const whiteBodyMesh = new THREE.Mesh(mergeClean(whiteGeos), whiteBodyMat);
+    whiteBodyMesh.castShadow = true;
+    whiteBodyMesh.receiveShadow = true;
+
+    // 2. Gendarmerie Forest-Green Hood + Side Door Slabs + Upper Nose Trim
+    const greenGeos: THREE.BufferGeometry[] = [
+      // Wide raised center hood top & slanted engine deck between the white fenders
+      transformedGeo(new THREE.BoxGeometry(1.12, 0.56, 1.36), 0, 1.04, -1.5),
+      transformedGeo(new THREE.BoxGeometry(1.1, 0.09, 1.34), 0, 1.345, -1.52, 0.035),
+      // Left & right green front + rear door panels (forming clean belt between z=-0.82 and z=+1.06)
+      transformedGeo(new THREE.BoxGeometry(0.18, 0.62, 1.88), -0.82, 1.01, 0.12),
+      transformedGeo(new THREE.BoxGeometry(0.18, 0.62, 1.88), 0.82, 1.01, 0.12),
+      // Green cowl top strip directly in front of windshield wipers
+      transformedGeo(new THREE.BoxGeometry(1.66, 0.06, 0.22), 0, 1.34, -0.78),
+    ];
+    const greenLiveryMesh = new THREE.Mesh(mergeClean(greenGeos), gendarmeGreenMat);
+    greenLiveryMesh.castShadow = true;
+    greenLiveryMesh.receiveShadow = true;
+
+    // Crisp Hood Gendarmerie Crest + Left & Right Door Decals ("الدرك الوطني") + Rear Tailgate Plaque
+    const hoodCrest = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.46), makeHoodCrestMat());
+    hoodCrest.rotation.x = -Math.PI / 2 + 0.035;
+    hoodCrest.position.set(0, 1.398, -1.68);
+
+    const doorPanelR = new THREE.Mesh(new THREE.PlaneGeometry(1.86, 0.6), makeArabicDoorDecalMat(true));
+    doorPanelR.position.set(0.918, 1.01, 0.12);
+    doorPanelR.rotation.y = Math.PI / 2;
+
+    const doorPanelL = new THREE.Mesh(new THREE.PlaneGeometry(1.86, 0.6), makeArabicDoorDecalMat(false));
+    doorPanelL.position.set(-0.918, 1.01, 0.12);
+    doorPanelL.rotation.y = -Math.PI / 2;
+
+    const rearPlateDecal = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.22), makeRearGatePlateMat());
+    rearPlateDecal.position.set(0.46, 1.12, 2.172);
+
+    // Front Algerian Gendarmerie license plate bezel & plate on front steel bumper
+    const frontPlateBg = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.11, 0.04), whiteBodyMat);
+    frontPlateBg.position.set(0, 0.56, -2.385);
+
+    g.add(whiteBodyMesh, greenLiveryMesh, hoodCrest, doorPanelR, doorPanelL, rearPlateDecal, frontPlateBg);
+
+    // 3. Matte Black Hardware: Chassis Rails, Axles, Bumpers, Wheel Arch Flares,
+    //    Mercedes Grille Box, Side Steps, External Hinges, A-Pillar Air Snorkel,
+    //    Windshield Stone-Guard Visor, and Rear Riot-Mesh Window Grilles
+    const trimGeos: THREE.BufferGeometry[] = [
+      // Underbody frame rails + axles + diffs
+      transformedGeo(new THREE.BoxGeometry(1.1, 0.16, 4.15), 0, 0.48, 0.0),
+      transformedGeo(new THREE.CylinderGeometry(0.055, 0.055, 1.72, 8), 0, 0.42, -1.42, 0, 0, Math.PI / 2),
+      transformedGeo(new THREE.CylinderGeometry(0.055, 0.055, 1.72, 8), 0, 0.42, 1.36, 0, 0, Math.PI / 2),
+      // Heavy steel front bumper + push bar pad + rear steel bumper + mudflaps
+      transformedGeo(new THREE.BoxGeometry(1.98, 0.22, 0.28), 0, 0.56, -2.24),
+      transformedGeo(new THREE.BoxGeometry(0.82, 0.14, 0.06), 0, 0.68, -2.35), // center front brush pad
+      transformedGeo(new THREE.BoxGeometry(1.96, 0.22, 0.26), 0, 0.56, 2.2),
+      // Left & right side running boards & rear mudflaps
+      transformedGeo(new THREE.BoxGeometry(0.18, 0.06, 1.84), -0.96, 0.5, 0.04),
+      transformedGeo(new THREE.BoxGeometry(0.18, 0.06, 1.84), 0.96, 0.5, 0.04),
+      transformedGeo(new THREE.BoxGeometry(0.28, 0.24, 0.04), -0.82, 0.34, 1.92),
+      transformedGeo(new THREE.BoxGeometry(0.28, 0.24, 0.04), 0.82, 0.34, 1.92),
+      // Front Mercedes Radiator Grille housing + 3 horizontal grille slats + headlight buckets
+      transformedGeo(new THREE.BoxGeometry(0.96, 0.42, 0.14), 0, 1.07, -2.17),
+      transformedGeo(new THREE.BoxGeometry(0.36, 0.4, 0.12), -0.7, 1.07, -2.17),
+      transformedGeo(new THREE.BoxGeometry(0.36, 0.4, 0.12), 0.7, 1.07, -2.17),
+      // Side mirrors on front door A-pillar corners
+      transformedGeo(new THREE.BoxGeometry(0.18, 0.13, 0.1), -0.99, 1.37, -0.76, 0, 0.2, 0),
+      transformedGeo(new THREE.BoxGeometry(0.18, 0.13, 0.1), 0.99, 1.37, -0.76, 0, -0.2, 0),
+      // Raised A-pillar Air Intake Snorkel on right (+X) side + top forward scoop
+      transformedGeo(new THREE.BoxGeometry(0.1, 0.12, 0.56), 0.94, 1.24, -1.04),
+      transformedGeo(new THREE.CylinderGeometry(0.055, 0.06, 0.82, 8), 0.94, 1.66, -0.68, -0.34),
+      transformedGeo(new THREE.BoxGeometry(0.14, 0.16, 0.18), 0.94, 2.04, -0.54),
+      // Windshield wire stone-guard visor frame (above front windshield)
+      transformedGeo(new THREE.BoxGeometry(1.66, 0.045, 0.045), 0, 2.04, -0.56),
+      transformedGeo(new THREE.BoxGeometry(1.66, 0.045, 0.045), 0, 1.88, -0.94),
+      transformedGeo(new THREE.BoxGeometry(0.045, 0.045, 0.42), -0.82, 1.96, -0.75, -0.38),
+      transformedGeo(new THREE.BoxGeometry(0.045, 0.045, 0.42), 0.82, 1.96, -0.75, -0.38),
+      // Lightbar mounting bridge
+      transformedGeo(new THREE.BoxGeometry(0.34, 0.12, 0.34), 0, 2.13, -0.18),
+    ];
+
+    // Visor stone-guard vertical mesh ribs + wiper blades
+    for (let r = -3; r <= 3; r++) {
+      trimGeos.push(transformedGeo(new THREE.BoxGeometry(0.025, 0.025, 0.42), r * 0.22, 1.96, -0.75, -0.38));
+    }
+    for (const wx of [-0.34, 0.24]) {
+      trimGeos.push(transformedGeo(new THREE.BoxGeometry(0.42, 0.024, 0.03), wx, 1.4, -0.82, 0, 0, 0.14));
+    }
+
+    // 4 Squared Flared G-Class Wheel Arch Fender Flares
+    for (const sx of [-0.95, 0.95]) {
+      for (const wz of [-1.42, 1.36]) {
+        // Horizontal top arch eyebrow + front & rear angled flare legs
+        trimGeos.push(
+          transformedGeo(new THREE.BoxGeometry(0.16, 0.08, 0.64), sx, 0.97, wz),
+          transformedGeo(new THREE.BoxGeometry(0.16, 0.32, 0.09), sx, 0.78, wz - 0.36, 0.42),
+          transformedGeo(new THREE.BoxGeometry(0.16, 0.32, 0.09), sx, 0.78, wz + 0.36, -0.42)
+        );
+      }
+      // Protective riot mesh grilles over the rear passenger & cargo windows (z = +0.12..+1.96)
+      for (const gx of [0.895]) {
+        const xPos = sx < 0 ? -gx : gx;
+        trimGeos.push(
+          transformedGeo(new THREE.BoxGeometry(0.03, 0.04, 1.84), xPos, 1.34, 1.04),
+          transformedGeo(new THREE.BoxGeometry(0.03, 0.04, 1.84), xPos, 1.92, 1.04)
+        );
+        for (let gz = 0.2; gz <= 1.96; gz += 0.24) {
+          trimGeos.push(transformedGeo(new THREE.BoxGeometry(0.026, 0.58, 0.026), xPos, 1.63, gz));
+        }
+        for (const gy of [1.52, 1.72]) {
+          trimGeos.push(transformedGeo(new THREE.BoxGeometry(0.026, 0.026, 1.84), xPos, gy, 1.04));
+        }
+      }
+      // Exposed G-Class door hinges
+      for (const hz of [-0.76, 0.12]) {
+        for (const hy of [0.86, 1.18]) {
+          trimGeos.push(transformedGeo(new THREE.BoxGeometry(0.05, 0.055, 0.06), sx < 0 ? -0.92 : 0.92, hy, hz));
+        }
+      }
+    }
+
+    const trimMesh = new THREE.Mesh(mergeClean(trimGeos), matteBlackTrimMat);
+    trimMesh.castShadow = true;
+    g.add(trimMesh);
+
+    // 4. Tinted Cabin Greenhouse Glass (Slanted Windshield, Front/Rear Side Windows, Rear Glass)
+    const windshieldGlass = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.66, 0.05), heliGlassMat);
+    windshieldGlass.position.set(0, 1.67, -0.7);
+    windshieldGlass.rotation.x = -0.34;
+    const cabinGlassCore = new THREE.Mesh(new THREE.BoxGeometry(1.68, 0.62, 2.52), heliGlassMat);
+    cabinGlassCore.position.set(0, 1.65, 0.74);
+    g.add(windshieldGlass, cabinGlassCore);
+
+    // 5. Chrome Mercedes 3-Pointed Star Front Grille Emblem & Horizontal Slats
+    const slatGeos: THREE.BufferGeometry[] = [
+      transformedGeo(new THREE.BoxGeometry(0.88, 0.03, 0.04), 0, 1.19, -2.23),
+      transformedGeo(new THREE.BoxGeometry(0.88, 0.03, 0.04), 0, 1.07, -2.23),
+      transformedGeo(new THREE.BoxGeometry(0.88, 0.03, 0.04), 0, 0.95, -2.23),
+    ];
+    const starRing = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.016, 8, 18), chromeSilverMat);
+    starRing.position.set(0, 1.07, -2.25);
+    const starSpokeTop = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.115, 0.02), chromeSilverMat);
+    starSpokeTop.position.set(0, 1.125, -2.25);
+    const starSpokeL = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.115, 0.02), chromeSilverMat);
+    starSpokeL.position.set(-0.048, 1.042, -2.25);
+    starSpokeL.rotation.z = -2.094;
+    const starSpokeR = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.115, 0.02), chromeSilverMat);
+    starSpokeR.position.set(0.048, 1.042, -2.25);
+    starSpokeR.rotation.z = 2.094;
+    const grilleSlats = new THREE.Mesh(mergeClean(slatGeos), chromeSilverMat);
+    g.add(grilleSlats, starRing, starSpokeTop, starSpokeL, starSpokeR);
+
+    // Front Circular Headlamps + Signature Orange Fender-Top Indicators + Rear Taillights + License Plate
+    for (const sx of [-1, 1]) {
+      const lampRing = new THREE.Mesh(new THREE.CylinderGeometry(0.125, 0.125, 0.05, 14), chromeSilverMat);
+      lampRing.rotation.x = Math.PI / 2;
+      lampRing.position.set(sx * 0.7, 1.07, -2.23);
+      const lampCore = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.06, 14), headlightLensMat);
+      lampCore.rotation.x = Math.PI / 2;
+      lampCore.position.set(sx * 0.7, 1.07, -2.235);
+      const headGlow = makeGlowSprite(0xfef9c3, 0.85, 0.52);
+      headGlow.position.set(sx * 0.7, 1.07, -2.35);
+
+      // Iconic G-Wagen fender-top orange blinker pods
+      const podBase = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.045, 0.14), matteBlackTrimMat);
+      podBase.position.set(sx * 0.78, 1.345, -1.96);
+      const podAmber = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.055, 0.11), orangeIndicatorMat);
+      podAmber.position.set(sx * 0.78, 1.385, -1.96);
+
+      // Rear taillights
+      const tailRed = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.095, 0.06), tailRedMat);
+      tailRed.position.set(sx * 0.73, 0.86, 2.17);
+      const tailGlow = makeGlowSprite(0xef4444, 0.65, 0.42);
+      tailGlow.position.set(sx * 0.73, 0.86, 2.26);
+
+      g.add(lampRing, lampCore, headGlow, podBase, podAmber, tailRed, tailGlow);
+    }
+
+    // 6. Roof Blue / Red Police Emergency Strobe Lightbar (pulsed in animateVehicleParts)
+    const strobeBlue = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.115, 0.3), strobeBlueMat);
+    strobeBlue.name = 'strobeBlue';
+    strobeBlue.position.set(-0.4, 2.14, -0.18);
+    const strobeBlueGlow = makeGlowSprite(0x3b82f6, 1.35, 0.72);
+    strobeBlueGlow.name = 'strobeBlueGlow';
+    strobeBlueGlow.position.set(-0.4, 2.17, -0.18);
+
+    const strobeRed = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.115, 0.3), strobeRedMat);
+    strobeRed.name = 'strobeRed';
+    strobeRed.position.set(0.4, 2.14, -0.18);
+    const strobeRedGlow = makeGlowSprite(0xef4444, 1.35, 0.72);
+    strobeRedGlow.name = 'strobeRedGlow';
+    strobeRedGlow.position.set(0.4, 2.17, -0.18);
+    g.add(strobeBlue, strobeBlueGlow, strobeRed, strobeRedGlow);
+
+    // 7. 4 Chunky Faceted Off-Road 4x4 Wheels (Steerable Front + Driven Rolling Wheels) + Tailgate Spare Tire
+    const tireGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.26, 12);
+    tireGeo.rotateZ(Math.PI / 2);
+    const rimGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.275, 10);
+    rimGeo.rotateZ(Math.PI / 2);
+    const hubCapGeo = new THREE.CylinderGeometry(0.075, 0.075, 0.295, 8);
+    hubCapGeo.rotateZ(Math.PI / 2);
+    const spokeGeos: THREE.BufferGeometry[] = [];
+    for (let s = 0; s < 5; s++) {
+      const ang = (s * Math.PI * 2) / 5;
+      spokeGeos.push(
+        transformedGeo(new THREE.BoxGeometry(0.285, 0.045, 0.22), 0, Math.sin(ang) * 0.11, Math.cos(ang) * 0.11, -ang)
+      );
+    }
+    const spokesGeo = mergeClean(spokeGeos);
+
+    const wheelCoords: Array<[number, number, string | null]> = [
+      [-0.92, -1.42, 'steerFL'],
+      [0.92, -1.42, 'steerFR'],
+      [-0.92, 1.36, null],
+      [0.92, 1.36, null],
+    ];
+    wheelCoords.forEach(([wx, wz, steerName], idx) => {
+      const wGroup = new THREE.Group();
+      wGroup.name = `wheel${idx}`;
+      const tireMesh = new THREE.Mesh(tireGeo, tireRubberMat);
+      tireMesh.castShadow = true;
+      const rimMesh = new THREE.Mesh(rimGeo, alloyRimMat);
+      const spokesMesh = new THREE.Mesh(spokesGeo, chromeSilverMat);
+      const capMesh = new THREE.Mesh(hubCapGeo, chromeSilverMat);
+      wGroup.add(tireMesh, rimMesh, spokesMesh, capMesh);
+
+      if (steerName) {
+        const steerPivot = new THREE.Group();
+        steerPivot.name = steerName;
+        steerPivot.position.set(wx, 0.42, wz);
+        steerPivot.add(wGroup);
+        g.add(steerPivot);
+      } else {
+        wGroup.position.set(wx, 0.42, wz);
+        g.add(wGroup);
+      }
+    });
+
+    // Rear Tailgate-Mounted Spare Tire + Matte-Black Hub Cover
+    const spareTire = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.24, 12), tireRubberMat);
+    spareTire.rotation.x = Math.PI / 2;
+    spareTire.position.set(-0.34, 1.12, 2.26);
+    spareTire.castShadow = true;
+    const spareHub = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.21, 0.26, 10), matteBlackTrimMat);
+    spareHub.rotation.x = Math.PI / 2;
+    spareHub.position.set(-0.34, 1.12, 2.26);
+    g.add(spareTire, spareHub);
+
+    // 8. Low-Profile Tactical Roof Pintle 7.62mm MG & 40mm Grenade Launcher
+    const turretPivot = new THREE.Group();
+    turretPivot.name = 'turretPivot';
+    turretPivot.position.set(0, 2.1, 0.76);
+    const pintleRing = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 0.08, 10), matteBlackTrimMat);
+    const mgBody = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.12, 0.56), alloyRimMat);
+    mgBody.position.set(0, 0.16, -0.14);
+    const mgBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.62, 7), alloyRimMat);
+    mgBarrel.rotation.x = Math.PI / 2;
+    mgBarrel.position.set(0, 0.17, -0.68);
+    const riotTube = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.046, 0.38, 8), matteBlackTrimMat);
+    riotTube.rotation.x = Math.PI / 2;
+    riotTube.position.set(-0.14, 0.16, -0.25);
+
+    const muzzle = new THREE.Object3D();
+    muzzle.name = 'muzzle';
+    muzzle.position.set(0, 0.17, -1.04);
+
+    const missileMuzzle = new THREE.Object3D();
+    missileMuzzle.name = 'missileMuzzle';
+    missileMuzzle.position.set(-0.14, 0.16, -0.5);
+
+    turretPivot.add(pintleRing, mgBody, mgBarrel, riotTube, muzzle, missileMuzzle);
+    g.add(turretPivot, getShadowDisc(2.95));
     return g;
   }
 

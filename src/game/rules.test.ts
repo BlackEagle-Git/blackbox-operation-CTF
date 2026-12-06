@@ -8,6 +8,7 @@ import {
   ARMOR_MAX,
   canUnlockWhitebox,
   canUseBlindFireCornerCamera,
+  canWeaponBlindFirePeek,
   CHINA_ROBOT_DOG_DAMAGE,
   CHINA_ROBOT_DOG_DURATION_MS,
   CHINA_ROBOT_DOG_MAX_HP,
@@ -48,13 +49,33 @@ import {
   MINE_BLAST_RADIUS,
   normalizePeekStance,
   OTHER_SNIPER_DAMAGE,
+  PEEK_DOUBLE_TAP_WINDOW_MS,
   resolvePeekSideFromCode,
   RUSSIA_CRUISE_DAMAGE,
   RUSSIA_CRUISE_RADIUS,
+  sanitizePeekStanceForWeapon,
   SESSION_RULE_AGREEMENT,
   SNIPER_LETHAL_HEADSHOT_DAMAGE,
   stepPeekStateOnTap,
+  AA_HOMING_SPEED,
+  AA_HOMING_TURN_RATE_RAD,
+  AA_PROXIMITY_FUZE_RADIUS,
+  acquireAaTarget,
+  canVehicleDeployFlares,
+  computeSu30BombReleaseVelocity,
+  FLARE_COOLDOWN_MS,
+  FLARE_DURATION_MS,
+  HOMING_AA_WEAPONS,
+  isAerialVehicle,
+  isBomberVehicle,
+  isHomingAaWeapon,
+  stepAaHomingVelocity,
   stepWwiiiRadiationTick,
+  SU30_BOMB_GRAVITY,
+  applyPotatoHeal,
+  canEatPotatoHeal,
+  POTATO_EAT_COOLDOWN_MS,
+  POTATO_HEAL_HP,
   UK_FPV_BLAST_DAMAGE,
   UK_FPV_MAX_DURATION_MS,
   USA_F35_STRIKE_DAMAGE,
@@ -69,6 +90,11 @@ import {
 import {
   AWM_SAMPLE_URL,
   BARRETT_SAMPLE_URL,
+  computeRemoteVehicleAcousticMix,
+  EVIL_EYES_FEMALE_VOICE_URL,
+  EVIL_EYES_MALE_VOICE_URL,
+  getEvilEyesVoiceSampleUrl,
+  getVehicleAudibleRange,
   getWeaponAudioSampleSpec,
 } from './audio.ts';
 import {
@@ -187,6 +213,10 @@ test('country-specific arsenals isolate national weapons, 10s Evil Eyes, and cou
 
   assert.equal(EVIL_EYES_COOLDOWN_MS, 10 * 1000);
   assert.equal(EVIL_EYES_FREEZE_MS, 10 * 1000);
+  assert.equal(EVIL_EYES_MALE_VOICE_URL, '/assets/aistudio/m_2d6b2409.wav');
+  assert.equal(EVIL_EYES_FEMALE_VOICE_URL, '/assets/aistudio/f_453f2c93.wav');
+  assert.equal(getEvilEyesVoiceSampleUrl('male'), EVIL_EYES_MALE_VOICE_URL);
+  assert.equal(getEvilEyesVoiceSampleUrl('female'), EVIL_EYES_FEMALE_VOICE_URL);
 
   assert.equal(getCountryRespawnSpec('usa').seconds, 60);
   assert.equal(getCountryRespawnSpec('russia').seconds, 60);
@@ -498,6 +528,58 @@ test('tactical peek (Q/E & AZERTY A/E), double-tap blind fire (QQ/EE), and USA/R
 
   assert.equal(normalizePeekStance('blind_left'), 'blind_left');
   assert.equal(normalizePeekStance('invalid'), 'none');
+
+  // Heavy weapons (snipers, RPGs, Igla/AA equivalents, mines, potato) CANNOT double-peek blind-fire,
+  // whereas rifles and shotguns CAN double-peek, and ALL weapons can single-peek.
+  for (const rifleOrShotgun of [
+    'ak47',
+    'ak74m',
+    'saiga12',
+    'm4',
+    'm16',
+    'scar',
+    'm1014',
+    'qbz95',
+    'qbz191',
+    'qbs09',
+    'l85a3',
+    'l119a2',
+    'l128a1',
+    'shotgun',
+  ] as const) {
+    assert.equal(canWeaponBlindFirePeek(rifleOrShotgun), true);
+    assert.equal(sanitizePeekStanceForWeapon('blind_left', rifleOrShotgun), 'blind_left');
+    assert.equal(sanitizePeekStanceForWeapon('peek_left', rifleOrShotgun), 'peek_left');
+  }
+
+  for (const heavyWeapon of [
+    'svd',
+    'barrett',
+    'qbu88',
+    'awm',
+    'rpg',
+    'pf89',
+    'nlaw',
+    'igla',
+    'aa',
+    'qw2',
+    'starstreak',
+    'mine',
+    'potato',
+  ] as const) {
+    assert.equal(canWeaponBlindFirePeek(heavyWeapon), false);
+    assert.equal(sanitizePeekStanceForWeapon('blind_left', heavyWeapon), 'none');
+    assert.equal(sanitizePeekStanceForWeapon('blind_right', heavyWeapon), 'none');
+    assert.equal(sanitizePeekStanceForWeapon('peek_left', heavyWeapon), 'peek_left');
+    assert.equal(sanitizePeekStanceForWeapon('peek_right', heavyWeapon), 'peek_right');
+  }
+
+  // Rapid QQ while holding a heavy weapon (allowBlindFire = false) peeks left on 1st tap then returns to center, never entering blind_left
+  let heavyPeek = createInitialPeekState();
+  heavyPeek = stepPeekStateOnTap(heavyPeek, 'left', 1000, PEEK_DOUBLE_TAP_WINDOW_MS, false);
+  assert.equal(heavyPeek.stance, 'peek_left');
+  heavyPeek = stepPeekStateOnTap(heavyPeek, 'left', 1120, PEEK_DOUBLE_TAP_WINDOW_MS, false);
+  assert.equal(heavyPeek.stance, 'none');
 });
 
 test('WWIII v1.2.0: T-90 Panzer, Russian Nuclear Handler, crush scaling, 50% corner hit, and -1 radiation drain', () => {
@@ -546,6 +628,348 @@ test('WWIII v1.2.0: T-90 Panzer, Russian Nuclear Handler, crush scaling, 50% cor
   assert.equal(isPickupAllowedInWwiii('armor'), false);
   assert.equal(isPickupAllowedInWwiii('campfire'), false);
 });
+
+test('remote vehicle spatial acoustics model approach, nearby roar, fade out, stereo direction, and Doppler shift', () => {
+  assert.equal(getVehicleAudibleRange('none'), 0);
+  assert.ok(getVehicleAudibleRange('f35') > getVehicleAudibleRange('blackhawk'));
+  assert.ok(getVehicleAudibleRange('blackhawk') > getVehicleAudibleRange('kamikaze_drone'));
+  assert.ok(getVehicleAudibleRange('kamikaze_drone') >= 150);
+
+  const listener = { x: 0, y: 1.7, z: 0, yaw: 0 }; // facing North (-Z), Right is +X
+
+  // Distance falloff + air-absorption opening as a kamikaze drone approaches, gets close, and flies past range
+  const droneNear = computeRemoteVehicleAcousticMix(listener, {
+    id: 'd1',
+    vehicleId: 'kamikaze_drone',
+    x: 8,
+    y: 4,
+    z: -4,
+    vx: -20,
+    vy: 0,
+    vz: 0,
+  });
+  const droneMid = computeRemoteVehicleAcousticMix(listener, {
+    id: 'd1',
+    vehicleId: 'kamikaze_drone',
+    x: 55,
+    y: 12,
+    z: 0,
+    vx: -20,
+    vy: 0,
+    vz: 0,
+  });
+  const droneFar = computeRemoteVehicleAcousticMix(listener, {
+    id: 'd1',
+    vehicleId: 'kamikaze_drone',
+    x: 130,
+    y: 15,
+    z: 0,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+  });
+  const droneOutOfRange = computeRemoteVehicleAcousticMix(listener, {
+    id: 'd1',
+    vehicleId: 'kamikaze_drone',
+    x: 200,
+    y: 15,
+    z: 0,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+  });
+
+  assert.ok(droneNear.gain > droneMid.gain && droneMid.gain > droneFar.gain && droneFar.gain > 0);
+  assert.equal(droneOutOfRange.gain, 0);
+  assert.ok(droneNear.airLowpassHz > droneMid.airLowpassHz && droneMid.airLowpassHz > droneFar.airLowpassHz);
+
+  // Stereo pan matches listener heading (+X is right, -X is left, straight ahead is centered)
+  const rightChopper = computeRemoteVehicleAcousticMix(listener, {
+    id: 'heli',
+    vehicleId: 'blackhawk',
+    x: 35,
+    y: 12,
+    z: 0,
+  });
+  const leftChopper = computeRemoteVehicleAcousticMix(listener, {
+    id: 'heli',
+    vehicleId: 'blackhawk',
+    x: -35,
+    y: 12,
+    z: 0,
+  });
+  const aheadChopper = computeRemoteVehicleAcousticMix(listener, {
+    id: 'heli',
+    vehicleId: 'blackhawk',
+    x: 0,
+    y: 12,
+    z: -35,
+  });
+  assert.ok(rightChopper.pan > 0.75);
+  assert.ok(leftChopper.pan < -0.75);
+  assert.ok(Math.abs(aheadChopper.pan) < 0.05);
+
+  // Doppler pitch raises on approach and drops when going away
+  const jetIncoming = computeRemoteVehicleAcousticMix(listener, {
+    id: 'jet1',
+    vehicleId: 'f35',
+    x: 0,
+    y: 25,
+    z: -80,
+    vx: 0,
+    vy: 0,
+    vz: 65,
+    afterburner: true,
+  });
+  const jetLeaving = computeRemoteVehicleAcousticMix(listener, {
+    id: 'jet1',
+    vehicleId: 'f35',
+    x: 0,
+    y: 25,
+    z: -80,
+    vx: 0,
+    vy: 0,
+    vz: -65,
+    afterburner: true,
+  });
+  assert.ok(jetIncoming.dopplerRatio > 1.08);
+  assert.ok(jetLeaving.dopplerRatio < 0.92);
+});
+
+test('AA weapons lock & track aircraft/drones, F-35/Su-57 deploy flares exclusively, and Su-30 drops gravity bombs', () => {
+  // All 4 AA missiles are homing, while RPG/PF89/NLAW/rifles are not
+  assert.deepEqual([...HOMING_AA_WEAPONS], ['igla', 'aa', 'qw2', 'starstreak']);
+  for (const w of HOMING_AA_WEAPONS) {
+    assert.equal(isHomingAaWeapon(w), true);
+  }
+  assert.equal(isHomingAaWeapon('rpg'), false);
+  assert.equal(isHomingAaWeapon('pf89'), false);
+  assert.equal(isHomingAaWeapon('nlaw'), false);
+  assert.equal(isHomingAaWeapon('ak47'), false);
+
+  // Aerial vehicle classification & exclusive F-35 / Su-57 flare capability
+  assert.equal(isAerialVehicle('f35'), true);
+  assert.equal(isAerialVehicle('su57'), true);
+  assert.equal(isAerialVehicle('mig29'), true);
+  assert.equal(isAerialVehicle('su30'), true);
+  assert.equal(isAerialVehicle('blackhawk'), true);
+  assert.equal(isAerialVehicle('armed_drone'), true);
+  assert.equal(isAerialVehicle('kamikaze_drone'), true);
+  assert.equal(isAerialVehicle('t90'), false);
+  assert.equal(isAerialVehicle('kamikaze_car'), false);
+  assert.equal(isAerialVehicle('nuclear_truck'), false);
+  assert.equal(isAerialVehicle('none'), false);
+
+  assert.equal(canVehicleDeployFlares('f35'), true);
+  assert.equal(canVehicleDeployFlares('su57'), true);
+  assert.equal(canVehicleDeployFlares('mig29'), false);
+  assert.equal(canVehicleDeployFlares('su30'), false);
+  assert.equal(canVehicleDeployFlares('blackhawk'), false);
+  assert.equal(canVehicleDeployFlares('armed_drone'), false);
+  assert.equal(canVehicleDeployFlares('kamikaze_drone'), false);
+  assert.equal(canVehicleDeployFlares('t90'), false);
+  assert.equal(canVehicleDeployFlares('none'), false);
+  assert.ok(FLARE_DURATION_MS >= 2500 && FLARE_COOLDOWN_MS > FLARE_DURATION_MS);
+
+  // Su-30 uses a gravity bomb bay instead of missiles
+  assert.equal(isBomberVehicle('su30'), true);
+  assert.equal(isBomberVehicle('f35'), false);
+  assert.equal(isBomberVehicle('su57'), false);
+  assert.equal(isBomberVehicle('mig29'), false);
+  assert.equal(VEHICLES.su30.secondaryWeaponName, 'FAB-500 Gravity Bomb Bay');
+
+  // Target acquisition ignores dead/ground entities and picks aligned aerial target
+  const acquired = acquireAaTarget(
+    { x: 0, y: 2, z: 0 },
+    { dx: 0, dy: 0.35, dz: -1 },
+    [
+      { id: 'tank1', vehicleId: 't90', x: 0, y: 1, z: -40, alive: true },
+      { id: 'deadJet', vehicleId: 'su30', x: 0, y: 40, z: -100, alive: false },
+      { id: 'flanker', vehicleId: 'su30', x: 10, y: 44, z: -120, vx: 38, vy: 2, vz: -15, alive: true },
+      { id: 'behindDrone', vehicleId: 'kamikaze_drone', x: 0, y: 22, z: 50, alive: true },
+    ]
+  );
+  assert.equal(acquired?.id, 'flanker');
+
+  // Multi-step homing pursuit catches maneuvering MiG-29 / Su-30 / drones with no flares
+  for (const targetSpec of [
+    { name: 'mig29', start: { x: 20, y: 55, z: -145 }, vel: { vx: 42, vy: 4, vz: 18 } },
+    { name: 'kamikaze_drone', start: { x: -15, y: 28, z: -95 }, vel: { vx: -22, vy: -3, vz: 16 } },
+  ]) {
+    let px = 0;
+    let py = 2;
+    let pz = 0;
+    let vx = 0;
+    let vy = 40;
+    let vz = -AA_HOMING_SPEED;
+    let tx = targetSpec.start.x;
+    let ty = targetSpec.start.y;
+    let tz = targetSpec.start.z;
+    let detonated = false;
+    const dt = 1 / 60;
+    for (let step = 0; step < 300; step++) {
+      tx += targetSpec.vel.vx * dt;
+      ty += targetSpec.vel.vy * dt;
+      tz += targetSpec.vel.vz * dt;
+      const g = stepAaHomingVelocity({
+        px,
+        py,
+        pz,
+        vx,
+        vy,
+        vz,
+        tx,
+        ty,
+        tz,
+        tvx: targetSpec.vel.vx,
+        tvy: targetSpec.vel.vy,
+        tvz: targetSpec.vel.vz,
+        targetHasFlares: false,
+        dt,
+        speed: AA_HOMING_SPEED,
+        turnRateRad: AA_HOMING_TURN_RATE_RAD,
+        proximityRadius: AA_PROXIMITY_FUZE_RADIUS,
+      });
+      assert.equal(g.decoyed, false);
+      if (g.proximityDetonate) {
+        detonated = true;
+        break;
+      }
+      vx = g.vx;
+      vy = g.vy;
+      vz = g.vz;
+      px += vx * dt;
+      py += vy * dt;
+      pz += vz * dt;
+    }
+    assert.equal(detonated, true, `AA missile must catch ${targetSpec.name} with no flares`);
+  }
+
+  // F-35 / Su-57 flare deployment decoys the missile off course and avoids impact
+  const decoyed = stepAaHomingVelocity({
+    px: 0,
+    py: 20,
+    pz: -40,
+    vx: 0,
+    vy: 15,
+    vz: -115,
+    tx: 0,
+    ty: 28,
+    tz: -80,
+    targetHasFlares: true,
+    dt: 1 / 60,
+  });
+  assert.equal(decoyed.decoyed, true);
+  assert.equal(decoyed.proximityDetonate, false);
+  assert.ok(decoyed.vy < 0, 'Decoyed AA missile dives downward off aircraft heat');
+
+  // Su-30 gravity bomb drops downward under SU30_BOMB_GRAVITY and hits the ground
+  const rel = computeSu30BombReleaseVelocity(48, 3, -20, 0.9, -0.4);
+  assert.ok(rel.vy < 0, 'Released Su-30 bomb starts descending immediately');
+  let bx = 0;
+  let by = 48;
+  let bz = 0;
+  let bvx = rel.vx;
+  let bvy = rel.vy;
+  let bvz = rel.vz;
+  let hitGround = false;
+  for (let s = 0; s < 300; s++) {
+    const dt = 1 / 60;
+    bvy -= SU30_BOMB_GRAVITY * dt;
+    bx += bvx * dt;
+    by += bvy * dt;
+    bz += bvz * dt;
+    if (by <= 0) {
+      hitGround = true;
+      break;
+    }
+  }
+  assert.equal(hitGround, true);
+  assert.ok(Math.hypot(bx, bz) > 20, 'Gravity bomb retains forward momentum while falling to ground');
+});
+
+test('Algerian soldiers can eat Batata potatoes to heal +2 HP per bite and respect eligibility & maxHp cap', () => {
+  assert.equal(POTATO_HEAL_HP, 2);
+  assert.ok(POTATO_EAT_COOLDOWN_MS >= 300);
+
+  // Eligible: alive, unfrozen Algerian operative on foot holding Batata
+  assert.equal(
+    canEatPotatoHeal({ country: 'algeria', vehicleId: 'none', weaponId: 'potato', alive: true, frozen: false }),
+    true
+  );
+
+  // Ineligible: other nations, non-potato weapons, inside vehicle, dead, or frozen
+  assert.equal(
+    canEatPotatoHeal({ country: 'usa', vehicleId: 'none', weaponId: 'potato', alive: true }),
+    false
+  );
+  assert.equal(
+    canEatPotatoHeal({ country: 'russia', vehicleId: 'none', weaponId: 'potato', alive: true }),
+    false
+  );
+  assert.equal(
+    canEatPotatoHeal({ country: 'algeria', vehicleId: 'none', weaponId: 'ak47', alive: true }),
+    false
+  );
+  assert.equal(
+    canEatPotatoHeal({ country: 'algeria', vehicleId: 't90', weaponId: 'potato', alive: true }),
+    false
+  );
+  assert.equal(
+    canEatPotatoHeal({ country: 'algeria', vehicleId: 'none', weaponId: 'potato', alive: false }),
+    false
+  );
+  assert.equal(
+    canEatPotatoHeal({ country: 'algeria', vehicleId: 'none', weaponId: 'potato', alive: true, frozen: true }),
+    false
+  );
+
+  // Healing +2 HP per bite and clamping cleanly at maxHp
+  const bite1 = applyPotatoHeal(60, 100);
+  assert.deepEqual(bite1, { nextHp: 62, healed: 2 });
+  const bite2 = applyPotatoHeal(bite1.nextHp, 100);
+  assert.deepEqual(bite2, { nextHp: 64, healed: 2 });
+
+  const nearCap = applyPotatoHeal(99, 100);
+  assert.deepEqual(nearCap, { nextHp: 100, healed: 1 });
+
+  const fullHp = applyPotatoHeal(100, 100);
+  assert.deepEqual(fullHp, { nextHp: 100, healed: 0 });
+});
+
+test('AWM and Barrett headshots deliver direct armor-bypassing instant kill regardless of range', () => {
+  for (const wid of ['awm', 'barrett'] as const) {
+    assert.equal(isLethalHeadshotSniper(wid), true);
+    const closeDmg = computeWeaponDamage(wid, 'none', 10, true);
+    const farDmg = computeWeaponDamage(wid, 'none', 250, true);
+    assert.equal(closeDmg, SNIPER_LETHAL_HEADSHOT_DAMAGE);
+    assert.equal(farDmg, SNIPER_LETHAL_HEADSHOT_DAMAGE);
+
+    // Full 100 HP + 100 Armor operative must die immediately on AWM/Barrett headshot
+    const res = applyArmorDamageSplit(100, 100, farDmg, false, true);
+    assert.equal(res.nextHp, 0, `${wid} headshot must bypass armor and kill directly`);
+    assert.equal(res.hpDamage, SNIPER_LETHAL_HEADSHOT_DAMAGE);
+  }
+});
+
+test('Algerian Gendarmerie 4x4 Mercedes G-Class is an Admin ground SUV with crisp weapons, ramming, and spatial audio', () => {
+  assert.ok(ADMIN_VEHICLES.includes('gendarmerie_4x4'));
+  const spec = VEHICLES.gendarmerie_4x4;
+  assert.equal(spec.category, 'ground');
+  assert.ok(spec.name.includes('Gendarmerie'));
+  assert.ok(spec.maxHp >= 500);
+  assert.ok(spec.maxSpeed > spec.cruiseSpeed);
+  assert.equal(isAerialVehicle('gendarmerie_4x4'), false);
+  assert.equal(canVehicleDeployFlares('gendarmerie_4x4'), false);
+  assert.ok(getVehicleAudibleRange('gendarmerie_4x4') >= 140);
+
+  // Driving at speed delivers controlled 4x4 impact damage, while parked does 0
+  assert.equal(computeVehicleCrushDamage('gendarmerie_4x4', 0, 1), 0);
+  assert.ok(computeVehicleCrushDamage('gendarmerie_4x4', 20, 1) >= 60);
+});
+
+
+
 
 
 

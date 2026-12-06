@@ -354,7 +354,7 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     fireRateMs: 940,
     magSize: 10,
     reloadMs: 2400,
-    spread: 0.0018,
+    spread: 0.0006,
     pellets: 1,
     range: 285,
     projectileSpeed: 0,
@@ -558,7 +558,7 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     fireRateMs: 1080,
     magSize: 5,
     reloadMs: 2150,
-    spread: 0.001,
+    spread: 0.0004,
     pellets: 1,
     range: 275,
     projectileSpeed: 0,
@@ -718,12 +718,13 @@ export function applyArmorDamageSplit(
   hp: number,
   armor: number,
   rawDamage: number,
-  inVehicle: boolean
+  inVehicle: boolean,
+  bypassArmor = false
 ): { nextHp: number; nextArmor: number; hpDamage: number; armorAbsorbed: number } {
   if (rawDamage <= 0) {
     return { nextHp: hp, nextArmor: armor, hpDamage: 0, armorAbsorbed: 0 };
   }
-  if (inVehicle || armor <= 0) {
+  if (inVehicle || armor <= 0 || bypassArmor || rawDamage >= SNIPER_LETHAL_HEADSHOT_DAMAGE) {
     return {
       nextHp: Math.max(0, hp - rawDamage),
       nextArmor: armor,
@@ -754,6 +755,7 @@ export const ADMIN_VEHICLES: VehicleId[] = [
   'kamikaze_car',
   't90',
   'nuclear_truck',
+  'gendarmerie_4x4',
 ];
 
 export const VEHICLES: Record<VehicleId, VehicleSpec> = {
@@ -846,7 +848,7 @@ export const VEHICLES: Record<VehicleId, VehicleSpec> = {
     minAltitude: 11,
     maxAltitude: 102,
     weaponName: '30mm Twin Autocannon',
-    secondaryWeaponName: 'Kh-29 Air-to-Ground',
+    secondaryWeaponName: 'FAB-500 Gravity Bomb Bay',
     damage: 58,
     missileDamage: 240,
     fireRateMs: 95,
@@ -1039,6 +1041,32 @@ export const VEHICLES: Record<VehicleId, VehicleSpec> = {
     explosionStyle: 'standard',
     ammoVisualStyle: 'russian',
   },
+  gendarmerie_4x4: {
+    id: 'gendarmerie_4x4',
+    name: 'Algerian Gendarmerie 4x4 (G-Class)',
+    category: 'ground',
+    maxHp: 580,
+    speed: 24,
+    minSpeed: -11,
+    cruiseSpeed: 22,
+    maxSpeed: 31,
+    turnRate: 2.15,
+    minAltitude: 0,
+    maxAltitude: 0,
+    weaponName: '7.62mm Gendarmerie Roof MG',
+    secondaryWeaponName: '40mm Riot HE Grenade',
+    damage: 48,
+    missileDamage: 165,
+    fireRateMs: 95,
+    missileCooldownMs: 2500,
+    missileCapacity: 2,
+    splashRadius: 0,
+    missileSplashRadius: 8.5,
+    isKamikaze: false,
+    scale: 1.0,
+    explosionStyle: 'standard',
+    ammoVisualStyle: 'nato',
+  },
 };
 
 export function computeBlastFalloff(dist: number, radius: number): number {
@@ -1134,6 +1162,10 @@ export function computeVehicleCrushDamage(
     }
     return Math.max(30, Math.round(crushIntensity * 145));
   }
+  if (vehicleId === 'gendarmerie_4x4') {
+    if (absSpeed < 6.0) return 0;
+    return Math.round(Math.min(110, 35 + absSpeed * 2.4 * normAlign));
+  }
   return 0;
 }
 
@@ -1198,6 +1230,9 @@ export function getVehicleChaseCameraOffset(vehicleId: VehicleId): {
   }
   if (vehicleId === 'nuclear_truck') {
     return { back: 14.8, up: 5.8, lookAhead: 26 };
+  }
+  if (vehicleId === 'gendarmerie_4x4') {
+    return { back: 8.8, up: 3.45, lookAhead: 22 };
   }
   if (vehicleId === 'armed_drone' || vehicleId === 'kamikaze_drone') {
     return { back: 4.5, up: 1.75, lookAhead: 15 };
@@ -1402,6 +1437,34 @@ export function getPeekStanceSide(stance: PeekStance): -1 | 0 | 1 {
   return 0;
 }
 
+const BLIND_FIRE_ALLOWED_WEAPONS = new Set<WeaponId>([
+  'ak47',
+  'ak74m',
+  'saiga12',
+  'm4',
+  'm16',
+  'scar',
+  'm1014',
+  'qbz95',
+  'qbz191',
+  'qbs09',
+  'l85a3',
+  'l119a2',
+  'l128a1',
+  'shotgun',
+]);
+
+export function canWeaponBlindFirePeek(weaponId: WeaponId): boolean {
+  return BLIND_FIRE_ALLOWED_WEAPONS.has(weaponId);
+}
+
+export function sanitizePeekStanceForWeapon(stance: PeekStance, weaponId: WeaponId): PeekStance {
+  if (isBlindFireStance(stance) && !canWeaponBlindFirePeek(weaponId)) {
+    return 'none';
+  }
+  return stance;
+}
+
 export function canUseBlindFireCornerCamera(country: CountryCode, stance: PeekStance): boolean {
   return (country === 'usa' || country === 'russia') && isBlindFireStance(stance);
 }
@@ -1410,9 +1473,11 @@ export function stepPeekStateOnTap(
   state: PeekInputState,
   side: 'left' | 'right',
   nowMs: number,
-  doubleTapWindowMs = PEEK_DOUBLE_TAP_WINDOW_MS
+  doubleTapWindowMs = PEEK_DOUBLE_TAP_WINDOW_MS,
+  allowBlindFire = true
 ): PeekInputState {
   const isDoubleTap =
+    allowBlindFire &&
     state.lastTapSide === side &&
     state.lastTapAt > 0 &&
     nowMs - state.lastTapAt <= doubleTapWindowMs;
@@ -1421,7 +1486,7 @@ export function stepPeekStateOnTap(
   const oppositeBlind: PeekStance = side === 'left' ? 'blind_right' : 'blind_left';
 
   if (state.stance === sameSideBlind) {
-    if (isDoubleTap) {
+    if (!allowBlindFire || isDoubleTap) {
       return { stance: 'none', lastTapSide: null, lastTapAt: 0 };
     }
     return { stance: sameSideBlind, lastTapSide: side, lastTapAt: nowMs };
@@ -1441,5 +1506,242 @@ export function stepPeekStateOnTap(
 
   return { stance: sameSidePeek, lastTapSide: side, lastTapAt: nowMs };
 }
+
+export const HOMING_AA_WEAPONS: readonly WeaponId[] = ['igla', 'aa', 'qw2', 'starstreak'];
+const HOMING_AA_WEAPON_SET = new Set<WeaponId>(HOMING_AA_WEAPONS);
+
+export function isHomingAaWeapon(weaponId: WeaponId): boolean {
+  return HOMING_AA_WEAPON_SET.has(weaponId);
+}
+
+export function isAerialVehicle(vehicleId: VehicleId): boolean {
+  const spec = VEHICLES[vehicleId];
+  return Boolean(spec && (spec.category === 'jet' || spec.category === 'helicopter' || spec.category === 'drone'));
+}
+
+export function canVehicleDeployFlares(vehicleId: VehicleId): boolean {
+  return vehicleId === 'f35' || vehicleId === 'su57';
+}
+
+export function isBomberVehicle(vehicleId: VehicleId): boolean {
+  return vehicleId === 'su30';
+}
+
+export const FLARE_DURATION_MS = 3200;
+export const FLARE_COOLDOWN_MS = 5000;
+export const AA_HOMING_SPEED = 118;
+export const AA_HOMING_TURN_RATE_RAD = 7.8;
+export const AA_PROXIMITY_FUZE_RADIUS = 4.6;
+export const SU30_BOMB_GRAVITY = 24;
+
+export interface AaCandidateTarget {
+  id: string;
+  vehicleId: VehicleId;
+  x: number;
+  y: number;
+  z: number;
+  vx?: number;
+  vy?: number;
+  vz?: number;
+  alive: boolean;
+}
+
+export function acquireAaTarget(
+  origin: { x: number; y: number; z: number },
+  aimDir: { dx: number; dy: number; dz: number },
+  candidates: AaCandidateTarget[],
+  maxRange = 360,
+  minCosAngle = 0.55
+): AaCandidateTarget | null {
+  const aimLen = Math.hypot(aimDir.dx, aimDir.dy, aimDir.dz) || 1;
+  const ax = aimDir.dx / aimLen;
+  const ay = aimDir.dy / aimLen;
+  const az = aimDir.dz / aimLen;
+
+  let best: AaCandidateTarget | null = null;
+  let bestScore = -Infinity;
+
+  for (const cand of candidates) {
+    if (!cand.alive || !isAerialVehicle(cand.vehicleId)) continue;
+    const rx = cand.x - origin.x;
+    const ry = cand.y - origin.y;
+    const rz = cand.z - origin.z;
+    const dist = Math.hypot(rx, ry, rz);
+    if (dist < 1.5 || dist > maxRange) continue;
+
+    const invD = 1 / dist;
+    const dot = (rx * ax + ry * ay + rz * az) * invD;
+    if (dot < minCosAngle) continue;
+
+    const score = dot - dist * 0.00075;
+    if (score > bestScore) {
+      bestScore = score;
+      best = cand;
+    }
+  }
+  return best;
+}
+
+export function stepAaHomingVelocity(params: {
+  px: number;
+  py: number;
+  pz: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  tx: number;
+  ty: number;
+  tz: number;
+  tvx?: number;
+  tvy?: number;
+  tvz?: number;
+  targetHasFlares: boolean;
+  dt: number;
+  speed?: number;
+  turnRateRad?: number;
+  proximityRadius?: number;
+}): {
+  vx: number;
+  vy: number;
+  vz: number;
+  speed: number;
+  distToTarget: number;
+  decoyed: boolean;
+  proximityDetonate: boolean;
+} {
+  const speed = params.speed ?? AA_HOMING_SPEED;
+  const turnRate = params.turnRateRad ?? AA_HOMING_TURN_RATE_RAD;
+  const proxRadius = params.proximityRadius ?? AA_PROXIMITY_FUZE_RADIUS;
+
+  const rx = params.tx - params.px;
+  const ry = params.ty - params.py;
+  const rz = params.tz - params.pz;
+  const distToTarget = Math.hypot(rx, ry, rz);
+
+  const curLen = Math.hypot(params.vx, params.vy, params.vz) || 1;
+  const curX = params.vx / curLen;
+  const curY = params.vy / curLen;
+  const curZ = params.vz / curLen;
+
+  if (params.targetHasFlares) {
+    // Decoy flare pulls missile sharply sideways & downward off the aircraft's heat signature
+    let sideX = -curZ;
+    let sideZ = curX;
+    const sideLen = Math.hypot(sideX, sideZ);
+    if (sideLen < 0.01) {
+      sideX = 1;
+      sideZ = 0;
+    } else {
+      sideX /= sideLen;
+      sideZ /= sideLen;
+    }
+    const decX = curX * 0.35 + sideX * 0.78;
+    const decY = curY * 0.2 - 0.52;
+    const decZ = curZ * 0.35 + sideZ * 0.78;
+    const decLen = Math.hypot(decX, decY, decZ) || 1;
+    return {
+      vx: (decX / decLen) * speed,
+      vy: (decY / decLen) * speed,
+      vz: (decZ / decLen) * speed,
+      speed,
+      distToTarget,
+      decoyed: true,
+      proximityDetonate: false,
+    };
+  }
+
+  if (distToTarget <= proxRadius) {
+    return {
+      vx: curX * speed,
+      vy: curY * speed,
+      vz: curZ * speed,
+      speed,
+      distToTarget,
+      decoyed: false,
+      proximityDetonate: true,
+    };
+  }
+
+  const leadSec = Math.min(0.6, distToTarget / Math.max(1, speed));
+  const aimX = params.tx + (params.tvx || 0) * leadSec - params.px;
+  const aimY = params.ty + (params.tvy || 0) * leadSec - params.py;
+  const aimZ = params.tz + (params.tvz || 0) * leadSec - params.pz;
+  const aimLen = Math.hypot(aimX, aimY, aimZ) || 1;
+  const desX = aimX / aimLen;
+  const desY = aimY / aimLen;
+  const desZ = aimZ / aimLen;
+
+  const dot = Math.max(-1, Math.min(1, curX * desX + curY * desY + curZ * desZ));
+  const angle = Math.acos(dot);
+  const maxStep = Math.max(0.01, turnRate * Math.max(0, params.dt));
+  const blend = angle > 0.0001 ? Math.min(1, maxStep / angle) : 1;
+
+  const nx = curX + (desX - curX) * blend;
+  const ny = curY + (desY - curY) * blend;
+  const nz = curZ + (desZ - curZ) * blend;
+  const nLen = Math.hypot(nx, ny, nz) || 1;
+
+  return {
+    vx: (nx / nLen) * speed,
+    vy: (ny / nLen) * speed,
+    vz: (nz / nLen) * speed,
+    speed,
+    distToTarget,
+    decoyed: false,
+    proximityDetonate: false,
+  };
+}
+
+export function computeSu30BombReleaseVelocity(
+  aircraftVx: number,
+  aircraftVy: number,
+  aircraftVz: number,
+  forwardDx: number,
+  forwardDz: number
+): { vx: number; vy: number; vz: number } {
+  const hSpeed = Math.hypot(aircraftVx, aircraftVz);
+  const fLen = Math.hypot(forwardDx, forwardDz) || 1;
+  const fx = forwardDx / fLen;
+  const fz = forwardDz / fLen;
+  const releaseHorizSpeed = Math.max(22, Math.min(52, hSpeed > 4 ? hSpeed * 0.72 : 24));
+  const vx = hSpeed > 4 ? (aircraftVx / hSpeed) * releaseHorizSpeed : fx * releaseHorizSpeed;
+  const vz = hSpeed > 4 ? (aircraftVz / hSpeed) * releaseHorizSpeed : fz * releaseHorizSpeed;
+  const vy = Math.min(-3.2, aircraftVy - 4.0);
+  return { vx, vy, vz };
+}
+
+export const POTATO_HEAL_HP = 2;
+export const POTATO_EAT_COOLDOWN_MS = 450;
+
+export function canEatPotatoHeal(params: {
+  country: CountryCode;
+  vehicleId: VehicleId;
+  weaponId: WeaponId;
+  alive: boolean;
+  frozen?: boolean;
+}): boolean {
+  return (
+    params.alive &&
+    !params.frozen &&
+    params.country === 'algeria' &&
+    params.vehicleId === 'none' &&
+    params.weaponId === 'potato'
+  );
+}
+
+export function applyPotatoHeal(
+  hp: number,
+  maxHp: number,
+  amount = POTATO_HEAL_HP
+): { nextHp: number; healed: number } {
+  const clampedHp = Math.max(0, Math.min(maxHp, hp));
+  const nextHp = Math.min(maxHp, clampedHp + Math.max(0, amount));
+  return {
+    nextHp,
+    healed: Math.max(0, nextHp - clampedHp),
+  };
+}
+
+
 
 

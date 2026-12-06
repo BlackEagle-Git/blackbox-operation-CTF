@@ -41,7 +41,8 @@ export type VehicleId =
   | 'kamikaze_drone'
   | 'kamikaze_car'
   | 't90'
-  | 'nuclear_truck';
+  | 'nuclear_truck'
+  | 'gendarmerie_4x4';
 
 export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
 
@@ -162,6 +163,7 @@ export interface NetworkPlayer {
   peekMode?: PeekStance;
   isLoud?: boolean;
   frozenUntil?: number;
+  flaresUntil?: number;
   evilEyeReadyAt?: number;
   specialReadyAt?: number;
   inFpvDrone?: boolean;

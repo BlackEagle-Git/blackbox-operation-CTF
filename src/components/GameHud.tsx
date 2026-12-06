@@ -24,6 +24,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import {
+  canVehicleDeployFlares,
   formatFpsRate,
   formatPingRate,
   getCompassHeading,
@@ -31,6 +32,7 @@ import {
   getCountryWeapons,
   getFpsStatusTone,
   getPingStatusTone,
+  isBomberVehicle,
   type TelemetryTone,
   isSniperWeapon,
   VEHICLES,
@@ -825,6 +827,26 @@ export function GameHud({
           </svg>
         )}
 
+        {hud.aaLockTargetName && !respawning && (
+          <div
+            data-testid="aa-lock-indicator"
+            className="mt-3 bg-emerald-950/90 border border-emerald-400/80 px-2.5 py-0.5 rounded text-[10px] font-mono-tabular font-bold tracking-wider text-emerald-300"
+          >
+            AA LOCK: {hud.aaLockTargetName.toUpperCase()}
+          </div>
+        )}
+
+        {hud.aaMissileIncoming && !respawning && (
+          <div
+            data-testid="aa-incoming-warning"
+            className="mt-3 bg-rose-950/95 border border-rose-500 px-3 py-1 rounded text-[11px] font-mono-tabular font-bold tracking-wider text-rose-200"
+          >
+            {canVehicleDeployFlares(hud.vehicleId)
+              ? 'MISSILE INCOMING · PRESS [F] TO DEPLOY FLARES'
+              : 'MISSILE LOCK WARNING · NO FLARES AVAILABLE'}
+          </div>
+        )}
+
         {respawning && (
           <div
             data-testid="respawn-countdown-overlay"
@@ -930,22 +952,51 @@ export function GameHud({
                 >
                   CRCH
                 </button>
-                <button
-                  type="button"
-                  onClick={() => { touchInputRef.current.adsTogglePressed = true; }}
-                  className="cryzen-hud-box px-2.5 py-2 rounded text-[11px] font-bold text-sky-300"
-                >
-                  SCOPE
-                </button>
+                {hud.country === 'algeria' && hud.weaponId === 'potato' ? (
+                  <button
+                    type="button"
+                    data-testid="touch-eat-potato-btn"
+                    onClick={() => { touchInputRef.current.eatPotatoPressed = true; }}
+                    className="cryzen-hud-box px-2.5 py-2 rounded text-[11px] font-bold text-emerald-300 border-emerald-400/60"
+                  >
+                    EAT +2
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => { touchInputRef.current.adsTogglePressed = true; }}
+                    className="cryzen-hud-box px-2.5 py-2 rounded text-[11px] font-bold text-sky-300"
+                  >
+                    SCOPE
+                  </button>
+                )}
               </>
             ) : !vehicleSpec.isKamikaze ? (
-              <button
-                type="button"
-                onClick={() => { touchInputRef.current.secondaryFirePressed = true; }}
-                className="cryzen-hud-box px-3 py-2.5 rounded text-xs font-bold text-sky-300 border-sky-400/50"
-              >
-                MISSILE ({hud.missileAmmo})
-              </button>
+              <>
+                {canVehicleDeployFlares(hud.vehicleId) && (
+                  <button
+                    type="button"
+                    onClick={() => { touchInputRef.current.flarePressed = true; }}
+                    data-testid="touch-flares-btn"
+                    className={`cryzen-hud-box px-2.5 py-2.5 rounded text-xs font-bold ${
+                      hud.flaresActive
+                        ? 'text-amber-300 border-amber-400/70'
+                        : hud.flareReadySec === 0
+                        ? 'text-emerald-300 border-emerald-400/60'
+                        : 'text-slate-400'
+                    }`}
+                  >
+                    {hud.flaresActive ? 'FLARING' : hud.flareReadySec > 0 ? `FLR ${hud.flareReadySec}s` : 'FLARES [F]'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => { touchInputRef.current.secondaryFirePressed = true; }}
+                  className="cryzen-hud-box px-3 py-2.5 rounded text-xs font-bold text-sky-300 border-sky-400/50"
+                >
+                  {isBomberVehicle(hud.vehicleId) ? `BOMB (${hud.missileAmmo})` : `MISSILE (${hud.missileAmmo})`}
+                </button>
+              </>
             ) : null}
             <button
               type="button"
@@ -1167,6 +1218,27 @@ export function GameHud({
                     </div>
                   </div>
                 )}
+                {canVehicleDeployFlares(hud.vehicleId) && (
+                  <div className="border-t border-white/10 pt-1 flex items-center justify-between gap-2 text-[10px] font-mono-tabular">
+                    <span className="text-slate-400 uppercase">[F] Thermal Flares</span>
+                    <span
+                      data-testid="vehicle-flare-status"
+                      className={
+                        hud.flaresActive
+                          ? 'text-amber-300 font-bold'
+                          : hud.flareReadySec === 0
+                          ? 'text-emerald-400 font-bold'
+                          : 'text-slate-400'
+                      }
+                    >
+                      {hud.flaresActive
+                        ? 'DEPLOYING'
+                        : hud.flareReadySec === 0
+                        ? 'READY'
+                        : `${hud.flareReadySec}s`}
+                    </span>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="flex flex-col items-end">
@@ -1214,11 +1286,17 @@ export function GameHud({
                   )}
                 </div>
                 <div className="text-[9px] font-mono-tabular uppercase tracking-wider text-slate-400">
-                  {weaponSpec.infiniteAmmo
-                    ? 'Unlimited Throwable'
-                    : hud.weaponId === 'mine'
-                    ? '1 Per Life · Respawn Only'
-                    : 'In Mag · Reserve Bullets'}
+                  {hud.weaponId === 'potato' && hud.country === 'algeria' ? (
+                    <span data-testid="potato-action-hint" className="text-emerald-300 font-semibold">
+                      [LMB] Throw · [RMB] Eat (+2 HP)
+                    </span>
+                  ) : weaponSpec.infiniteAmmo ? (
+                    'Unlimited Throwable'
+                  ) : hud.weaponId === 'mine' ? (
+                    '1 Per Life · Respawn Only'
+                  ) : (
+                    'In Mag · Reserve Bullets'
+                  )}
                 </div>
               </div>
             )}

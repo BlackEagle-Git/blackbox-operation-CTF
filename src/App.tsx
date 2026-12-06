@@ -8,8 +8,10 @@ import { PauseModal, VictoryModal } from './components/StatusModals.tsx';
 import {
   abbreviatePlayerName,
   applyArmorDamageSplit,
+  applyPotatoHeal,
   applyWwiiiNuclearHit,
   ARMOR_MAX,
+  canEatPotatoHeal,
   canUnlockWhitebox,
   CHINA_ROBOT_DOG_DAMAGE,
   CHINA_ROBOT_DOG_MAX_HP,
@@ -23,8 +25,10 @@ import {
   getWeaponInitialAmmo,
   getWeaponInitialReserve,
   MINE_BLAST_RADIUS,
+  POTATO_HEAL_HP,
   RUSSIA_CRUISE_DAMAGE,
   RUSSIA_CRUISE_RADIUS,
+  sanitizePeekStanceForWeapon,
   SESSION_RULE_AGREEMENT,
   stepWwiiiRadiationTick,
   USA_F35_STRIKE_DAMAGE,
@@ -250,6 +254,10 @@ export default function App() {
       dyingActive: false,
       peekMode: 'none',
       weaponCamActive: false,
+      flareReadySec: 0,
+      flaresActive: false,
+      aaLockTargetName: null,
+      aaMissileIncoming: false,
       fps: 0,
     };
   });
@@ -913,12 +921,37 @@ export default function App() {
                 ammoVisualStyle: msg.ammoVisualStyle as VehicleAmmoVisualStyle | undefined,
                 fromDog: String(msg.playerId || '').startsWith('dog_') || Boolean(msg.fromDog),
                 isSecondary: Boolean(msg.isSecondary),
+                isBomb: Boolean(msg.isBomb),
+                projectileSpeed:
+                  typeof msg.projectileSpeed === 'number' && Number.isFinite(msg.projectileSpeed)
+                    ? msg.projectileSpeed
+                    : undefined,
+                homingTargetId: typeof msg.homingTargetId === 'string' ? msg.homingTargetId : undefined,
                 ox: Number(msg.ox) || 0,
                 oy: Number(msg.oy) || 0,
                 oz: Number(msg.oz) || 0,
                 dx: Number(msg.dx) || 0,
                 dy: Number(msg.dy) || 0,
                 dz: Number(msg.dz) || -1,
+              });
+            }
+            return;
+          }
+
+          if (msg.type === 'flares_deployed') {
+            const pId = String(msg.playerId || '');
+            const flaresUntil = Number(msg.flaresUntil) || Date.now() + 3200;
+            const rp = remotePlayersRef.current.find((pl) => pl.id === pId);
+            if (rp) rp.flaresUntil = flaresUntil;
+            if (pId !== localPlayerIdRef.current) {
+              netEventsRef.current.push({
+                kind: 'flares_deployed',
+                playerId: pId,
+                x: Number(msg.x) || 0,
+                y: Number(msg.y) || 0,
+                z: Number(msg.z) || 0,
+                yaw: Number(msg.yaw) || 0,
+                flaresUntil,
               });
             }
             return;
@@ -941,6 +974,7 @@ export default function App() {
               netEventsRef.current.push({
                 kind: 'evil_eyes_cast',
                 casterId: String(msg.casterId || ''),
+                casterGender: msg.casterGender === 'female' ? 'female' : msg.casterGender === 'male' ? 'male' : undefined,
                 ox: Number(msg.ox) || 0,
                 oy: Number(msg.oy) || 1.5,
                 oz: Number(msg.oz) || 0,
@@ -1055,8 +1089,13 @@ export default function App() {
           }
 
           if (msg.type === 'healed') {
-            soundEngine.playPickup();
-            showToast(`Restored health (${msg.source})`);
+            if (typeof msg.hp === 'number' && localPlayerRef.current) {
+              localPlayerRef.current.hp = msg.hp;
+            }
+            if (msg.source !== 'potato') {
+              soundEngine.playPickup();
+              showToast(`Restored health (${msg.source})`);
+            }
             return;
           }
 
@@ -1387,10 +1426,10 @@ export default function App() {
       }, WWIII_RADIATION_INTERVAL_MS);
     };
 
-    const applyLocalDamage = (rawDmg: number, sourceLabel: string, attackerId?: string) => {
+    const applyLocalDamage = (rawDmg: number, sourceLabel: string, attackerId?: string, bypassArmor = false) => {
       const me = localPlayerRef.current;
       if (!me || !me.alive || rawDmg <= 0) return;
-      const split = applyArmorDamageSplit(me.hp, me.armor ?? 0, rawDmg, me.vehicleId !== 'none');
+      const split = applyArmorDamageSplit(me.hp, me.armor ?? 0, rawDmg, me.vehicleId !== 'none', bypassArmor);
       me.armor = split.nextArmor;
       me.hp = split.nextHp;
       soundEngine.playHurt();
@@ -1655,12 +1694,31 @@ export default function App() {
                 ammoVisualStyle: p.ammoVisualStyle as VehicleAmmoVisualStyle | undefined,
                 fromDog: Boolean(p.fromDog),
                 isSecondary: Boolean(p.isSecondary),
+                isBomb: Boolean(p.isBomb),
+                projectileSpeed:
+                  typeof p.projectileSpeed === 'number' && Number.isFinite(p.projectileSpeed)
+                    ? p.projectileSpeed
+                    : undefined,
+                homingTargetId: typeof p.homingTargetId === 'string' ? p.homingTargetId : undefined,
                 ox: Number(p.ox) || 0,
                 oy: Number(p.oy) || 0,
                 oz: Number(p.oz) || 0,
                 dx: Number(p.dx) || 0,
                 dy: Number(p.dy) || 0,
                 dz: Number(p.dz) || -1,
+              });
+            } else if (ev.kind === 'flares_deployed') {
+              const flaresUntil = Number(p.flaresUntil) || Date.now() + 3200;
+              const rp = remotePlayersRef.current.find((pl) => pl.id === ev.senderId);
+              if (rp) rp.flaresUntil = flaresUntil;
+              netEventsRef.current.push({
+                kind: 'flares_deployed',
+                playerId: ev.senderId,
+                x: Number(p.x) || 0,
+                y: Number(p.y) || 0,
+                z: Number(p.z) || 0,
+                yaw: Number(p.yaw) || 0,
+                flaresUntil,
               });
             } else if (ev.kind === 'explosion') {
               const ex = Number(p.x) || 0;
@@ -1670,13 +1728,24 @@ export default function App() {
               const style = (p.style as ExplosionStyle) || 'standard';
               netEventsRef.current.push({ kind: 'explosion', x: ex, y: ey, z: ez, radius: er, style });
               const dist = Math.hypot(me.x - ex, me.y - ey, me.z - ez);
-              if (dist <= er && Number(p.damage) > 0) {
+              const flaredJetSafe =
+                Boolean(p.isHomingAa) &&
+                (me.vehicleId === 'f35' || me.vehicleId === 'su57') &&
+                Date.now() < (me.flaresUntil || 0);
+              if (!flaredJetSafe && dist <= er && Number(p.damage) > 0) {
                 const falloff = computeBlastFalloff(dist, er);
                 applyLocalDamage(
                   Math.round(Number(p.damage) * falloff),
                   String(p.source || 'Explosion'),
                   String(p.attackerId || ev.senderId)
                 );
+              }
+              const ownFpv = me.inFpvDrone ? fpvDronesRef.current.find((d) => d.ownerId === me.id) : null;
+              if (ownFpv && Math.hypot(ownFpv.x - ex, ownFpv.y - ey, ownFpv.z - ez) <= Math.max(er, 5.5)) {
+                me.inFpvDrone = false;
+                fpvDronesRef.current = fpvDronesRef.current.filter((d) => d.ownerId !== me.id);
+                netEventsRef.current.push({ kind: 'fpv_ended', reason: 'destroyed' });
+                showToast('FPV Drone Shot Down — Control Returned!');
               }
               const ownDog = companionsRef.current.find((c) => c.ownerId === me.id);
               if (ownDog && me.inRobotDog) {
@@ -1712,6 +1781,7 @@ export default function App() {
               netEventsRef.current.push({
                 kind: 'evil_eyes_cast',
                 casterId: ev.senderId,
+                casterGender: p.casterGender === 'female' ? 'female' : p.casterGender === 'male' ? 'male' : undefined,
                 ox: Number(p.ox) || 0,
                 oy: Number(p.oy) || 1.5,
                 oz: Number(p.oz) || 0,
@@ -1744,14 +1814,22 @@ export default function App() {
                   : computeWeaponDamage(wId, me.vehicleId, 30, isHeadshot);
 
               if (p.targetId === me.id) {
+                const bypassHeadArmor =
+                  me.vehicleId === 'none' &&
+                  attackerVehicle === 'none' &&
+                  !fromDog &&
+                  isHeadshot &&
+                  (wId === 'awm' || wId === 'barrett');
                 const sourceName = fromDog
                   ? 'PLA Robot Dog Turret'
                   : attackerVehicle !== 'none'
                     ? isSecondary
                       ? `${VEHICLES[attackerVehicle].name} Missile`
                       : VEHICLES[attackerVehicle].name
-                    : `${WEAPONS[wId]?.name || 'Hostile Fire'}${isHeadshot ? ' Headshot' : ''}`;
-                applyLocalDamage(dmg, sourceName, String(p.attackerId || ev.senderId));
+                    : `${WEAPONS[wId]?.name || 'Hostile Fire'}${
+                        isHeadshot ? (bypassHeadArmor ? ' Direct Headshot Kill' : ' Headshot') : ''
+                      }`;
+                applyLocalDamage(dmg, sourceName, String(p.attackerId || ev.senderId), bypassHeadArmor);
               }
               const ownDog = companionsRef.current.find((c) => c.ownerId === me.id);
               if (ownDog && p.hitCompanionId === ownDog.id) {
@@ -1947,6 +2025,7 @@ export default function App() {
         localVehicleId={profile.isAdmin ? profile.vehicleId : 'none'}
         localWeaponId={localWeaponId}
         localCountry={profile.country}
+        localGender={profile.gender}
         remotePlayersRef={remotePlayersRef}
         minesRef={minesRef}
         pickupsRef={pickupsRef}
@@ -2026,7 +2105,7 @@ export default function App() {
           me.bankRoll = bankRoll;
           me.weaponId = weaponId;
           me.crouched = crouched;
-          me.peekMode = peekMode;
+          me.peekMode = sanitizePeekStanceForWeapon(peekMode, weaponId);
           me.isLoud = isLoud;
           if (me.frozenUntil && now >= me.frozenUntil) {
             me.frozenUntil = undefined;
@@ -2056,6 +2135,40 @@ export default function App() {
             ...payload,
             vehicleId: localPlayerRef.current?.vehicleId || 'none',
           });
+        }}
+        onDeployFlares={(flaresUntil) => {
+          const me = localPlayerRef.current;
+          if (me) me.flaresUntil = flaresUntil;
+          if (sendWs({ type: 'deploy_flares' })) return;
+          if (me) {
+            queueArenaEvent('flares_deployed', {
+              x: me.x,
+              y: me.y,
+              z: me.z,
+              yaw: me.yaw,
+              flaresUntil,
+            });
+          }
+        }}
+        onEatPotato={() => {
+          if (sendWs({ type: 'eat_potato' })) return;
+          const me = localPlayerRef.current;
+          if (!me) return;
+          if (
+            !canEatPotatoHeal({
+              country: me.country,
+              vehicleId: me.vehicleId,
+              weaponId: 'potato',
+              alive: me.alive,
+              frozen: Boolean(me.frozenUntil && Date.now() < me.frozenUntil),
+            })
+          ) {
+            return;
+          }
+          const healRes = applyPotatoHeal(me.hp, me.maxHp, POTATO_HEAL_HP);
+          if (healRes.healed > 0) {
+            me.hp = healRes.nextHp;
+          }
         }}
         onSendFireHit={(weaponId, hitPlayerId, isSecondary, hitCompanionId, fromDog, isHeadshot) => {
           if (
@@ -2116,10 +2229,13 @@ export default function App() {
             z,
             radius,
             damage: dmg,
+            isHomingAa: vId === 'none' && (weaponId === 'igla' || weaponId === 'aa' || weaponId === 'qw2' || weaponId === 'starstreak'),
             style: style || (vId !== 'none' ? vSpec.explosionStyle || 'standard' : 'standard'),
             source: isVehicleBlast
               ? Boolean(isSecondary)
-                ? `${vSpec.name} Missile`
+                ? vId === 'su30'
+                  ? `${vSpec.name} Gravity Bomb`
+                  : `${vSpec.name} Missile`
                 : vSpec.name
               : WEAPONS[weaponId]?.name || 'Explosion',
           });
@@ -2216,7 +2332,15 @@ export default function App() {
         }}
         onCastEvilEyes={(ox, oy, oz, dx, dy, dz) => {
           if (sendWs({ type: 'cast_evil_eyes', ox, oy, oz, dx, dy, dz })) return;
-          queueArenaEvent('evil_eyes_cast', { ox, oy, oz, dx, dy, dz });
+          queueArenaEvent('evil_eyes_cast', {
+            ox,
+            oy,
+            oz,
+            dx,
+            dy,
+            dz,
+            casterGender: localPlayerRef.current?.gender || profile.gender,
+          });
         }}
         onSendEvilEyesHit={(targetId) => {
           if (sendWs({ type: 'evil_eyes_hit', targetId })) return;

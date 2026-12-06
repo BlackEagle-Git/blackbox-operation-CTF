@@ -1,7 +1,167 @@
-import type { VehicleId, WeaponId } from './types.ts';
+import type { Gender, VehicleId, WeaponId } from './types.ts';
 
 export const AWM_SAMPLE_URL = '/assets/aistudio/awm_279cf047.mp3';
 export const BARRETT_SAMPLE_URL = '/assets/aistudio/barell_52eda80a.mp3';
+export const EVIL_EYES_MALE_VOICE_URL = '/assets/aistudio/m_2d6b2409.wav';
+export const EVIL_EYES_FEMALE_VOICE_URL = '/assets/aistudio/f_453f2c93.wav';
+
+export function getEvilEyesVoiceSampleUrl(gender: Gender = 'male'): string {
+  return gender === 'female' ? EVIL_EYES_FEMALE_VOICE_URL : EVIL_EYES_MALE_VOICE_URL;
+}
+
+export interface AudioListenerPose {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+}
+
+export interface RemoteVehicleSource {
+  id: string;
+  vehicleId: VehicleId;
+  x: number;
+  y: number;
+  z: number;
+  vx?: number;
+  vy?: number;
+  vz?: number;
+  maxSpeed?: number;
+  afterburner?: boolean;
+}
+
+export interface RemoteVehicleAcousticMix {
+  distance: number;
+  maxRange: number;
+  gain: number;
+  pan: number;
+  dopplerRatio: number;
+  airLowpassHz: number;
+  speedRatio: number;
+}
+
+export function getVehicleAudibleRange(vehicleId: VehicleId): number {
+  switch (vehicleId) {
+    case 'f35':
+    case 'mig29':
+    case 'su30':
+    case 'su57':
+      return 260;
+    case 'blackhawk':
+      return 220;
+    case 't90':
+    case 'nuclear_truck':
+      return 165;
+    case 'armed_drone':
+    case 'kamikaze_drone':
+      return 155;
+    case 'gendarmerie_4x4':
+      return 145;
+    case 'kamikaze_car':
+      return 120;
+    default:
+      return 0;
+  }
+}
+
+export function computeRemoteVehicleAcousticMix(
+  listener: AudioListenerPose,
+  source: RemoteVehicleSource
+): RemoteVehicleAcousticMix {
+  const maxRange = getVehicleAudibleRange(source.vehicleId);
+  const dx = source.x - listener.x;
+  const dy = source.y - listener.y;
+  const dz = source.z - listener.z;
+  const distance = Math.hypot(dx, dy, dz);
+
+  if (maxRange <= 0 || source.vehicleId === 'none' || distance >= maxRange) {
+    return {
+      distance,
+      maxRange,
+      gain: 0,
+      pan: 0,
+      dopplerRatio: 1,
+      airLowpassHz: 520,
+      speedRatio: 0,
+    };
+  }
+
+  const vx = source.vx || 0;
+  const vy = source.vy || 0;
+  const vz = source.vz || 0;
+  const speed = Math.hypot(vx, vy, vz);
+  const defaultMax =
+    source.vehicleId === 'f35' ||
+    source.vehicleId === 'mig29' ||
+    source.vehicleId === 'su30' ||
+    source.vehicleId === 'su57'
+      ? 68
+      : source.vehicleId === 'blackhawk'
+        ? 36
+        : source.vehicleId === 'armed_drone' || source.vehicleId === 'kamikaze_drone'
+          ? 28
+          : source.vehicleId === 'gendarmerie_4x4'
+            ? 31
+            : 20;
+  const speedRatio = Math.max(0, Math.min(1.2, speed / Math.max(1, source.maxSpeed || defaultMax)));
+
+  const norm = Math.max(0, 1 - distance / maxRange);
+  const closeBoost = 1 / (1 + Math.pow(distance / (maxRange * 0.22), 1.45));
+  const afterburnerBoost = source.afterburner ? 1.15 : 1;
+  const gain = Math.max(0, Math.min(1, norm * (0.28 + 0.72 * closeBoost) * afterburnerBoost));
+
+  // Stereo pan relative to listener right vector: forward = (-sin yaw, -cos yaw), right = (cos yaw, -sin yaw)
+  let pan = 0;
+  const horizDist = Math.hypot(dx, dz);
+  if (horizDist > 0.5) {
+    const rightX = Math.cos(listener.yaw);
+    const rightZ = -Math.sin(listener.yaw);
+    const dotRight = (dx * rightX + dz * rightZ) / Math.max(1, distance);
+    const horizFactor = Math.min(1, horizDist / Math.max(1, distance * 0.6));
+    pan = Math.max(-0.96, Math.min(0.96, dotRight * horizFactor));
+  }
+
+  // Radial Doppler pitch shift: closing > 0 raises pitch, receding < 0 drops pitch
+  let dopplerRatio = 1;
+  if (distance > 0.5) {
+    const ux = dx / distance;
+    const uy = dy / distance;
+    const uz = dz / distance;
+    const closingSpeed = -(vx * ux + vy * uy + vz * uz);
+    dopplerRatio = Math.max(0.84, Math.min(1.18, 1 + (closingSpeed / 340) * 1.35));
+  }
+
+  // Air absorption low-pass: bright & sharp when close, deeper distant rumble far away
+  const closeness = Math.pow(norm, 1.35);
+  const airLowpassHz = Math.round(520 + closeness * 11480);
+
+  return {
+    distance,
+    maxRange,
+    gain,
+    pan,
+    dopplerRatio,
+    airLowpassHz,
+    speedRatio,
+  };
+}
+
+interface VehicleVoiceNodes {
+  masterGain: GainNode;
+  panner: StereoPannerNode | null;
+  airFilter: BiquadFilterNode | null;
+  wetSendGain: GainNode | null;
+  noiseFilter: BiquadFilterNode;
+  noiseGain: GainNode;
+  osc1: OscillatorNode;
+  osc1Gain: GainNode;
+  osc2: OscillatorNode;
+  osc2Gain: GainNode;
+  lfo: OscillatorNode;
+  lfoGain: GainNode;
+  sourceId: string | null;
+}
+
+const MAX_REMOTE_VEHICLE_VOICES = 4;
 
 export interface WeaponSampleSpec {
   url: string;
@@ -54,11 +214,14 @@ class SoundEngine {
   private vehicleOsc2Gain: GainNode | null = null;
   private vehicleLfo: OscillatorNode | null = null;
   private vehicleLfoGain: GainNode | null = null;
+  private remoteVehicleVoices: VehicleVoiceNodes[] = [];
 
   constructor() {
     if (typeof window !== 'undefined' && typeof fetch === 'function') {
       void this.prefetchRawSample(AWM_SAMPLE_URL);
       void this.prefetchRawSample(BARRETT_SAMPLE_URL);
+      void this.prefetchRawSample(EVIL_EYES_MALE_VOICE_URL);
+      void this.prefetchRawSample(EVIL_EYES_FEMALE_VOICE_URL);
     }
   }
 
@@ -184,6 +347,8 @@ class SoundEngine {
     }
     this.ensureSampleDecoded(this.ctx, AWM_SAMPLE_URL);
     this.ensureSampleDecoded(this.ctx, BARRETT_SAMPLE_URL);
+    this.ensureSampleDecoded(this.ctx, EVIL_EYES_MALE_VOICE_URL);
+    this.ensureSampleDecoded(this.ctx, EVIL_EYES_FEMALE_VOICE_URL);
     return this.ctx;
   }
 
@@ -191,6 +356,7 @@ class SoundEngine {
     this.muted = muted;
     if (muted) {
       this.stopVehicleAudio();
+      this.stopRemoteVehiclesAudio();
     }
   }
 
@@ -231,6 +397,46 @@ class SoundEngine {
       const audio = new Audio(spec.url);
       audio.volume = Math.max(0.05, Math.min(1, totalGain));
       audio.currentTime = spec.offsetSec;
+      void audio.play().catch(() => {});
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private playVoiceSample(url: string, gainScale = 1): boolean {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.dryGain) return false;
+
+    const buffer = this.decodedSamples.get(url);
+    const totalGain = Math.max(0.04, Math.min(1.35, 1.05 * gainScale));
+
+    if (buffer) {
+      const t0 = ctx.currentTime;
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      src.playbackRate.value = 1;
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.linearRampToValueAtTime(totalGain, t0 + 0.008);
+
+      src.connect(g);
+      g.connect(this.dryGain);
+      if (this.reverbNode && gainScale > 0.15) {
+        const wetSend = ctx.createGain();
+        wetSend.gain.value = 0.18 * gainScale;
+        g.connect(wetSend);
+        wetSend.connect(this.reverbNode);
+      }
+
+      src.start(t0, 0, Math.max(0.05, buffer.duration));
+      return true;
+    }
+
+    try {
+      const audio = new Audio(url);
+      audio.volume = Math.max(0.05, Math.min(1, totalGain));
       void audio.play().catch(() => {});
       return true;
     } catch {
@@ -390,6 +596,23 @@ class SoundEngine {
 
       this.vehicleLfo!.frequency.setTargetAtTime(6.5 + spd * 9.0, now, tau);
       this.vehicleLfoGain!.gain.setTargetAtTime(isTruck ? 0.015 : 0.03 * spd, now, tau);
+    } else if (vehicleId === 'gendarmerie_4x4') {
+      // Mercedes G-Class 4x4 twin-turbo V8 / diesel SUV growl + off-road tire tread hum
+      this.vehicleNoiseFilter!.type = 'lowpass';
+      this.vehicleNoiseFilter!.Q.setTargetAtTime(0.9, now, tau);
+      this.vehicleNoiseFilter!.frequency.setTargetAtTime(190 + spd * 310, now, tau);
+      this.vehicleNoiseGain!.gain.setTargetAtTime(0.04 + spd * 0.09, now, tau);
+
+      this.vehicleOsc1!.type = 'sawtooth';
+      this.vehicleOsc1!.frequency.setTargetAtTime(62 + spd * 88, now, tau);
+      this.vehicleOsc1Gain!.gain.setTargetAtTime(0.038 + spd * 0.032, now, tau);
+
+      this.vehicleOsc2!.type = 'triangle';
+      this.vehicleOsc2!.frequency.setTargetAtTime(124 + spd * 145, now, tau);
+      this.vehicleOsc2Gain!.gain.setTargetAtTime(0.022 + spd * 0.02, now, tau);
+
+      this.vehicleLfo!.frequency.setTargetAtTime(9.0 + spd * 12.0, now, tau);
+      this.vehicleLfoGain!.gain.setTargetAtTime(0.012 * (0.2 + spd), now, tau);
     } else {
       this.vehicleNoiseFilter!.type = 'bandpass';
       this.vehicleNoiseFilter!.frequency.setTargetAtTime(280 + spd * 360, now, tau);
@@ -401,6 +624,313 @@ class SoundEngine {
 
       this.vehicleOsc2Gain!.gain.setTargetAtTime(0.0001, now, tau);
       this.vehicleLfoGain!.gain.setTargetAtTime(0, now, tau);
+    }
+  }
+
+  private createSpatialVehicleVoice(): VehicleVoiceNodes | null {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.dryGain || !this.noiseBuffer) return null;
+
+    const master = ctx.createGain();
+    master.gain.value = 0.0001;
+
+    const airFilter = ctx.createBiquadFilter();
+    airFilter.type = 'lowpass';
+    airFilter.frequency.value = 4800;
+    airFilter.Q.value = 0.65;
+
+    const panner = typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null;
+    if (panner) {
+      master.connect(airFilter);
+      airFilter.connect(panner);
+      panner.connect(this.dryGain);
+    } else {
+      master.connect(airFilter);
+      airFilter.connect(this.dryGain);
+    }
+
+    let wetSendGain: GainNode | null = null;
+    if (this.reverbNode) {
+      wetSendGain = ctx.createGain();
+      wetSendGain.gain.value = 0.0001;
+      airFilter.connect(wetSendGain);
+      wetSendGain.connect(this.reverbNode);
+    }
+
+    const nSrc = ctx.createBufferSource();
+    nSrc.buffer = this.noiseBuffer;
+    nSrc.loop = true;
+    const nFilter = ctx.createBiquadFilter();
+    nFilter.type = 'lowpass';
+    nFilter.frequency.value = 320;
+    nFilter.Q.value = 1.1;
+    const nGain = ctx.createGain();
+    nGain.gain.value = 0.0001;
+    nSrc.connect(nFilter);
+    nFilter.connect(nGain);
+    nGain.connect(master);
+
+    const osc1 = ctx.createOscillator();
+    osc1.type = 'sawtooth';
+    osc1.frequency.value = 120;
+    const osc1Gain = ctx.createGain();
+    osc1Gain.gain.value = 0.0001;
+    osc1.connect(osc1Gain);
+    osc1Gain.connect(master);
+
+    const osc2 = ctx.createOscillator();
+    osc2.type = 'triangle';
+    osc2.frequency.value = 240;
+    const osc2Gain = ctx.createGain();
+    osc2Gain.gain.value = 0.0001;
+    osc2.connect(osc2Gain);
+    osc2Gain.connect(master);
+
+    const lfo = ctx.createOscillator();
+    lfo.type = 'sine';
+    lfo.frequency.value = 13;
+    const lfoGain = ctx.createGain();
+    lfoGain.gain.value = 0;
+    lfo.connect(lfoGain);
+    lfoGain.connect(nGain.gain);
+
+    nSrc.start();
+    osc1.start();
+    osc2.start();
+    lfo.start();
+
+    return {
+      masterGain: master,
+      panner,
+      airFilter,
+      wetSendGain,
+      noiseFilter: nFilter,
+      noiseGain: nGain,
+      osc1,
+      osc1Gain,
+      osc2,
+      osc2Gain,
+      lfo,
+      lfoGain,
+      sourceId: null,
+    };
+  }
+
+  private applySpatialVehicleVoice(
+    voice: VehicleVoiceNodes,
+    vehicleId: VehicleId,
+    mix: RemoteVehicleAcousticMix,
+    afterburner: boolean,
+    now: number
+  ) {
+    const spd = Math.max(0, Math.min(1.2, mix.speedRatio));
+    const d = mix.dopplerRatio;
+    const tau = 0.085;
+
+    voice.masterGain.gain.setTargetAtTime(0.76 * mix.gain, now, tau);
+    voice.airFilter?.frequency.setTargetAtTime(mix.airLowpassHz, now, tau);
+    voice.panner?.pan.setTargetAtTime(mix.pan, now, tau);
+    voice.wetSendGain?.gain.setTargetAtTime(0.28 * Math.min(1, 0.4 + mix.gain * 0.6), now, tau);
+
+    if (vehicleId === 'f35' || vehicleId === 'mig29' || vehicleId === 'su30' || vehicleId === 'su57') {
+      voice.noiseFilter.type = 'lowpass';
+      voice.noiseFilter.Q.setTargetAtTime(afterburner ? 1.8 : 1.0, now, tau);
+      voice.noiseFilter.frequency.setTargetAtTime(
+        (260 + spd * 520 + (afterburner ? 380 : 0)) * d,
+        now,
+        tau
+      );
+      voice.noiseGain.gain.setTargetAtTime(0.2 + spd * 0.16 + (afterburner ? 0.16 : 0), now, tau);
+
+      voice.osc1.type = 'sawtooth';
+      voice.osc1.frequency.setTargetAtTime((88 + spd * 75 + (afterburner ? 30 : 0)) * d, now, tau);
+      voice.osc1Gain.gain.setTargetAtTime(0.036 + (afterburner ? 0.025 : 0), now, tau);
+
+      voice.osc2.type = 'sine';
+      voice.osc2.frequency.setTargetAtTime((380 + spd * 340) * d, now, tau);
+      voice.osc2Gain.gain.setTargetAtTime(0.028 + spd * 0.022, now, tau);
+
+      voice.lfoGain.gain.setTargetAtTime(0, now, tau);
+    } else if (vehicleId === 'blackhawk') {
+      voice.noiseFilter.type = 'lowpass';
+      voice.noiseFilter.Q.setTargetAtTime(1.4, now, tau);
+      voice.noiseFilter.frequency.setTargetAtTime((240 + spd * 180) * d, now, tau);
+      voice.noiseGain.gain.setTargetAtTime(0.24, now, tau);
+
+      voice.lfo.frequency.setTargetAtTime((11.5 + spd * 5.2) * d, now, tau);
+      voice.lfoGain.gain.setTargetAtTime(0.16 + spd * 0.05, now, tau);
+
+      voice.osc1.type = 'triangle';
+      voice.osc1.frequency.setTargetAtTime((320 + spd * 110) * d, now, tau);
+      voice.osc1Gain.gain.setTargetAtTime(0.032, now, tau);
+
+      voice.osc2.type = 'sine';
+      voice.osc2.frequency.setTargetAtTime((52 + spd * 14) * d, now, tau);
+      voice.osc2Gain.gain.setTargetAtTime(0.06, now, tau);
+    } else if (vehicleId === 'armed_drone' || vehicleId === 'kamikaze_drone') {
+      const baseHz = vehicleId === 'kamikaze_drone' ? 215 : 138;
+      voice.noiseFilter.type = 'bandpass';
+      voice.noiseFilter.Q.setTargetAtTime(1.25, now, tau);
+      voice.noiseFilter.frequency.setTargetAtTime((520 + spd * 640) * d, now, tau);
+      voice.noiseGain.gain.setTargetAtTime(0.1 + spd * 0.08, now, tau);
+
+      voice.osc1.type = 'sawtooth';
+      voice.osc1.frequency.setTargetAtTime((baseHz + spd * 165) * d, now, tau);
+      voice.osc1Gain.gain.setTargetAtTime(0.042 + spd * 0.025, now, tau);
+
+      voice.osc2.type = 'triangle';
+      voice.osc2.frequency.setTargetAtTime((baseHz + spd * 165) * 1.98 * d, now, tau);
+      voice.osc2Gain.gain.setTargetAtTime(0.03 + spd * 0.02, now, tau);
+
+      voice.lfoGain.gain.setTargetAtTime(0, now, tau);
+    } else if (vehicleId === 't90' || vehicleId === 'nuclear_truck') {
+      const isTruck = vehicleId === 'nuclear_truck';
+      voice.noiseFilter.type = 'lowpass';
+      voice.noiseFilter.Q.setTargetAtTime(1.1, now, tau);
+      voice.noiseFilter.frequency.setTargetAtTime((140 + spd * 220) * d, now, tau);
+      voice.noiseGain.gain.setTargetAtTime(0.1 + spd * 0.14, now, tau);
+
+      voice.osc1.type = 'sawtooth';
+      voice.osc1.frequency.setTargetAtTime(((isTruck ? 42 : 54) + spd * 44) * d, now, tau);
+      voice.osc1Gain.gain.setTargetAtTime(0.055 + spd * 0.04, now, tau);
+
+      voice.osc2.type = 'triangle';
+      voice.osc2.frequency.setTargetAtTime(((isTruck ? 84 : 108) + spd * 68) * d, now, tau);
+      voice.osc2Gain.gain.setTargetAtTime(0.032 + spd * 0.025, now, tau);
+
+      voice.lfo.frequency.setTargetAtTime((6.5 + spd * 9.0) * d, now, tau);
+      voice.lfoGain.gain.setTargetAtTime(isTruck ? 0.015 : 0.03 * spd, now, tau);
+    } else if (vehicleId === 'gendarmerie_4x4') {
+      voice.noiseFilter.type = 'lowpass';
+      voice.noiseFilter.Q.setTargetAtTime(0.9, now, tau);
+      voice.noiseFilter.frequency.setTargetAtTime((190 + spd * 310) * d, now, tau);
+      voice.noiseGain.gain.setTargetAtTime(0.06 + spd * 0.1, now, tau);
+
+      voice.osc1.type = 'sawtooth';
+      voice.osc1.frequency.setTargetAtTime((62 + spd * 88) * d, now, tau);
+      voice.osc1Gain.gain.setTargetAtTime(0.048 + spd * 0.036, now, tau);
+
+      voice.osc2.type = 'triangle';
+      voice.osc2.frequency.setTargetAtTime((124 + spd * 145) * d, now, tau);
+      voice.osc2Gain.gain.setTargetAtTime(0.028 + spd * 0.022, now, tau);
+
+      voice.lfo.frequency.setTargetAtTime((9.0 + spd * 12.0) * d, now, tau);
+      voice.lfoGain.gain.setTargetAtTime(0.012 * (0.2 + spd), now, tau);
+    } else {
+      voice.noiseFilter.type = 'bandpass';
+      voice.noiseFilter.frequency.setTargetAtTime((280 + spd * 360) * d, now, tau);
+      voice.noiseGain.gain.setTargetAtTime(0.035 + spd * 0.085, now, tau);
+
+      voice.osc1.type = 'triangle';
+      voice.osc1.frequency.setTargetAtTime((95 + spd * 240) * d, now, tau);
+      voice.osc1Gain.gain.setTargetAtTime(0.026 + spd * 0.045, now, tau);
+
+      voice.osc2Gain.gain.setTargetAtTime(0.0001, now, tau);
+      voice.lfoGain.gain.setTargetAtTime(0, now, tau);
+    }
+  }
+
+  private silenceVoiceChannel(voice: VehicleVoiceNodes, now: number) {
+    voice.sourceId = null;
+    try {
+      voice.masterGain.gain.setTargetAtTime(0.0001, now, 0.05);
+      voice.noiseGain.gain.setTargetAtTime(0.0001, now, 0.05);
+      voice.osc1Gain.gain.setTargetAtTime(0.0001, now, 0.05);
+      voice.osc2Gain.gain.setTargetAtTime(0.0001, now, 0.05);
+      voice.lfoGain.gain.setTargetAtTime(0.0001, now, 0.05);
+      voice.wetSendGain?.gain.setTargetAtTime(0.0001, now, 0.05);
+    } catch {
+      // ignore audio teardown edge cases
+    }
+  }
+
+  public updateRemoteVehiclesAudio(
+    listener: AudioListenerPose,
+    sources: RemoteVehicleSource[],
+    active: boolean
+  ) {
+    if (this.muted || !active || sources.length === 0) {
+      this.stopRemoteVehiclesAudio();
+      return;
+    }
+
+    const audible: { source: RemoteVehicleSource; mix: RemoteVehicleAcousticMix }[] = [];
+    for (let i = 0; i < sources.length; i++) {
+      const s = sources[i];
+      if (s.vehicleId === 'none') continue;
+      const mix = computeRemoteVehicleAcousticMix(listener, s);
+      if (mix.gain > 0.015) {
+        audible.push({ source: s, mix });
+      }
+    }
+
+    if (audible.length === 0) {
+      this.stopRemoteVehiclesAudio();
+      return;
+    }
+
+    audible.sort((a, b) => b.mix.gain - a.mix.gain);
+    if (audible.length > MAX_REMOTE_VEHICLE_VOICES) {
+      audible.length = MAX_REMOTE_VEHICLE_VOICES;
+    }
+
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    while (this.remoteVehicleVoices.length < audible.length) {
+      const created = this.createSpatialVehicleVoice();
+      if (!created) break;
+      this.remoteVehicleVoices.push(created);
+    }
+
+    const usedSlots = new Set<number>();
+    const assigned = new Array<number>(audible.length).fill(-1);
+
+    // Keep consistent voice slots per remote entity id so passing vehicles never click
+    for (let i = 0; i < audible.length; i++) {
+      const sid = audible[i].source.id;
+      for (let v = 0; v < this.remoteVehicleVoices.length; v++) {
+        if (!usedSlots.has(v) && this.remoteVehicleVoices[v].sourceId === sid) {
+          usedSlots.add(v);
+          assigned[i] = v;
+          break;
+        }
+      }
+    }
+
+    for (let i = 0; i < audible.length; i++) {
+      if (assigned[i] !== -1) continue;
+      for (let v = 0; v < this.remoteVehicleVoices.length; v++) {
+        if (!usedSlots.has(v)) {
+          usedSlots.add(v);
+          assigned[i] = v;
+          break;
+        }
+      }
+    }
+
+    for (let v = 0; v < this.remoteVehicleVoices.length; v++) {
+      if (!usedSlots.has(v)) {
+        this.silenceVoiceChannel(this.remoteVehicleVoices[v], now);
+      }
+    }
+
+    for (let i = 0; i < audible.length; i++) {
+      const slotIdx = assigned[i];
+      if (slotIdx === -1) continue;
+      const voice = this.remoteVehicleVoices[slotIdx];
+      const { source, mix } = audible[i];
+      voice.sourceId = source.id;
+      this.applySpatialVehicleVoice(voice, source.vehicleId, mix, Boolean(source.afterburner), now);
+    }
+  }
+
+  public stopRemoteVehiclesAudio() {
+    if (this.remoteVehicleVoices.length === 0 || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    for (let i = 0; i < this.remoteVehicleVoices.length; i++) {
+      this.silenceVoiceChannel(this.remoteVehicleVoices[i], now);
     }
   }
 
@@ -690,6 +1220,22 @@ class SoundEngine {
           thumpDur: 0.038,
           thumpGain: 0.36,
           reverb: 0.52,
+        });
+      } else if (vehicleId === 'gendarmerie_4x4') {
+        // 7.62mm Gendarmerie roof MG crisp punch
+        this.scheduleBallisticReport({
+          scale: s,
+          crackFreq: 2250,
+          crackDur: 0.014,
+          crackGain: 0.48,
+          bodyStartFreq: 2300,
+          bodyEndFreq: 210,
+          bodyDur: 0.095,
+          bodyGain: 0.42,
+          thumpHz: 82,
+          thumpDur: 0.026,
+          thumpGain: 0.28,
+          reverb: 0.44,
         });
       } else {
         // 30mm GSh-30-1 / 9A1-4071K heavy Russian aircraft autocannon
@@ -990,18 +1536,20 @@ class SoundEngine {
     this.scheduleChamberThump(92, 0.05, 0.24);
   }
 
-  public playEvilEyesCast() {
+  public playEvilEyesCast(gender: Gender = 'male', gainScale = 1) {
+    const s = Math.max(0.05, Math.min(1.2, gainScale));
+    this.playVoiceSample(getEvilEyesVoiceSampleUrl(gender), s);
     this.scheduleNoiseBurst({
-      duration: 0.42,
-      gain: 0.3,
+      duration: 0.36,
+      gain: 0.14 * s,
       filterType: 'bandpass',
       freqStart: 1650,
       freqEnd: 360,
       q: 1.5,
-      reverbSend: 0.78,
+      reverbSend: 0.48 * s,
       usePink: true,
     });
-    this.scheduleChamberThump(95, 0.14, 0.22);
+    this.scheduleChamberThump(95, 0.12, 0.12 * s);
   }
 
   public playEvilEyesFreeze() {
@@ -1221,6 +1769,73 @@ class SoundEngine {
       q: 4.5,
       reverbSend: 0.65,
     });
+  }
+
+  public playFlareDeploy(gainScale = 1) {
+    const s = Math.max(0.08, Math.min(1.2, gainScale));
+    // Rapid twin flare dispenser pops + sizzling magnesium burn hiss
+    for (let i = 0; i < 3; i++) {
+      const d = i * 0.065;
+      this.playMechClick(d, 1850 + i * 220, 0.16 * s);
+      this.scheduleNoiseBurst({
+        delay: d + 0.015,
+        duration: 0.24,
+        gain: 0.22 * s,
+        filterType: 'bandpass',
+        freqStart: 3200,
+        freqEnd: 1100,
+        q: 0.9,
+        reverbSend: 0.45 * s,
+      });
+    }
+  }
+
+  public playBombDrop(gainScale = 1) {
+    const s = Math.max(0.08, Math.min(1.2, gainScale));
+    // Heavy pneumatic bomb-shackle clunk + downward aerodynamic whistle
+    this.playMechClick(0, 1450, 0.18 * s);
+    this.scheduleChamberThump(64, 0.06, 0.24 * s, 0.01);
+    this.scheduleNoiseBurst({
+      delay: 0.05,
+      duration: 0.72,
+      gain: 0.28 * s,
+      filterType: 'bandpass',
+      freqStart: 980,
+      freqEnd: 240,
+      q: 3.8,
+      reverbSend: 0.55 * s,
+      usePink: true,
+    });
+  }
+
+  public playAaLockBeep() {
+    this.playTone(1320, 1480, 0.08, 'triangle', 0.085, 0);
+  }
+
+  public playEatPotato() {
+    // Realistic crisp bite & chew crunch followed by a subtle restorative hum
+    this.scheduleNoiseBurst({
+      duration: 0.075,
+      gain: 0.28,
+      filterType: 'bandpass',
+      freqStart: 1950,
+      freqEnd: 780,
+      q: 1.4,
+      reverbSend: 0.05,
+      usePink: false,
+    });
+    this.scheduleNoiseBurst({
+      delay: 0.11,
+      duration: 0.085,
+      gain: 0.24,
+      filterType: 'bandpass',
+      freqStart: 1550,
+      freqEnd: 620,
+      q: 1.3,
+      reverbSend: 0.05,
+      usePink: true,
+    });
+    this.playTone(520, 680, 0.14, 'triangle', 0.075, 0.06);
   }
 
   public playVictoryFanfare() {

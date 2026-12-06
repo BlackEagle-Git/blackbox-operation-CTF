@@ -27,9 +27,12 @@ import {
 } from './src/server/sessionStore.ts';
 import {
   applyArmorDamageSplit,
+  applyPotatoHeal,
   applyWwiiiNuclearHit,
   ARMOR_MAX,
+  canEatPotatoHeal,
   canUnlockWhitebox,
+  canVehicleDeployFlares,
   CHINA_ROBOT_DOG_DAMAGE,
   CHINA_ROBOT_DOG_DURATION_MS,
   CHINA_ROBOT_DOG_MAX_HP,
@@ -42,14 +45,22 @@ import {
   EVIL_EYES_COOLDOWN_MS,
   EVIL_EYES_FREEZE_MS,
   EVIL_EYES_RANGE,
+  FLARE_COOLDOWN_MS,
+  FLARE_DURATION_MS,
   getCountryRespawnSpec,
   getDefaultWeaponForCountry,
+  isBomberVehicle,
+  isHomingAaWeapon,
+  isLethalHeadshotSniper,
   isPickupAllowedInWwiii,
   isWeaponAllowedForCountry,
   MINE_BLAST_RADIUS,
   normalizePeekStance,
+  POTATO_EAT_COOLDOWN_MS,
+  POTATO_HEAL_HP,
   RUSSIA_CRUISE_DAMAGE,
   RUSSIA_CRUISE_RADIUS,
+  sanitizePeekStanceForWeapon,
   stepWwiiiRadiationTick,
   UK_FPV_BLAST_DAMAGE,
   UK_FPV_BLAST_RADIUS,
@@ -104,6 +115,8 @@ const fpvDrones = new Map<string, NetworkFpvDrone>();
 const killFeed: KillFeedItem[] = [];
 
 const vehicleRamCooldowns = new Map<string, number>();
+const playerFlareCooldowns = new Map<string, number>();
+const playerPotatoEatCooldowns = new Map<string, number>();
 
 let matchWinner: {
   winnerId: string;
@@ -158,6 +171,8 @@ function resetArenaMatchState(resetPlayers: boolean, emitMatchReset = true) {
   companions.clear();
   fpvDrones.clear();
   vehicleRamCooldowns.clear();
+  playerFlareCooldowns.clear();
+  playerPotatoEatCooldowns.clear();
   resetPickups();
 
   if (resetPlayers) {
@@ -178,6 +193,7 @@ function resetArenaMatchState(resetPlayers: boolean, emitMatchReset = true) {
       cp.score = 0;
       cp.kills = 0;
       cp.frozenUntil = 0;
+      cp.flaresUntil = 0;
       cp.evilEyeReadyAt = 0;
       cp.specialReadyAt = 0;
       cp.inFpvDrone = false;
@@ -533,6 +549,19 @@ function applyAreaBlast(
       }
     }
   }
+  for (const [ownerId, dr] of fpvDrones.entries()) {
+    if (attacker && ownerId === attacker.id) continue;
+    const dist = Math.hypot(dr.x - ex, dr.y - ey, dr.z - ez);
+    if (dist <= Math.max(radius, 5.5)) {
+      fpvDrones.delete(ownerId);
+      const ownerEntry = clients.get(ownerId);
+      if (ownerEntry) {
+        ownerEntry.player.inFpvDrone = false;
+        sendTo(ownerEntry.ws, { type: 'fpv_ended', reason: 'destroyed' });
+      }
+      broadcast({ type: 'explosion', x: dr.x, y: dr.y, z: dr.z, radius: 4.5, style: 'standard' });
+    }
+  }
   detonateMinesInBlast(attacker, ex, ey, ez, radius, 1);
 }
 
@@ -572,14 +601,16 @@ function applyDamageToPlayer(
   attacker: NetworkPlayer | null,
   target: NetworkPlayer,
   amount: number,
-  reasonLabel: string
+  reasonLabel: string,
+  bypassArmor = false
 ) {
   if (!target.alive || amount <= 0) return;
   const split = applyArmorDamageSplit(
     target.hp,
     target.armor || 0,
     amount,
-    target.vehicleId !== 'none'
+    target.vehicleId !== 'none',
+    bypassArmor
   );
   target.hp = split.nextHp;
   target.armor = split.nextArmor;
@@ -1123,7 +1154,7 @@ async function startServer() {
         player.crouched = Boolean(msg.crouched);
         player.peekMode =
           player.vehicleId === 'none' && !player.inRobotDog && !player.inFpvDrone
-            ? normalizePeekStance(msg.peekMode)
+            ? sanitizePeekStanceForWeapon(normalizePeekStance(msg.peekMode), player.weaponId)
             : 'none';
         player.isLoud = Boolean(msg.isLoud);
 
@@ -1204,6 +1235,12 @@ async function startServer() {
           vehicleId: player.vehicleId,
           ammoVisualStyle: player.vehicleId !== 'none' ? vSpec.ammoVisualStyle : 'rifle',
           isSecondary,
+          isBomb: Boolean(msg.isBomb) || (isBomberVehicle(player.vehicleId) && isSecondary),
+          projectileSpeed:
+            typeof msg.projectileSpeed === 'number' && Number.isFinite(msg.projectileSpeed)
+              ? msg.projectileSpeed
+              : undefined,
+          homingTargetId: typeof msg.homingTargetId === 'string' ? msg.homingTargetId : undefined,
           ox: msg.ox,
           oy: msg.oy,
           oz: msg.oz,
@@ -1223,7 +1260,9 @@ async function startServer() {
             const label =
               player.vehicleId !== 'none'
                 ? isSecondary
-                  ? `${vSpec.name} Missile`
+                  ? isBomberVehicle(player.vehicleId)
+                    ? `${vSpec.name} Gravity Bomb`
+                    : `${vSpec.name} Missile`
                   : vSpec.name
                 : WEAPONS[weaponId].name;
             applyDamageToPlayer(player, target, dmg, label);
@@ -1255,14 +1294,22 @@ async function startServer() {
                 : player.vehicleId !== 'none'
                   ? computeVehicleWeaponDamage(player.vehicleId, isSecondary, target.vehicleId)
                   : computeWeaponDamage(weaponId, target.vehicleId, dist, isHeadshot);
+              const bypassHeadArmor =
+                target.vehicleId === 'none' && isHeadshot && isLethalHeadshotSniper(weaponId);
               const label = fromDog
                 ? 'PLA Robot Dog Turret'
                 : player.vehicleId !== 'none'
                   ? isSecondary
                     ? `${vSpec.name} Missile`
                     : vSpec.name
-                  : `${WEAPONS[weaponId].name}${isHeadshot && target.vehicleId === 'none' ? ' Headshot' : ''}`;
-              applyDamageToPlayer(player, target, dmg, label);
+                  : `${WEAPONS[weaponId].name}${
+                      isHeadshot && target.vehicleId === 'none'
+                        ? bypassHeadArmor
+                          ? ' Direct Headshot Kill'
+                          : ' Headshot'
+                        : ''
+                    }`;
+              applyDamageToPlayer(player, target, dmg, label, bypassHeadArmor);
             }
           }
         }
@@ -1329,6 +1376,15 @@ async function startServer() {
           if (!other.alive) continue;
           const dist = Math.hypot(other.x - ex, other.y - ey, other.z - ez);
           if (dist <= radius) {
+            // F-35 & Su-57 active thermal flares successfully decoy/avoid homing AA warheads
+            if (
+              player.vehicleId === 'none' &&
+              isHomingAaWeapon(weaponId) &&
+              canVehicleDeployFlares(other.vehicleId) &&
+              Date.now() < (other.flaresUntil || 0)
+            ) {
+              continue;
+            }
             const falloff = computeBlastFalloff(dist, radius);
             const base =
               player.vehicleId !== 'none'
@@ -1342,7 +1398,9 @@ async function startServer() {
                 dmg,
                 player.vehicleId !== 'none'
                   ? isSecondary
-                    ? `${vSpec.name} Missile`
+                    ? isBomberVehicle(player.vehicleId)
+                      ? `${vSpec.name} Gravity Bomb`
+                      : `${vSpec.name} Missile`
                     : vSpec.name
                   : WEAPONS[weaponId].name
               );
@@ -1369,13 +1427,81 @@ async function startServer() {
             }
           }
         }
+        for (const [ownerId, dr] of fpvDrones.entries()) {
+          if (ownerId === player.id) continue;
+          const dist = Math.hypot(dr.x - ex, dr.y - ey, dr.z - ez);
+          if (dist <= Math.max(radius, 5.5)) {
+            fpvDrones.delete(ownerId);
+            const ownerEntry = clients.get(ownerId);
+            if (ownerEntry) {
+              ownerEntry.player.inFpvDrone = false;
+              sendTo(ownerEntry.ws, { type: 'fpv_ended', reason: 'destroyed' });
+            }
+            broadcast({ type: 'explosion', x: dr.x, y: dr.y, z: dr.z, radius: 4.5, style: 'standard' });
+            player.score += 65;
+            pushFeed(
+              `${player.name || 'Operative'} shot down ${ownerEntry?.player.name || 'UK'} FPV Drone`,
+              'kill'
+            );
+          }
+        }
         detonateMinesInBlast(player, ex, ey, ez, radius, 1);
+        return;
+      }
+
+      if (msg.type === 'deploy_flares' && player.alive && !isFrozen) {
+        if (!canVehicleDeployFlares(player.vehicleId)) return;
+        const nowFlare = Date.now();
+        const readyAt = playerFlareCooldowns.get(player.id) || 0;
+        if (nowFlare < readyAt) return;
+        playerFlareCooldowns.set(player.id, nowFlare + FLARE_COOLDOWN_MS);
+        player.flaresUntil = nowFlare + FLARE_DURATION_MS;
+        broadcast({
+          type: 'flares_deployed',
+          playerId: player.id,
+          x: player.x,
+          y: player.y,
+          z: player.z,
+          yaw: player.yaw,
+          pitch: player.pitch,
+          flaresUntil: player.flaresUntil,
+        });
+        return;
+      }
+
+      if (msg.type === 'eat_potato' && player.alive && !isFrozen) {
+        if (
+          !canEatPotatoHeal({
+            country: player.country,
+            vehicleId: player.vehicleId,
+            weaponId: 'potato',
+            alive: player.alive,
+            frozen: isFrozen,
+          })
+        ) {
+          return;
+        }
+        const nowEat = Date.now();
+        const readyAt = playerPotatoEatCooldowns.get(player.id) || 0;
+        if (nowEat < readyAt) return;
+        playerPotatoEatCooldowns.set(player.id, nowEat + Math.max(250, POTATO_EAT_COOLDOWN_MS - 70));
+        const healRes = applyPotatoHeal(player.hp, player.maxHp, POTATO_HEAL_HP);
+        if (healRes.healed > 0) {
+          player.hp = healRes.nextHp;
+          sendTo(ws, { type: 'healed', source: 'potato', hp: player.hp, amount: healRes.healed });
+        }
         return;
       }
 
       if (msg.type === 'vehicle_ram' && player.alive && !isFrozen) {
         if (!player.isAdmin) return;
-        if (player.vehicleId !== 't90' && player.vehicleId !== 'nuclear_truck') return;
+        if (
+          player.vehicleId !== 't90' &&
+          player.vehicleId !== 'nuclear_truck' &&
+          player.vehicleId !== 'gendarmerie_4x4'
+        ) {
+          return;
+        }
         const targetId = typeof msg.targetId === 'string' ? msg.targetId : '';
         const target = clients.get(targetId)?.player;
         if (!target || !target.alive || target.id === player.id) return;
@@ -1393,7 +1519,11 @@ async function startServer() {
             player,
             target,
             dmg,
-            player.vehicleId === 't90' ? 'T-90 Panzer Crush' : 'ICBM Handler Crush'
+            player.vehicleId === 't90'
+              ? 'T-90 Panzer Crush'
+              : player.vehicleId === 'nuclear_truck'
+                ? 'ICBM Handler Crush'
+                : 'Gendarmerie 4x4 Impact'
           );
         }
         return;
@@ -1458,6 +1588,7 @@ async function startServer() {
         broadcast({
           type: 'evil_eyes_cast',
           casterId: player.id,
+          casterGender: player.gender,
           ox: Number(msg.ox) || player.x,
           oy: Number(msg.oy) || player.y + 1.5,
           oz: Number(msg.oz) || player.z,
@@ -1964,6 +2095,8 @@ async function startServer() {
       }
       evilEyeCasts.delete(id);
       fpvDrones.delete(id);
+      playerFlareCooldowns.delete(id);
+      playerPotatoEatCooldowns.delete(id);
       for (const [cid, c] of companions.entries()) {
         if (c.ownerId === id) companions.delete(cid);
       }
