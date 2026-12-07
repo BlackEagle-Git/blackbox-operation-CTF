@@ -1937,131 +1937,384 @@ export function createVehicleMesh(vehicleId: VehicleId): THREE.Group {
   }
 
   // =========================================================================
-  // 3. UH-60 BLACK HAWK (Contoured tapered cabin, multi-pane green cockpit glass,
-  //    twin T700 turbines, tall swept tail pylon, tricycle wheeled landing gear,
-  //    ESSS stub wings with dual M134 miniguns & Hydra-70 rocket pods)
+  // 3. HUNTER ATTACK HELICOPTER (Advanced Polygon Attack Gunship:
+  //    Faceted tandem armored hull + EFABS cheek sponsons, stepped angular
+  //    canopy w/ green HUD, chin TADS/PNVS FLIR pod & M230 30mm chain gun,
+  //    twin turboshaft pods w/ IR suppressors, anhedral swept stub wings w/
+  //    quad Hellfire racks & Hydra-70 pods, 5-blade swept rotor + Longbow radar,
+  //    T-tail stabilator & 4-blade X-scissor tail rotor)
   // =========================================================================
-  if (vehicleId === 'blackhawk') {
-    const bhTex = createAircraftLiveryTexture('blackhawk', maxAniso);
-    const bhMat = new THREE.MeshPhysicalMaterial({
+  if (vehicleId === 'hunter') {
+    const hunterTex = createAircraftLiveryTexture('hunter', maxAniso);
+    const hunterMat = new THREE.MeshPhysicalMaterial({
       color: 0xffffff,
-      map: bhTex,
-      roughness: 0.56,
+      map: hunterTex,
+      roughness: 0.52,
+      metalness: 0.34,
+      clearcoat: 0.16,
+    });
+    const hunterDarkMat = new THREE.MeshStandardMaterial({
+      color: 0x1b211c,
+      roughness: 0.48,
+      metalness: 0.56,
+    });
+    const tipYellowMat = new THREE.MeshStandardMaterial({
+      color: 0xeab308,
+      roughness: 0.38,
       metalness: 0.25,
-      clearcoat: 0.15,
+    });
+    const opticGreenMat = new THREE.MeshStandardMaterial({
+      color: 0x34d399,
+      emissive: 0x059669,
+      emissiveIntensity: 1.5,
+      roughness: 0.12,
+      metalness: 0.8,
+    });
+    const missileBodyMat = new THREE.MeshStandardMaterial({
+      color: 0xdbe3ea,
+      roughness: 0.35,
+      metalness: 0.4,
     });
 
-    const cabinPts = [
-      new THREE.Vector2(0.15, -2.5),
-      new THREE.Vector2(0.74, -1.75),
-      new THREE.Vector2(0.92, -0.6),
-      new THREE.Vector2(0.88, 1.4),
-      new THREE.Vector2(0.45, 2.2),
+    // 1. Faceted Armored Tandem Gunship Fuselage Profile (extruded & beveled along X)
+    const hullProfile = new THREE.Shape();
+    hullProfile.moveTo(-2.75, -0.18);
+    hullProfile.lineTo(-2.1, -0.58);
+    hullProfile.lineTo(1.75, -0.58);
+    hullProfile.lineTo(2.45, -0.22);
+    hullProfile.lineTo(2.2, 0.58);
+    hullProfile.lineTo(1.35, 0.92);
+    hullProfile.lineTo(-0.45, 0.94);
+    hullProfile.lineTo(-1.15, 0.54);
+    hullProfile.lineTo(-2.3, 0.24);
+    hullProfile.closePath();
+
+    const mainHullGeo = new THREE.ExtrudeGeometry(hullProfile, {
+      depth: 0.92,
+      bevelEnabled: true,
+      bevelThickness: 0.14,
+      bevelSize: 0.12,
+      bevelSegments: 2,
+    });
+    mainHullGeo.translate(0, 0, -0.46);
+    mainHullGeo.rotateY(-Math.PI / 2); // local +x maps to +z (tail), local -x maps to -z (nose)
+    const hullBody = new THREE.Mesh(mainHullGeo, hunterMat);
+    hullBody.castShadow = true;
+    hullBody.receiveShadow = true;
+    g.add(hullBody);
+
+    // Lateral Chined EFABS Cheek Avionics & Ammo Bay Sponsons
+    for (const sx of [-1, 1]) {
+      const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.62, 2.85), hunterMat);
+      cheek.position.set(sx * 0.64, -0.14, -0.15);
+      cheek.rotation.z = sx * -0.18;
+      cheek.castShadow = true;
+
+      const cheekCap = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.44, 0.68), hunterDarkMat);
+      cheekCap.position.set(sx * 0.62, -0.12, -1.78);
+      cheekCap.rotation.y = sx * 0.34;
+      cheekCap.rotation.z = sx * -0.18;
+
+      const dorsalSpine = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.26, 2.25), hunterDarkMat);
+      dorsalSpine.position.set(sx * 0.32, 0.98, 0.45);
+      g.add(cheek, cheekCap, dorsalSpine);
+    }
+
+    // 2. Stepped Tandem Pilot & CPG Cockpit Canopy + Frame Mullions + Glowing Green HUD
+    const canopyRear = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.68, 1.38), heliGlassMat);
+    canopyRear.position.set(0, 0.88, -0.58);
+    canopyRear.rotation.x = 0.22;
+
+    const canopyFront = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.56, 1.24), heliGlassMat);
+    canopyFront.position.set(0, 0.6, -1.68);
+    canopyFront.rotation.x = 0.44;
+
+    const frameParts: THREE.BufferGeometry[] = [
+      transformedGeo(new THREE.BoxGeometry(0.92, 0.08, 0.12), 0, 1.06, -0.95), // brow bar
+      transformedGeo(new THREE.BoxGeometry(0.82, 0.08, 0.1), 0, 0.82, -1.35), // mid divider
+      transformedGeo(new THREE.BoxGeometry(0.78, 0.08, 0.1), 0, 0.42, -2.18), // forward sill
     ];
-    const body = new THREE.Mesh(new THREE.LatheGeometry(cabinPts, 10), bhMat);
-    body.rotation.x = Math.PI / 2;
-    body.scale.set(1.0, 1, 0.86);
-    body.castShadow = true;
-
-    const windshield = new THREE.Mesh(new THREE.SphereGeometry(0.72, 16, 12), heliGlassMat);
-    windshield.scale.set(0.94, 0.72, 1.3);
-    windshield.position.set(0, 0.14, -1.78);
-
-    // Twin T700 Turboshaft Engine Nacelles on roof
-    for (const sx of [-0.46, 0.46]) {
-      const engine = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.25, 2.1, 12), gunmetal);
-      engine.rotation.x = Math.PI / 2;
-      engine.position.set(sx, 0.86, -0.1);
-      g.add(engine);
+    for (const sx of [-1, 1]) {
+      frameParts.push(
+        transformedGeo(new THREE.BoxGeometry(0.08, 0.72, 0.1), sx * 0.42, 0.86, -0.58, 0.22, 0, sx * 0.08),
+        transformedGeo(new THREE.BoxGeometry(0.08, 0.62, 0.1), sx * 0.38, 0.6, -1.68, 0.44, 0, sx * 0.08)
+      );
     }
+    const canopyFrame = new THREE.Mesh(mergeClean(frameParts), hunterDarkMat);
 
-    // Tapered Tail Boom + Tall Swept Vertical Fin + Low Horizontal Stabilator
-    const tailBoom = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.34, 4.1, 10), bhMat);
-    tailBoom.rotation.x = Math.PI / 2;
-    tailBoom.position.set(0, 0.26, 3.65);
+    const hudGlass = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.16, 0.04), opticGreenMat);
+    hudGlass.position.set(0, 0.66, -1.84);
+    hudGlass.rotation.x = -0.35;
+    g.add(canopyRear, canopyFront, canopyFrame, hudGlass);
 
-    const pylonShape = new THREE.Shape();
-    pylonShape.moveTo(0, 0);
-    pylonShape.lineTo(1.05, 0);
-    pylonShape.lineTo(0.85, 1.32);
-    pylonShape.lineTo(0.28, 1.32);
-    pylonShape.closePath();
-    const pylonGeo = new THREE.ExtrudeGeometry(pylonShape, { depth: 0.12, bevelEnabled: true, bevelSize: 0.02, bevelThickness: 0.02 });
-    pylonGeo.rotateY(Math.PI / 2);
-    const tailFin = new THREE.Mesh(pylonGeo, bhMat);
-    tailFin.position.set(-0.06, 0.26, 4.95);
-    tailFin.rotation.z = -0.15;
+    // Upper & Lower Wire Strike Protection System (WSPS) Cable Cutters
+    const topCutter = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.34, 0.28), hunterDarkMat);
+    topCutter.position.set(0, 1.28, -1.12);
+    topCutter.rotation.x = -0.45;
+    const chinCutter = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.28, 0.24), hunterDarkMat);
+    chinCutter.position.set(0, -0.45, -2.42);
+    chinCutter.rotation.x = 0.5;
+    g.add(topCutter, chinCutter);
 
-    const hStab = new THREE.Mesh(new THREE.BoxGeometry(2.45, 0.08, 0.56), bhMat);
-    hStab.position.set(0, 0.22, 5.55);
+    // 3. Chin TADS / PNVS Electro-Optical & FLIR Sensor Turret Pod
+    const tadsMount = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.34, 10), hunterDarkMat);
+    tadsMount.position.set(0, 0.05, -2.72);
+    tadsMount.rotation.x = Math.PI / 2;
 
-    // ESSS Stub Wings with Dual M134 Miniguns + 19-tube Hydra-70 Rocket Pods
-    const stubWing = new THREE.Mesh(new THREE.BoxGeometry(3.85, 0.14, 0.62), bhMat);
-    stubWing.position.set(0, 0.2, -0.35);
-    for (const sx of [-1.55, 1.55]) {
-      const gunPod = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 1.3, 12), gunmetal);
-      gunPod.rotation.x = Math.PI / 2;
-      gunPod.position.set(sx * 0.72, -0.02, -0.68);
-      const rocketPod = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 1.15, 12), oliveMat);
-      rocketPod.rotation.x = Math.PI / 2;
-      rocketPod.position.set(sx, -0.04, -0.58);
-      g.add(gunPod, rocketPod);
-    }
+    const tadsDrum = new THREE.Mesh(new THREE.SphereGeometry(0.26, 12, 10), hunterDarkMat);
+    tadsDrum.scale.set(1.08, 0.92, 1.05);
+    tadsDrum.position.set(0, 0.02, -2.92);
 
-    // Authentic UH-60 Tricycle Wheeled Landing Gear (angled struts + rubber tires)
-    const wheelGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.16, 14);
-    wheelGeo.rotateZ(Math.PI / 2);
-    for (const sx of [-1.05, 1.05]) {
-      const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.85, 8), gunmetal);
-      strut.position.set(sx * 0.82, -0.65, -0.95);
-      strut.rotation.z = sx > 0 ? -0.38 : 0.38;
-      const wheel = new THREE.Mesh(wheelGeo, gunmetal);
-      wheel.position.set(sx, -0.96, -0.95);
-      g.add(strut, wheel);
-    }
-    const tailStrut = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.65, 8), gunmetal);
-    tailStrut.position.set(0, -0.1, 4.95);
-    const tailWheel = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.1, 12), gunmetal);
-    tailWheel.rotation.z = Math.PI / 2;
-    tailWheel.position.set(0, -0.38, 4.95);
+    const flirAperture = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.12, 10), opticGreenMat);
+    flirAperture.rotation.x = Math.PI / 2;
+    flirAperture.position.set(-0.1, 0.04, -3.14);
 
-    // 4-Blade Main Rotor + Canted 4-Blade Tail Rotor
-    const rotorHub = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.45, 12), gunmetal);
-    rotorHub.position.y = 1.24;
-    const blades = new THREE.Mesh(new THREE.BoxGeometry(8.2, 0.055, 0.28), gunmetal);
-    blades.position.y = 1.42;
-    blades.name = 'rotor';
-    const bladesCross = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.055, 8.2), gunmetal);
-    bladesCross.position.y = 1.42;
-    bladesCross.name = 'rotorCross';
-    const tailRotor = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.45, 0.16), gunmetal);
-    tailRotor.position.set(0.24, 1.28, 5.75);
-    tailRotor.name = 'tailRotor';
+    const laserLens = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.12, 10), gunmetal);
+    laserLens.rotation.x = Math.PI / 2;
+    laserLens.position.set(0.1, 0.02, -3.14);
+
+    const pnvsBeacon = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.22, 10), hunterDarkMat);
+    pnvsBeacon.position.set(0, 0.32, -2.68);
+    g.add(tadsMount, tadsDrum, flirAperture, laserLens, pnvsBeacon);
+
+    // 4. Under-Chin M230 30mm Chain Gun Turret + Ventilated Barrel + Muzzle Anchor
+    const gunGimbal = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 0.28, 10), hunterDarkMat);
+    gunGimbal.position.set(0, -0.68, -1.92);
+    const gunReceiver = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.26, 0.72), gunmetal);
+    gunReceiver.position.set(0, -0.82, -2.08);
+    const gunBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.062, 1.38, 10), gunmetal);
+    gunBarrel.rotation.x = Math.PI / 2;
+    gunBarrel.position.set(0, -0.82, -2.95);
+    const gunBrake = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.056, 0.22, 8), hunterDarkMat);
+    gunBrake.rotation.x = Math.PI / 2;
+    gunBrake.position.set(0, -0.82, -3.65);
 
     const muzzle = new THREE.Object3D();
     muzzle.name = 'muzzle';
-    muzzle.position.set(0, -0.05, -2.55);
+    muzzle.position.set(0, -0.82, -3.82);
+    g.add(gunGimbal, gunReceiver, gunBarrel, gunBrake, muzzle);
+
+    // 5. Twin High-Mounted Turboshaft Engine Nacelles + IR-Suppressor Exhausts
+    for (const sx of [-0.66, 0.66]) {
+      const nacelle = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 2.38, 12), hunterMat);
+      nacelle.rotation.x = Math.PI / 2;
+      nacelle.position.set(sx, 0.88, 0.16);
+      nacelle.castShadow = true;
+
+      const intakeRim = new THREE.Mesh(new THREE.CylinderGeometry(0.29, 0.26, 0.34, 12), hunterDarkMat);
+      intakeRim.rotation.x = Math.PI / 2;
+      intakeRim.position.set(sx, 0.88, -1.08);
+
+      const intakeCone = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.32, 10), gunmetal);
+      intakeCone.rotation.x = -Math.PI / 2;
+      intakeCone.position.set(sx, 0.88, -1.12);
+
+      // Upturned IR-suppressor "Black Hole" exhaust box
+      const exhaustBox = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.36, 0.64), hunterDarkMat);
+      exhaustBox.position.set(sx * 1.08, 0.94, 1.34);
+      exhaustBox.rotation.y = sx * 0.24;
+      exhaustBox.rotation.x = 0.22;
+
+      const exhaustGlow = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.16, 10), exhaustDark);
+      exhaustGlow.rotation.x = Math.PI / 2;
+      exhaustGlow.position.set(sx * 1.12, 0.98, 1.62);
+
+      g.add(nacelle, intakeRim, intakeCone, exhaustBox, exhaustGlow);
+    }
+
+    // 6. Anhedral Composite Stub Wings + Quad AGM-114 Hellfire Racks + 19-Tube Hydra-70 Pods
+    const stubWingRShape = new THREE.Shape();
+    stubWingRShape.moveTo(0.42, -0.58);
+    stubWingRShape.lineTo(2.45, -0.22);
+    stubWingRShape.lineTo(2.45, 0.36);
+    stubWingRShape.lineTo(0.42, 0.44);
+    stubWingRShape.closePath();
+    const stubWingGeo = new THREE.ExtrudeGeometry(stubWingRShape, {
+      depth: 0.11,
+      bevelEnabled: true,
+      bevelThickness: 0.025,
+      bevelSize: 0.025,
+      bevelSegments: 2,
+    });
+    stubWingGeo.rotateX(Math.PI / 2);
+
+    const wingR = new THREE.Mesh(stubWingGeo, hunterMat);
+    wingR.position.set(0, 0.22, 0.05);
+    wingR.rotation.z = -0.09; // aggressive gunship anhedral droop
+    wingR.castShadow = true;
+    const wingL = wingR.clone();
+    wingL.scale.x = -1;
+    wingL.rotation.z = 0.09;
+    g.add(wingR, wingL);
+
+    for (const sx of [-1, 1]) {
+      // Wingtip Electronic Warfare / Chaff-Flare / Strobe Pod
+      const tipPod = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 1.18, 10), hunterDarkMat);
+      tipPod.rotation.x = Math.PI / 2;
+      tipPod.position.set(sx * 2.48, 0.04, 0.08);
+      g.add(tipPod);
+
+      const navLight = new THREE.Mesh(
+        new THREE.BoxGeometry(0.11, 0.09, 0.16),
+        new THREE.MeshStandardMaterial({
+          color: sx < 0 ? 0xef4444 : 0x38bdf8,
+          emissive: sx < 0 ? 0xdc2626 : 0x0284c7,
+          emissiveIntensity: 2.2,
+        })
+      );
+      navLight.name = sx < 0 ? 'strobeRed' : 'strobeBlue';
+      navLight.position.set(sx * 2.54, 0.07, -0.35);
+      g.add(navLight);
+
+      // Inboard Pylon: Quad AGM-114 Hellfire Missile Launcher Rack
+      const inPylon = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.3, 0.65), hunterDarkMat);
+      inPylon.position.set(sx * 1.24, -0.02, 0.02);
+      const rackFrame = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.28, 0.56), hunterDarkMat);
+      rackFrame.position.set(sx * 1.24, -0.2, 0.02);
+      g.add(inPylon, rackFrame);
+
+      for (const mx of [-0.11, 0.11]) {
+        for (const my of [-0.08, 0.08]) {
+          const msl = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 1.12, 8), missileBodyMat);
+          msl.rotation.x = Math.PI / 2;
+          msl.position.set(sx * 1.24 + mx, -0.2 + my, -0.04);
+          const mslNose = new THREE.Mesh(new THREE.SphereGeometry(0.042, 8, 6), opticGreenMat);
+          mslNose.position.set(sx * 1.24 + mx, -0.2 + my, -0.61);
+          g.add(msl, mslNose);
+        }
+      }
+
+      // Outboard Pylon: 19-Tube Hydra-70 Rocket Pod
+      const outPylon = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.3, 0.62), hunterDarkMat);
+      outPylon.position.set(sx * 1.98, -0.08, 0.05);
+      const rocketPod = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.21, 1.38, 14), oliveMat);
+      rocketPod.rotation.x = Math.PI / 2;
+      rocketPod.position.set(sx * 1.98, -0.26, -0.05);
+      rocketPod.castShadow = true;
+      const podFace = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.06, 12), hunterDarkMat);
+      podFace.rotation.x = Math.PI / 2;
+      podFace.position.set(sx * 1.98, -0.26, -0.73);
+      g.add(outPylon, rocketPod, podFace);
+    }
 
     const missileMuzzle = new THREE.Object3D();
     missileMuzzle.name = 'missileMuzzle';
-    missileMuzzle.position.set(1.55, -0.05, -1.25);
+    missileMuzzle.position.set(1.24, -0.2, -0.95);
+    g.add(missileMuzzle);
 
-    g.add(
-      body,
-      windshield,
-      tailBoom,
-      tailFin,
-      hStab,
-      stubWing,
-      tailStrut,
-      tailWheel,
-      rotorHub,
-      blades,
-      bladesCross,
-      tailRotor,
-      muzzle,
-      missileMuzzle
-    );
+    // 7. Main Rotor Mast, 5-Blade Swept Airfoil Rotor + Top Longbow Millimeter-Wave Radar Dome
+    const mastCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.34, 0.62, 12), hunterDarkMat);
+    mastCollar.position.set(0, 1.26, -0.1);
+    g.add(mastCollar);
+
+    const rotorGroup = new THREE.Group();
+    rotorGroup.name = 'rotor';
+    rotorGroup.position.set(0, 1.54, -0.1);
+
+    const rotorHub = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.3, 0.22, 12), gunmetal);
+    rotorGroup.add(rotorHub);
+
+    for (let b = 0; b < 5; b++) {
+      const bladeArm = new THREE.Group();
+      bladeArm.rotation.y = (b * Math.PI * 2) / 5;
+
+      const cuff = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.08, 0.16), hunterDarkMat);
+      cuff.position.set(0.45, 0, 0);
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(4.15, 0.042, 0.28), hunterDarkMat);
+      blade.position.set(2.45, 0.01, 0);
+      blade.rotation.x = 0.08; // realistic aerodynamic pitch angle
+      blade.castShadow = true;
+
+      const bladeTip = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.044, 0.26), tipYellowMat);
+      bladeTip.position.set(4.65, 0.01, 0.03);
+      bladeTip.rotation.y = -0.18; // swept rotor tip
+      bladeArm.add(cuff, blade, bladeTip);
+      rotorGroup.add(bladeArm);
+    }
+    g.add(rotorGroup);
+
+    // Stationary Longbow Millimeter-Wave Fire-Control Radome perched above rotor hub
+    const radomeStem = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 0.28, 10), gunmetal);
+    radomeStem.position.set(0, 1.72, -0.1);
+    const longbowDome = new THREE.Mesh(new THREE.SphereGeometry(0.48, 16, 10), hunterMat);
+    longbowDome.scale.set(1.05, 0.44, 1.05);
+    longbowDome.position.set(0, 1.9, -0.1);
+    longbowDome.castShadow = true;
+    const radomeRing = new THREE.Mesh(new THREE.CylinderGeometry(0.49, 0.49, 0.06, 16), hunterDarkMat);
+    radomeRing.position.set(0, 1.88, -0.1);
+    g.add(radomeStem, longbowDome, radomeRing);
+
+    // 8. Tapered Armored Tail Boom, Tall Swept Vertical Fin, T-Tail Stabilator & X-Scissor Tail Rotor
+    const tailBoom = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.38, 4.45, 8), hunterMat);
+    tailBoom.rotation.x = Math.PI / 2;
+    tailBoom.position.set(0, 0.34, 3.85);
+    tailBoom.castShadow = true;
+
+    const tailSpine = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.18, 4.1), hunterDarkMat);
+    tailSpine.position.set(0, 0.64, 3.72);
+
+    const pylonShape = new THREE.Shape();
+    pylonShape.moveTo(0, 0);
+    pylonShape.lineTo(1.18, 0);
+    pylonShape.lineTo(0.86, 1.52);
+    pylonShape.lineTo(0.24, 1.52);
+    pylonShape.closePath();
+    const pylonGeo = new THREE.ExtrudeGeometry(pylonShape, {
+      depth: 0.16,
+      bevelEnabled: true,
+      bevelSize: 0.025,
+      bevelThickness: 0.025,
+    });
+    pylonGeo.rotateY(Math.PI / 2);
+    const tailFin = new THREE.Mesh(pylonGeo, hunterMat);
+    tailFin.position.set(-0.08, 0.32, 5.25);
+    tailFin.castShadow = true;
+
+    // T-Tail Horizontal Stabilator mounted cleanly high on the fin
+    const hStab = new THREE.Mesh(new THREE.BoxGeometry(2.65, 0.09, 0.54), hunterMat);
+    hStab.position.set(0, 0.42, 5.88);
+    hStab.castShadow = true;
+
+    // 4-Blade X-Scissor Offset Quiet Tail Rotor
+    const tailRotorGroup = new THREE.Group();
+    tailRotorGroup.name = 'tailRotor';
+    tailRotorGroup.position.set(0.24, 1.48, 6.08);
+    const tailHub = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.16, 10), gunmetal);
+    tailHub.rotation.z = Math.PI / 2;
+    const tBladeA = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.56, 0.16), hunterDarkMat);
+    const tBladeB = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.56, 0.16), hunterDarkMat);
+    tBladeB.rotation.x = Math.PI / 3; // signature X-scissor AH-64 offset spacing
+    tBladeB.position.x = 0.05;
+    tailRotorGroup.add(tailHub, tBladeA, tBladeB);
+    g.add(tailBoom, tailSpine, tailFin, hStab, tailRotorGroup);
+
+    // 9. Heavy Gunship Shock-Strut Wheeled Landing Gear
+    const wheelGeo = new THREE.CylinderGeometry(0.26, 0.26, 0.19, 14);
+    wheelGeo.rotateZ(Math.PI / 2);
+    const rimGeo = new THREE.CylinderGeometry(0.13, 0.13, 0.21, 10);
+    rimGeo.rotateZ(Math.PI / 2);
+    for (const sx of [-1.14, 1.14]) {
+      const upperStrut = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.055, 0.98, 8), gunmetal);
+      upperStrut.position.set(sx * 0.78, -0.66, -0.92);
+      upperStrut.rotation.z = sx > 0 ? -0.44 : 0.44;
+      const brace = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.72, 8), hunterDarkMat);
+      brace.position.set(sx * 0.72, -0.58, -0.46);
+      brace.rotation.x = 0.56;
+      brace.rotation.z = sx > 0 ? -0.35 : 0.35;
+      const wheel = new THREE.Mesh(wheelGeo, gunmetal);
+      wheel.position.set(sx, -1.04, -0.92);
+      const rim = new THREE.Mesh(rimGeo, oliveMat);
+      rim.position.set(sx, -1.04, -0.92);
+      g.add(upperStrut, brace, wheel, rim);
+    }
+    const tailStrut = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.72, 8), gunmetal);
+    tailStrut.position.set(0, -0.02, 5.25);
+    tailStrut.rotation.x = -0.22;
+    const tailWheel = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.12, 12), gunmetal);
+    tailWheel.rotation.z = Math.PI / 2;
+    tailWheel.position.set(0, -0.34, 5.34);
+    g.add(tailStrut, tailWheel, getShadowDisc(4.4));
+
     return g;
   }
 

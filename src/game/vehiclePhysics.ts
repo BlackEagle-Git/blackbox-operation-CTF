@@ -1,5 +1,5 @@
-import { VEHICLES } from './rules.ts';
-import type { VehicleId } from './types.ts';
+import { canVehicleAerialRoll, canVehicleIndependentTurret, VEHICLES } from './rules.ts';
+import type { PeekStance, VehicleId } from './types.ts';
 import { clampGroundToIslandShore, WORLD_AIRSPACE_RADIUS } from './worldLayout.ts';
 
 export interface VehiclePhysicsState {
@@ -9,6 +9,9 @@ export interface VehiclePhysicsState {
   yaw: number;
   pitch: number;
   bankRoll: number;
+  extraRoll: number;
+  visualRoll: number;
+  turretYaw: number;
   visualPitch: number;
   airspeed: number;
   throttle: number; // 0..1
@@ -26,6 +29,9 @@ export interface VehicleControlInput {
   ascendIn: number; // Space (+1) / C or Ctrl (-1)
   boost: boolean; // Shift
   mouseTurnRate?: number; // Mouse X yaw velocity hint for realistic bank coupling
+  peekMode?: PeekStance; // F-35 & Su-57 inverted flight / fast barrel-roll dribble
+  turretSteerIn?: number; // T-90 independent turret traverse: -1 = left (Q/A), +1 = right (E)
+  mouseTurretDelta?: number; // T-90 direct mouse horizontal turret slew delta
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -34,6 +40,14 @@ function clamp(v: number, min: number, max: number): number {
 
 function damp(current: number, target: number, lambda: number, dt: number): number {
   return current + (target - current) * (1 - Math.exp(-lambda * dt));
+}
+
+function wrapNearTarget(angle: number, target: number): number {
+  const twoPi = Math.PI * 2;
+  let diff = (angle - target) % twoPi;
+  if (diff > Math.PI) diff -= twoPi;
+  if (diff < -Math.PI) diff += twoPi;
+  return target + diff;
 }
 
 export function createInitialVehicleState(vehicleId: VehicleId, x = 0, y = 24, z = 14, yaw = 0): VehiclePhysicsState {
@@ -46,6 +60,9 @@ export function createInitialVehicleState(vehicleId: VehicleId, x = 0, y = 24, z
     yaw,
     pitch: 0,
     bankRoll: 0,
+    extraRoll: 0,
+    visualRoll: 0,
+    turretYaw: 0,
     visualPitch: 0,
     airspeed: startSpeed,
     throttle: spec.category === 'jet' ? 0.55 : 0,
@@ -146,13 +163,33 @@ export function stepVehiclePhysics(
     }
     state.visualPitch = damp(state.visualPitch, state.pitch, 10, dt);
 
+    // F-35 & Su-57 Exclusive: Q/A or E inverted upside-down roll + QQ/AA or EE fast aerial barrel-roll dribble
+    const peekMode = input.peekMode ?? 'none';
+    if (canVehicleAerialRoll(vehicleId)) {
+      if (peekMode === 'blind_left') {
+        state.extraRoll += 13.8 * dt;
+      } else if (peekMode === 'blind_right') {
+        state.extraRoll -= 13.8 * dt;
+      } else if (peekMode === 'peek_left') {
+        state.extraRoll = damp(wrapNearTarget(state.extraRoll, Math.PI), Math.PI, 10.5, dt);
+      } else if (peekMode === 'peek_right') {
+        state.extraRoll = damp(wrapNearTarget(state.extraRoll, -Math.PI), -Math.PI, 10.5, dt);
+      } else {
+        state.extraRoll = damp(wrapNearTarget(state.extraRoll, 0), 0, 10.5, dt);
+      }
+    } else {
+      state.extraRoll = damp(wrapNearTarget(state.extraRoll, 0), 0, 12, dt);
+    }
+    state.visualRoll = state.bankRoll + state.extraRoll;
+    state.turretYaw = 0;
+
     const nextGround = groundAt(state.x, state.z);
     state.y = clamp(state.y, nextGround + spec.minAltitude, nextGround + spec.maxAltitude);
     return;
   }
 
   if (spec.category === 'helicopter') {
-    // 2. ROTORCRAFT HELICOPTER PHYSICS (UH-60 Black Hawk)
+    // 2. ROTORCRAFT HELICOPTER PHYSICS (Hunter Attack Helicopter)
     // Cyclic tilt (pitch forward/back, roll left/right) + collective lift (Space / C) with inertial momentum
     const cosY = Math.cos(state.yaw);
     const sinY = Math.sin(state.yaw);
@@ -183,6 +220,9 @@ export function stepVehiclePhysics(
     const targetRollTilt = clamp(-rightVelProj * 0.022 - (input.mouseTurnRate || 0) * 0.25, -0.48, 0.48);
     state.visualPitch = damp(state.visualPitch, targetPitchTilt, 6.5, dt);
     state.bankRoll = damp(state.bankRoll, targetRollTilt, 6.5, dt);
+    state.extraRoll = 0;
+    state.visualRoll = state.bankRoll;
+    state.turretYaw = 0;
     state.airspeed = Math.hypot(state.vx, state.vy, state.vz);
     state.throttle = clamp(0.45 + (state.airspeed / Math.max(1, spec.maxSpeed)) * 0.45 + Math.max(0, input.ascendIn) * 0.25, 0.3, 1.0);
     state.afterburner = input.boost && state.airspeed > 14;
@@ -226,6 +266,9 @@ export function stepVehiclePhysics(
     const rightProj = state.vx * rightX + state.vz * rightZ;
     state.visualPitch = damp(state.visualPitch, clamp(state.pitch * 0.6 - fwdProj * 0.015, -0.6, 0.6), 9, dt);
     state.bankRoll = damp(state.bankRoll, clamp(-rightProj * 0.025, -0.58, 0.58), 9, dt);
+    state.extraRoll = 0;
+    state.visualRoll = state.bankRoll;
+    state.turretYaw = 0;
     state.airspeed = Math.hypot(state.vx, state.vy, state.vz);
     state.throttle = clamp(0.35 + (state.airspeed / Math.max(1, spec.maxSpeed)) * 0.65, 0.25, 1.0);
     state.afterburner = input.boost;
@@ -278,6 +321,14 @@ export function stepVehiclePhysics(
   const speedTurnAuthority = Math.max(minTurn, Math.min(1, Math.abs(state.airspeed) / 8));
   state.yaw += -input.strafeIn * spec.turnRate * speedTurnAuthority * steerDirection * dt;
 
+  // T-90 Independent Turret Traverse: Q/A & E peeking or mouse X slews ONLY turret head without turning the tank hull!
+  if (canVehicleIndependentTurret(vehicleId)) {
+    const turretRate = 2.15;
+    state.turretYaw += -(input.turretSteerIn || 0) * turretRate * dt + (input.mouseTurretDelta || 0);
+  } else {
+    state.turretYaw = 0;
+  }
+
   const fx = -Math.sin(state.yaw);
   const fz = -Math.cos(state.yaw);
   state.vx = fx * state.airspeed;
@@ -304,6 +355,8 @@ export function stepVehiclePhysics(
   state.vy = 0;
   state.visualPitch = damp(state.visualPitch, clamp(Math.atan2(gAhead - gCenter, halfLen), -0.42, 0.42), 10, dt);
   state.bankRoll = damp(state.bankRoll, clamp(-Math.atan2(gRight - gCenter, halfWid), -0.35, 0.35), 10, dt);
+  state.extraRoll = 0;
+  state.visualRoll = state.bankRoll;
   state.throttle = clamp(Math.abs(state.airspeed) / Math.max(1, spec.maxSpeed), 0, 1);
   state.afterburner = input.boost && state.airspeed > spec.cruiseSpeed;
 }

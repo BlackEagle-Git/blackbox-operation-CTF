@@ -46,7 +46,7 @@ export function getVehicleAudibleRange(vehicleId: VehicleId): number {
     case 'su30':
     case 'su57':
       return 260;
-    case 'blackhawk':
+    case 'hunter':
       return 220;
     case 't90':
     case 'nuclear_truck':
@@ -95,7 +95,7 @@ export function computeRemoteVehicleAcousticMix(
     source.vehicleId === 'su30' ||
     source.vehicleId === 'su57'
       ? 68
-      : source.vehicleId === 'blackhawk'
+      : source.vehicleId === 'hunter'
         ? 36
         : source.vehicleId === 'armed_drone' || source.vehicleId === 'kamikaze_drone'
           ? 28
@@ -546,7 +546,7 @@ class SoundEngine {
       this.vehicleOsc2Gain!.gain.setTargetAtTime(0.025 + spd * 0.02, now, tau);
 
       this.vehicleLfoGain!.gain.setTargetAtTime(0, now, tau);
-    } else if (vehicleId === 'blackhawk') {
+    } else if (vehicleId === 'hunter') {
       this.vehicleNoiseFilter!.type = 'lowpass';
       this.vehicleNoiseFilter!.Q.setTargetAtTime(1.4, now, tau);
       this.vehicleNoiseFilter!.frequency.setTargetAtTime(240 + spd * 180, now, tau);
@@ -751,7 +751,7 @@ class SoundEngine {
       voice.osc2Gain.gain.setTargetAtTime(0.028 + spd * 0.022, now, tau);
 
       voice.lfoGain.gain.setTargetAtTime(0, now, tau);
-    } else if (vehicleId === 'blackhawk') {
+    } else if (vehicleId === 'hunter') {
       voice.noiseFilter.type = 'lowpass';
       voice.noiseFilter.Q.setTargetAtTime(1.4, now, tau);
       voice.noiseFilter.frequency.setTargetAtTime((240 + spd * 180) * d, now, tau);
@@ -1157,21 +1157,21 @@ class SoundEngine {
         this.playExplosion(1.1 * s);
         return;
       }
-      if (vehicleId === 'blackhawk') {
-        // M134 7.62mm rotary minigun crisp percussive burst
+      if (vehicleId === 'hunter') {
+        // M230 30mm Chain Gun punchy autocannon burst
         this.scheduleBallisticReport({
           scale: s,
-          crackFreq: 2400,
-          crackDur: 0.012,
-          crackGain: 0.42,
-          bodyStartFreq: 2100,
-          bodyEndFreq: 260,
-          bodyDur: 0.055,
-          bodyGain: 0.36,
-          thumpHz: 84,
-          thumpDur: 0.022,
-          thumpGain: 0.22,
-          reverb: 0.36,
+          crackFreq: 2100,
+          crackDur: 0.015,
+          crackGain: 0.46,
+          bodyStartFreq: 1950,
+          bodyEndFreq: 210,
+          bodyDur: 0.072,
+          bodyGain: 0.4,
+          thumpHz: 76,
+          thumpDur: 0.028,
+          thumpGain: 0.26,
+          reverb: 0.4,
         });
       } else if (vehicleId === 'f35') {
         // GAU-22/A 25mm high-RPM rotary cannon

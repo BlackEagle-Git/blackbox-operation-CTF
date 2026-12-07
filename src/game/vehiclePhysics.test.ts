@@ -40,14 +40,87 @@ test('fixed-wing jets bank wings and circle continuously in the sky when turning
   assert.ok(Math.abs(state.yaw - startYaw) > 1.2, 'Jet must continuously turn/circle around the sky');
 });
 
-test('helicopter hovers, climbs with collective, and tilts nose down when accelerating forward', () => {
-  const heli = createInitialVehicleState('blackhawk', 0, 15, 0, 0);
+test('Hunter Attack Helicopter hovers, climbs with collective, and tilts nose down when accelerating forward', () => {
+  const heli = createInitialVehicleState('hunter', 0, 15, 0, 0);
   for (let i = 0; i < 60; i++) {
-    stepVehiclePhysics(heli, 'blackhawk', { forwardIn: 1, strafeIn: 0, ascendIn: 1, boost: false }, flatGround, 0.02);
+    stepVehiclePhysics(heli, 'hunter', { forwardIn: 1, strafeIn: 0, ascendIn: 1, boost: false }, flatGround, 0.02);
   }
-  assert.ok(heli.y > 22, 'Black Hawk should climb with Space');
-  assert.ok(heli.z < -10, 'Black Hawk should fly forward');
-  assert.ok(heli.visualPitch < -0.1, 'Black Hawk nose should pitch down in forward flight');
+  assert.ok(heli.y > 22, 'Hunter Attack Helicopter should climb with Space');
+  assert.ok(heli.z < -10, 'Hunter Attack Helicopter should fly forward');
+  assert.ok(heli.visualPitch < -0.1, 'Hunter Attack Helicopter nose should pitch down in forward flight');
+});
+
+test('F-35 and Su-57 perform inverted flight (Q/E) and fast barrel-roll air dribble (QQ/EE) exclusively', () => {
+  for (const vid of ['f35', 'su57'] as const) {
+    const invLeft = createInitialVehicleState(vid, 0, 45, 0, 0);
+    for (let i = 0; i < 60; i++) {
+      stepVehiclePhysics(invLeft, vid, { forwardIn: 0, strafeIn: 0, ascendIn: 0, boost: false, peekMode: 'peek_left' }, flatGround, 0.02);
+    }
+    assert.ok(Math.abs(invLeft.visualRoll - Math.PI) < 0.08, `${vid} peek_left must smoothly roll upside down (+pi)`);
+
+    const invRight = createInitialVehicleState(vid, 0, 45, 0, 0);
+    for (let i = 0; i < 60; i++) {
+      stepVehiclePhysics(invRight, vid, { forwardIn: 0, strafeIn: 0, ascendIn: 0, boost: false, peekMode: 'peek_right' }, flatGround, 0.02);
+    }
+    assert.ok(Math.abs(invRight.visualRoll + Math.PI) < 0.08, `${vid} peek_right must smoothly roll upside down (-pi)`);
+
+    const dribbleLeft = createInitialVehicleState(vid, 0, 45, 0, 0);
+    for (let i = 0; i < 50; i++) {
+      stepVehiclePhysics(dribbleLeft, vid, { forwardIn: 0, strafeIn: 0, ascendIn: 0, boost: false, peekMode: 'blind_left' }, flatGround, 0.02);
+    }
+    assert.ok(dribbleLeft.extraRoll > 12, `${vid} blind_left double-tap must spin continuously through multiple rolls`);
+
+    const dribbleRight = createInitialVehicleState(vid, 0, 45, 0, 0);
+    for (let i = 0; i < 50; i++) {
+      stepVehiclePhysics(dribbleRight, vid, { forwardIn: 0, strafeIn: 0, ascendIn: 0, boost: false, peekMode: 'blind_right' }, flatGround, 0.02);
+    }
+    assert.ok(dribbleRight.extraRoll < -12, `${vid} blind_right double-tap must spin continuously in negative direction`);
+  }
+
+  // MiG-29 and Su-30 do NOT use F-35/Su-57 upside-down roll / dribble mode
+  for (const vid of ['mig29', 'su30'] as const) {
+    const other = createInitialVehicleState(vid, 0, 45, 0, 0);
+    for (let i = 0; i < 40; i++) {
+      stepVehiclePhysics(other, vid, { forwardIn: 0, strafeIn: 0, ascendIn: 0, boost: false, peekMode: 'blind_left' }, flatGround, 0.02);
+    }
+    assert.ok(Math.abs(other.extraRoll) < 0.01, `${vid} must ignore inverted/dribble peekMode`);
+  }
+});
+
+test('T-90 Panzer rotates its turret head independently left/right without turning the tank hull', () => {
+  const tank = createInitialVehicleState('t90', 0, 0, 0, 0.4);
+  const startHullYaw = tank.yaw;
+
+  // Turn turret left via Q/A peek key (turretSteerIn = -1) while hull stays stationary
+  for (let i = 0; i < 30; i++) {
+    stepVehiclePhysics(
+      tank,
+      't90',
+      { forwardIn: 0, strafeIn: 0, ascendIn: 0, boost: false, turretSteerIn: -1 },
+      flatGround,
+      0.02
+    );
+  }
+  assert.equal(tank.yaw, startHullYaw, 'Turning T-90 turret left must NOT rotate the tank hull');
+  assert.ok(tank.turretYaw > 1.0, 'T-90 turret must traverse smoothly left');
+
+  // Turn turret right via E peek key + horizontal mouse delta without rotating the hull
+  for (let i = 0; i < 40; i++) {
+    stepVehiclePhysics(
+      tank,
+      't90',
+      { forwardIn: 0, strafeIn: 0, ascendIn: 0, boost: false, turretSteerIn: 1, mouseTurretDelta: -0.02 },
+      flatGround,
+      0.02
+    );
+  }
+  assert.equal(tank.yaw, startHullYaw, 'Turning T-90 turret right must NOT rotate the tank hull');
+  assert.ok(tank.turretYaw < -0.5, 'T-90 turret must traverse smoothly right past center');
+
+  // Non-turret vehicles (e.g. Gendarmerie 4x4) keep turretYaw = 0
+  const jeep = createInitialVehicleState('gendarmerie_4x4', 0, 0, 0, 0);
+  stepVehiclePhysics(jeep, 'gendarmerie_4x4', { forwardIn: 0, strafeIn: 0, ascendIn: 0, boost: false, turretSteerIn: 1 }, flatGround, 0.02);
+  assert.equal(jeep.turretYaw, 0);
 });
 
 test('drones retain agile forward, backward, and strafe flight capability', () => {

@@ -24,7 +24,9 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import {
+  canVehicleAerialRoll,
   canVehicleDeployFlares,
+  canVehicleIndependentTurret,
   formatFpsRate,
   formatPingRate,
   getCompassHeading,
@@ -1113,6 +1115,40 @@ export function GameHud({
                     {hud.afterburner ? 'AB ON' : `THR ${hud.throttlePct}%`}
                   </span>
                 </div>
+                {canVehicleAerialRoll(hud.vehicleId) && (
+                  <div
+                    data-testid="aerial-roll-status"
+                    className={`text-[10px] font-mono-tabular font-semibold ${
+                      hud.peekMode === 'blind_left' || hud.peekMode === 'blind_right'
+                        ? 'text-amber-300'
+                        : hud.peekMode === 'peek_left' || hud.peekMode === 'peek_right'
+                        ? 'text-sky-300'
+                        : 'text-slate-400'
+                    }`}
+                  >
+                    {hud.peekMode === 'blind_left'
+                      ? 'AIR DRIBBLE L [QQ/AA]'
+                      : hud.peekMode === 'blind_right'
+                      ? 'AIR DRIBBLE R [EE]'
+                      : hud.peekMode === 'peek_left'
+                      ? 'INVERT L [Q/A]'
+                      : hud.peekMode === 'peek_right'
+                      ? 'INVERT R [E]'
+                      : 'Q/E INVERT · QQ/EE DRIBBLE'}
+                  </div>
+                )}
+                {canVehicleIndependentTurret(hud.vehicleId) && (
+                  <div
+                    data-testid="tank-turret-status"
+                    className="text-[10px] font-mono-tabular font-semibold text-emerald-300"
+                  >
+                    {(() => {
+                      const rawDeg = ((-hud.turretYaw * 180) / Math.PI) % 360;
+                      const relDeg = Math.round(((rawDeg + 540) % 360) - 180);
+                      return `TURRET ${relDeg >= 0 ? `+${relDeg}` : relDeg}° [Q/E]`;
+                    })()}
+                  </div>
+                )}
               </div>
             )}
           </div>

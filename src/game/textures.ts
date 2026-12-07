@@ -647,7 +647,7 @@ export function createContactShadowTexture(): THREE.CanvasTexture {
   return new THREE.CanvasTexture(canvas);
 }
 
-export type AircraftLiveryKind = 'f35' | 'su57' | 'su30' | 'mig29' | 'blackhawk';
+export type AircraftLiveryKind = 'f35' | 'su57' | 'su30' | 'mig29' | 'hunter';
 const aircraftTexCache = new Map<string, THREE.CanvasTexture>();
 
 export function createAircraftLiveryTexture(
@@ -757,16 +757,37 @@ export function createAircraftLiveryTexture(
       ctx.stroke();
     }
   } else {
-    // UH-60 Black Hawk matte dark tactical CARC green-charcoal with rivet panel lines
-    ctx.fillStyle = '#2d372b';
+    // Hunter Attack Helicopter matte dark tactical olive-charcoal gunship splinter camouflage + stencil lines
+    ctx.fillStyle = '#252d24';
     ctx.fillRect(0, 0, size, size);
-    ctx.strokeStyle = 'rgba(15, 20, 15, 0.45)';
-    ctx.lineWidth = 3;
+    const camoBlocks: Array<[number, number, number, number, string]> = [
+      [18, 24, 155, 92, '#1a211b'],
+      [190, 48, 178, 108, '#323d2e'],
+      [340, 140, 155, 118, '#171d18'],
+      [40, 210, 195, 110, '#2e382b'],
+      [215, 290, 210, 125, '#19201a'],
+      [12, 370, 168, 112, '#344030'],
+    ];
+    for (const [cx, cy, cw, ch, col] of camoBlocks) {
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy + 16);
+      ctx.lineTo(cx + cw * 0.72, cy);
+      ctx.lineTo(cx + cw, cy + ch * 0.68);
+      ctx.lineTo(cx + cw * 0.24, cy + ch);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.strokeStyle = 'rgba(12, 16, 13, 0.5)';
+    ctx.lineWidth = 2.5;
     for (let y = 0; y < size; y += 64) {
       for (let x = 0; x < size; x += 64) {
         ctx.strokeRect(x + 2, y + 2, 60, 60);
       }
     }
+    // Subtle tactical warning chevron stencil
+    ctx.fillStyle = 'rgba(217, 179, 54, 0.52)';
+    ctx.fillRect(204, 248, 104, 10);
   }
 
   const tex = new THREE.CanvasTexture(canvas);

@@ -13,6 +13,7 @@ import {
   ARMOR_MAX,
   canEatPotatoHeal,
   canUnlockWhitebox,
+  canVehicleAerialRoll,
   CHINA_ROBOT_DOG_DAMAGE,
   CHINA_ROBOT_DOG_MAX_HP,
   computeBlastFalloff,
@@ -25,6 +26,8 @@ import {
   getWeaponInitialAmmo,
   getWeaponInitialReserve,
   MINE_BLAST_RADIUS,
+  normalizePeekStance,
+  normalizeVehicleId,
   POTATO_HEAL_HP,
   RUSSIA_CRUISE_DAMAGE,
   RUSSIA_CRUISE_RADIUS,
@@ -220,6 +223,7 @@ export default function App() {
       x: 0,
       z: 14,
       yaw: 0,
+      turretYaw: 0,
       nearbyBlackbox: null,
       nearWhitebox: false,
       hitmarkerAt: 0,
@@ -2070,7 +2074,7 @@ export default function App() {
           document.body.dataset.state = 'gameover';
           saveScoreRecord(mw.score, mw.kills, cardsRef.current.length, true);
         }}
-        onSendMove={(x, y, z, yaw, pitch, weaponId, crouched, peekMode, isLoud, vx, vy, vz, bankRoll) => {
+        onSendMove={(x, y, z, yaw, pitch, weaponId, crouched, peekMode, isLoud, vx, vy, vz, bankRoll, turretYaw = 0) => {
           if (
             sendWs({
               type: 'move',
@@ -2087,6 +2091,7 @@ export default function App() {
               vy,
               vz,
               bankRoll,
+              turretYaw,
             })
           ) {
             return;
@@ -2103,9 +2108,12 @@ export default function App() {
           me.yaw = yaw;
           me.pitch = pitch;
           me.bankRoll = bankRoll;
+          me.turretYaw = turretYaw;
           me.weaponId = weaponId;
           me.crouched = crouched;
-          me.peekMode = sanitizePeekStanceForWeapon(peekMode, weaponId);
+          me.peekMode = canVehicleAerialRoll(me.vehicleId)
+            ? normalizePeekStance(peekMode)
+            : sanitizePeekStanceForWeapon(peekMode, weaponId);
           me.isLoud = isLoud;
           if (me.frozenUntil && now >= me.frozenUntil) {
             me.frozenUntil = undefined;
@@ -2708,16 +2716,18 @@ export default function App() {
           adminAlias={profile.displayName}
           adminVehicle={profile.vehicleId}
           onAdminReconfigure={(alias, vid) => {
-            const next = { ...profile, displayName: alias, vehicleId: vid };
+            const normVid = normalizeVehicleId(vid);
+            const next = { ...profile, displayName: alias, vehicleId: normVid };
             updateProfile(next);
-            if (!sendWs({ type: 'admin_reconfigure', name: alias, vehicleId: vid })) {
+            if (!sendWs({ type: 'admin_reconfigure', name: alias, vehicleId: normVid })) {
               if (localPlayerRef.current) {
-                const effVid = profile.isAdmin ? vid : 'none';
+                const effVid = profile.isAdmin ? normVid : 'none';
                 const vSpec = VEHICLES[effVid] || VEHICLES.none;
                 localPlayerRef.current.name = alias;
                 localPlayerRef.current.vehicleId = effVid;
                 localPlayerRef.current.maxHp = vSpec.maxHp;
                 localPlayerRef.current.hp = vSpec.maxHp;
+                localPlayerRef.current.turretYaw = 0;
               }
             }
             setPhase('playing');

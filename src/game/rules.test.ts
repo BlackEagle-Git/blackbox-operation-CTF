@@ -62,7 +62,9 @@ import {
   AA_HOMING_TURN_RATE_RAD,
   AA_PROXIMITY_FUZE_RADIUS,
   acquireAaTarget,
+  canVehicleAerialRoll,
   canVehicleDeployFlares,
+  canVehicleIndependentTurret,
   computeSu30BombReleaseVelocity,
   FLARE_COOLDOWN_MS,
   FLARE_DURATION_MS,
@@ -70,6 +72,7 @@ import {
   isAerialVehicle,
   isBomberVehicle,
   isHomingAaWeapon,
+  normalizeVehicleId,
   stepAaHomingVelocity,
   stepWwiiiRadiationTick,
   SU30_BOMB_GRAVITY,
@@ -163,7 +166,7 @@ test('realistic weapon damage, snipers/RPG lethality, Batata power, and blast fa
   assert.ok(computeWeaponDamage('pf89', 'none', 25) >= 100);
 
   // Barrett vs helicopter deals serious heavy anti-materiel damage
-  const barrettVsHeli = computeWeaponDamage('barrett', 'blackhawk', 50);
+  const barrettVsHeli = computeWeaponDamage('barrett', 'hunter', 50);
   assert.ok(barrettVsHeli > 220);
 
   // Real MP3 sample routing for AWM and Barrett snipers
@@ -786,8 +789,8 @@ test('WWIII v1.2.0: T-90 Panzer, Russian Nuclear Handler, crush scaling, 50% cor
 
 test('remote vehicle spatial acoustics model approach, nearby roar, fade out, stereo direction, and Doppler shift', () => {
   assert.equal(getVehicleAudibleRange('none'), 0);
-  assert.ok(getVehicleAudibleRange('f35') > getVehicleAudibleRange('blackhawk'));
-  assert.ok(getVehicleAudibleRange('blackhawk') > getVehicleAudibleRange('kamikaze_drone'));
+  assert.ok(getVehicleAudibleRange('f35') > getVehicleAudibleRange('hunter'));
+  assert.ok(getVehicleAudibleRange('hunter') > getVehicleAudibleRange('kamikaze_drone'));
   assert.ok(getVehicleAudibleRange('kamikaze_drone') >= 150);
 
   const listener = { x: 0, y: 1.7, z: 0, yaw: 0 }; // facing North (-Z), Right is +X
@@ -841,21 +844,21 @@ test('remote vehicle spatial acoustics model approach, nearby roar, fade out, st
   // Stereo pan matches listener heading (+X is right, -X is left, straight ahead is centered)
   const rightChopper = computeRemoteVehicleAcousticMix(listener, {
     id: 'heli',
-    vehicleId: 'blackhawk',
+    vehicleId: 'hunter',
     x: 35,
     y: 12,
     z: 0,
   });
   const leftChopper = computeRemoteVehicleAcousticMix(listener, {
     id: 'heli',
-    vehicleId: 'blackhawk',
+    vehicleId: 'hunter',
     x: -35,
     y: 12,
     z: 0,
   });
   const aheadChopper = computeRemoteVehicleAcousticMix(listener, {
     id: 'heli',
-    vehicleId: 'blackhawk',
+    vehicleId: 'hunter',
     x: 0,
     y: 12,
     z: -35,
@@ -907,7 +910,7 @@ test('AA weapons lock & track aircraft/drones, F-35/Su-57 deploy flares exclusiv
   assert.equal(isAerialVehicle('su57'), true);
   assert.equal(isAerialVehicle('mig29'), true);
   assert.equal(isAerialVehicle('su30'), true);
-  assert.equal(isAerialVehicle('blackhawk'), true);
+  assert.equal(isAerialVehicle('hunter'), true);
   assert.equal(isAerialVehicle('armed_drone'), true);
   assert.equal(isAerialVehicle('kamikaze_drone'), true);
   assert.equal(isAerialVehicle('t90'), false);
@@ -919,7 +922,7 @@ test('AA weapons lock & track aircraft/drones, F-35/Su-57 deploy flares exclusiv
   assert.equal(canVehicleDeployFlares('su57'), true);
   assert.equal(canVehicleDeployFlares('mig29'), false);
   assert.equal(canVehicleDeployFlares('su30'), false);
-  assert.equal(canVehicleDeployFlares('blackhawk'), false);
+  assert.equal(canVehicleDeployFlares('hunter'), false);
   assert.equal(canVehicleDeployFlares('armed_drone'), false);
   assert.equal(canVehicleDeployFlares('kamikaze_drone'), false);
   assert.equal(canVehicleDeployFlares('t90'), false);
@@ -1156,6 +1159,27 @@ test('all military forces carry 2 smoke grenades and 2 frag grenades alongside t
   assert.ok(computeWeaponDamage('grenade', 'none', 0) >= 150);
   assert.ok(WEAPONS.grenade.splashRadius >= 9);
   assert.ok(WEAPONS.smoke.splashRadius >= 9);
+});
+
+test('F-35/Su-57 exclusive aerial roll, T-90 independent turret, and Hunter Attack Helicopter replacement', () => {
+  assert.equal(canVehicleAerialRoll('f35'), true);
+  assert.equal(canVehicleAerialRoll('su57'), true);
+  assert.equal(canVehicleAerialRoll('mig29'), false);
+  assert.equal(canVehicleAerialRoll('su30'), false);
+  assert.equal(canVehicleAerialRoll('hunter'), false);
+  assert.equal(canVehicleAerialRoll('t90'), false);
+
+  assert.equal(canVehicleIndependentTurret('t90'), true);
+  assert.equal(canVehicleIndependentTurret('gendarmerie_4x4'), false);
+  assert.equal(canVehicleIndependentTurret('f35'), false);
+
+  assert.equal(ADMIN_VEHICLES.includes('hunter'), true);
+  assert.equal(normalizeVehicleId('blackhawk'), 'hunter');
+  assert.equal(normalizeVehicleId('hunter'), 'hunter');
+  assert.equal(normalizeVehicleId('unknown_id'), 'none');
+  assert.equal(VEHICLES.hunter.name, 'Hunter Attack Helicopter');
+  assert.equal(VEHICLES.hunter.category, 'helicopter');
+  assert.ok(VEHICLES.hunter.maxHp >= 420);
 });
 
 

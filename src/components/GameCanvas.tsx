@@ -30,7 +30,9 @@ import {
   ARMOR_MAX,
   canEatPotatoHeal,
   canUseBlindFireCornerCamera,
+  canVehicleAerialRoll,
   canVehicleDeployFlares,
+  canVehicleIndependentTurret,
   canWeaponBlindFirePeek,
   CHINA_ROBOT_DOG_DURATION_MS,
   CHINA_ROBOT_DOG_FIRE_RATE_MS,
@@ -253,6 +255,7 @@ export interface HudLiveSnapshot {
   x: number;
   z: number;
   yaw: number;
+  turretYaw: number;
   nearbyBlackbox: BlackboxChallengePublic | null;
   nearWhitebox: boolean;
   hitmarkerAt: number;
@@ -359,7 +362,8 @@ interface GameCanvasProps {
     vx: number,
     vy: number,
     vz: number,
-    bankRoll: number
+    bankRoll: number,
+    turretYaw?: number
   ) => void;
   onSendFire: (payload: {
     weaponId: WeaponId;
@@ -1524,6 +1528,7 @@ export function GameCanvas(props: GameCanvasProps) {
       yaw: 0,
       pitch: 0,
       bankRoll: 0,
+      turretYaw: 0,
       dyingStartedAt: 0,
       grounded: true,
       coyoteTimer: 0,
@@ -1565,6 +1570,7 @@ export function GameCanvas(props: GameCanvasProps) {
       missileNextRechargeAt: 0,
       lastVehicleStateId: 'none' as VehicleId,
       mouseTurnImpulse: 0,
+      mouseTurretDelta: 0,
       localEvilEyeReadyAt: 0,
       localSpecialReadyAt: 0,
       flaresUntil: 0,
@@ -1661,6 +1667,9 @@ export function GameCanvas(props: GameCanvasProps) {
       if (sim.lastVehicleStateId !== vId) {
         const next = createInitialVehicleState(vId, sim.x, sim.y, sim.z, sim.yaw);
         Object.assign(vehicleState, next);
+        sim.bankRoll = 0;
+        sim.turretYaw = 0;
+        sim.mouseTurretDelta = 0;
         sim.missileAmmo = VEHICLES[vId].missileCapacity;
         sim.missileNextRechargeAt = 0;
         sim.lastVehicleStateId = vId;
@@ -1728,17 +1737,32 @@ export function GameCanvas(props: GameCanvasProps) {
           return;
         }
         if (sim.isFrozen || propsRef.current.respawning) return;
+        const curVehicleId = propsRef.current.localVehicleId;
         const onFootPeekReady = !inVehicle && !sim.fpvActive && !sim.dogActive && sim.tacMode === 'none';
+        const aerialRollReady =
+          inVehicle &&
+          canVehicleAerialRoll(curVehicleId) &&
+          !sim.fpvActive &&
+          !sim.dogActive &&
+          sim.tacMode === 'none';
+        const turretPeekReady =
+          inVehicle &&
+          canVehicleIndependentTurret(curVehicleId) &&
+          !sim.fpvActive &&
+          !sim.dogActive &&
+          sim.tacMode === 'none';
         if (code === 'Space') {
           sim.jumpBuffer = 0.12;
         }
         if (code === 'KeyE' && !e.repeat && !sim.dogActive) {
           const nearWb = Math.hypot(sim.x - WHITEBOX_POS.x, sim.z - WHITEBOX_POS.z) < 5.5;
           const nearBox = Boolean(getNearbyBlackbox());
-          if (nearWb || nearBox || !onFootPeekReady) {
+          if (nearWb || nearBox) {
             handleInteract();
-          } else {
-            const allowBlind = canWeaponBlindFirePeek(propsRef.current.localWeaponId);
+          } else if (onFootPeekReady || aerialRollReady) {
+            const allowBlind = aerialRollReady
+              ? true
+              : canWeaponBlindFirePeek(propsRef.current.localWeaponId);
             sim.peekInput = stepPeekStateOnTap(
               sim.peekInput,
               'right',
@@ -1750,21 +1774,55 @@ export function GameCanvas(props: GameCanvasProps) {
               sim.ads = false;
             }
             sim.lastHudSync = 0;
+          } else if (turretPeekReady) {
+            const tapNow = performance.now();
+            const isDoubleRight =
+              sim.peekInput.lastTapSide === 'right' &&
+              sim.peekInput.lastTapAt > 0 &&
+              tapNow - sim.peekInput.lastTapAt <= PEEK_DOUBLE_TAP_WINDOW_MS;
+            vehicleState.turretYaw -= isDoubleRight ? 0.56 : 0.16;
+            sim.turretYaw = vehicleState.turretYaw;
+            sim.peekInput = {
+              stance: 'none',
+              lastTapSide: isDoubleRight ? null : 'right',
+              lastTapAt: isDoubleRight ? 0 : tapNow,
+            };
+            sim.lastHudSync = 0;
+          } else {
+            handleInteract();
           }
         }
-        if (code === 'KeyQ' && !e.repeat && onFootPeekReady) {
-          const allowBlind = canWeaponBlindFirePeek(propsRef.current.localWeaponId);
-          sim.peekInput = stepPeekStateOnTap(
-            sim.peekInput,
-            'left',
-            performance.now(),
-            PEEK_DOUBLE_TAP_WINDOW_MS,
-            allowBlind
-          );
-          if (isBlindFireStance(sim.peekInput.stance)) {
-            sim.ads = false;
+        if (code === 'KeyQ' && !e.repeat) {
+          if (onFootPeekReady || aerialRollReady) {
+            const allowBlind = aerialRollReady
+              ? true
+              : canWeaponBlindFirePeek(propsRef.current.localWeaponId);
+            sim.peekInput = stepPeekStateOnTap(
+              sim.peekInput,
+              'left',
+              performance.now(),
+              PEEK_DOUBLE_TAP_WINDOW_MS,
+              allowBlind
+            );
+            if (isBlindFireStance(sim.peekInput.stance)) {
+              sim.ads = false;
+            }
+            sim.lastHudSync = 0;
+          } else if (turretPeekReady) {
+            const tapNow = performance.now();
+            const isDoubleLeft =
+              sim.peekInput.lastTapSide === 'left' &&
+              sim.peekInput.lastTapAt > 0 &&
+              tapNow - sim.peekInput.lastTapAt <= PEEK_DOUBLE_TAP_WINDOW_MS;
+            vehicleState.turretYaw += isDoubleLeft ? 0.56 : 0.16;
+            sim.turretYaw = vehicleState.turretYaw;
+            sim.peekInput = {
+              stance: 'none',
+              lastTapSide: isDoubleLeft ? null : 'left',
+              lastTapAt: isDoubleLeft ? 0 : tapNow,
+            };
+            sim.lastHudSync = 0;
           }
-          sim.lastHudSync = 0;
         }
         if (code === 'KeyG' && !e.repeat) {
           if (inVehicle) {
@@ -1941,6 +1999,11 @@ export function GameCanvas(props: GameCanvasProps) {
           sim.yaw = vehicleState.yaw;
           sim.pitch = vehicleState.pitch;
           sim.mouseTurnImpulse = THREE.MathUtils.clamp(sim.mouseTurnImpulse - dx * 0.015, -1.6, 1.6);
+        } else if (canVehicleIndependentTurret(vId)) {
+          // T-90 tank rotates ONLY its turret head horizontally on mouse move; hull yaw turns via A/D!
+          sim.mouseTurretDelta += -dx * sens;
+          sim.pitch = THREE.MathUtils.clamp(sim.pitch - dy * sens, -0.25, 0.62);
+          vehicleState.pitch = sim.pitch;
         } else {
           sim.yaw -= dx * sens;
           sim.pitch = THREE.MathUtils.clamp(sim.pitch - dy * sens, -1.45, 1.45);
@@ -3071,6 +3134,8 @@ export function GameCanvas(props: GameCanvasProps) {
         if (sp.isRespawn) {
           sim.pitch = 0;
           sim.bankRoll = 0;
+          sim.turretYaw = 0;
+          sim.mouseTurretDelta = 0;
           sim.vx = 0;
           sim.vy = 0;
           sim.vz = 0;
@@ -3095,6 +3160,9 @@ export function GameCanvas(props: GameCanvasProps) {
           vehicleState.y = sp.y;
           vehicleState.z = sp.z;
           vehicleState.yaw = sp.yaw;
+          vehicleState.turretYaw = 0;
+          sim.turretYaw = 0;
+          sim.mouseTurretDelta = 0;
           sim.vx = 0;
           sim.vz = 0;
           sim.dyingStartedAt = 0;
@@ -3459,7 +3527,22 @@ export function GameCanvas(props: GameCanvasProps) {
         entry.group.rotation.y = lerpAngle(entry.group.rotation.y, rp.yaw, Math.min(1, dt * 16));
         if (rp.vehicleId !== 'none') {
           entry.group.rotation.x = THREE.MathUtils.damp(entry.group.rotation.x, rp.pitch * 0.55, 12, dt);
-          entry.group.rotation.z = THREE.MathUtils.damp(entry.group.rotation.z, rp.bankRoll || 0, 12, dt);
+          entry.group.rotation.z = lerpAngle(entry.group.rotation.z, rp.bankRoll || 0, Math.min(1, dt * 14));
+          if (canVehicleIndependentTurret(rp.vehicleId)) {
+            const rTurretPivot = entry.group.getObjectByName('turretPivot');
+            if (rTurretPivot) {
+              rTurretPivot.rotation.y = lerpAngle(rTurretPivot.rotation.y, rp.turretYaw || 0, Math.min(1, dt * 14));
+            }
+            const rBarrelPivot = entry.group.getObjectByName('barrelPivot');
+            if (rBarrelPivot) {
+              rBarrelPivot.rotation.x = THREE.MathUtils.damp(
+                rBarrelPivot.rotation.x,
+                THREE.MathUtils.clamp((rp.pitch || 0) * 0.72, -0.18, 0.45),
+                12,
+                dt
+              );
+            }
+          }
         } else if (dyingVis) {
           entry.group.rotation.x = THREE.MathUtils.damp(entry.group.rotation.x, 0.25, 10, dt);
           entry.group.rotation.z = THREE.MathUtils.damp(entry.group.rotation.z, Math.PI / 2.1, 9, dt);
@@ -4385,12 +4468,16 @@ export function GameCanvas(props: GameCanvasProps) {
         if (effectiveWeaponId !== localWeaponId) {
           propsRef.current.onWeaponChange(effectiveWeaponId);
         }
-        if (isBlindFireStance(sim.peekInput.stance) && !canWeaponBlindFirePeek(effectiveWeaponId)) {
+        const inVehicle = isThirdPersonVehicle(localVehicleId);
+        if (
+          !(inVehicle && canVehicleAerialRoll(localVehicleId)) &&
+          !canVehicleIndependentTurret(localVehicleId) &&
+          isBlindFireStance(sim.peekInput.stance) &&
+          !canWeaponBlindFirePeek(effectiveWeaponId)
+        ) {
           clearPeekState();
           sim.lastHudSync = 0;
         }
-
-        const inVehicle = isThirdPersonVehicle(localVehicleId);
         const vSpec = VEHICLES[localVehicleId];
         const scopeSpec = getScopeZoomSpec(effectiveWeaponId, sim.scopeZoomStep);
         const isScopedOptic = sim.ads && !inVehicle && !sim.dogActive && !isDead && scopeSpec.isSniperOptic;
@@ -4429,10 +4516,16 @@ export function GameCanvas(props: GameCanvasProps) {
               sim.dogYaw -= touch.lookDx * touchSens;
               sim.dogPitch = THREE.MathUtils.clamp(sim.dogPitch - touch.lookDy * touchSens, -0.75, 0.75);
             } else if (sim.tacMode === 'none') {
-              sim.yaw -= touch.lookDx * touchSens;
-              sim.pitch = THREE.MathUtils.clamp(sim.pitch - touch.lookDy * touchSens, -1.45, 1.45);
-              vehicleState.yaw = sim.yaw;
-              vehicleState.pitch = sim.pitch;
+              if (canVehicleIndependentTurret(localVehicleId)) {
+                sim.mouseTurretDelta -= touch.lookDx * touchSens;
+                sim.pitch = THREE.MathUtils.clamp(sim.pitch - touch.lookDy * touchSens, -0.25, 0.62);
+                vehicleState.pitch = sim.pitch;
+              } else {
+                sim.yaw -= touch.lookDx * touchSens;
+                sim.pitch = THREE.MathUtils.clamp(sim.pitch - touch.lookDy * touchSens, -1.45, 1.45);
+                vehicleState.yaw = sim.yaw;
+                vehicleState.pitch = sim.pitch;
+              }
             }
             touch.lookDx = 0;
             touch.lookDy = 0;
@@ -4708,6 +4801,9 @@ export function GameCanvas(props: GameCanvasProps) {
             const prevVehicleY = vehicleState.y;
             vehicleState.yaw = sim.yaw;
             vehicleState.pitch = sim.pitch;
+            const turretSteerIn = canVehicleIndependentTurret(localVehicleId)
+              ? (keys.has('KeyE') ? 1 : 0) - (keys.has('KeyQ') ? 1 : 0)
+              : 0;
             stepVehiclePhysics(
               vehicleState,
               localVehicleId,
@@ -4717,10 +4813,14 @@ export function GameCanvas(props: GameCanvasProps) {
                 ascendIn,
                 boost: shiftDown,
                 mouseTurnRate: sim.mouseTurnImpulse,
+                peekMode: canVehicleAerialRoll(localVehicleId) ? sim.peekInput.stance : 'none',
+                turretSteerIn,
+                mouseTurretDelta: sim.mouseTurretDelta,
               },
               groundHeightAt,
               dt
             );
+            sim.mouseTurretDelta = 0;
 
             // Solid 3D obstacle collision enforcement for ALL ground vehicles, drones, helicopters & jets
             const isGroundVehicle =
@@ -4833,7 +4933,8 @@ export function GameCanvas(props: GameCanvasProps) {
             sim.z = vehicleState.z;
             sim.yaw = vehicleState.yaw;
             sim.pitch = vehicleState.pitch;
-            sim.bankRoll = vehicleState.bankRoll;
+            sim.bankRoll = vehicleState.visualRoll;
+            sim.turretYaw = vehicleState.turretYaw;
             sim.currentSpeed = Math.abs(vehicleState.airspeed);
             sim.isSprinting = false;
           } else {
@@ -5136,12 +5237,25 @@ export function GameCanvas(props: GameCanvasProps) {
             sim.dogZ + aimZ * 14
           );
         } else if (inVehicle && localVehicleGroup) {
+          if (sim.tacMode !== 'none' || sim.fpvActive || sim.dogActive) {
+            clearPeekState();
+          }
           // THIRD-PERSON VEHICLE VIEW (mandatory for ALL Admin vehicles!)
           localVehicleGroup.position.set(vehicleState.x, vehicleState.y, vehicleState.z);
           localVehicleGroup.rotation.order = 'YXZ';
           localVehicleGroup.rotation.y = vehicleState.yaw;
           localVehicleGroup.rotation.x = vehicleState.visualPitch;
-          localVehicleGroup.rotation.z = vehicleState.bankRoll;
+          localVehicleGroup.rotation.z = vehicleState.visualRoll;
+          if (canVehicleIndependentTurret(localVehicleId)) {
+            const tPivot = localVehicleGroup.getObjectByName('turretPivot');
+            if (tPivot) {
+              tPivot.rotation.y = vehicleState.turretYaw;
+            }
+            const bPivot = localVehicleGroup.getObjectByName('barrelPivot');
+            if (bPivot) {
+              bPivot.rotation.x = THREE.MathUtils.clamp(vehicleState.pitch * 0.72, -0.18, 0.45);
+            }
+          }
           animateVehicleParts(localVehicleGroup, dt, now, {
             throttle: vehicleState.throttle,
             afterburner: vehicleState.afterburner,
@@ -5154,9 +5268,11 @@ export function GameCanvas(props: GameCanvasProps) {
           }
 
           const offset = getVehicleChaseCameraOffset(localVehicleId);
-          const aimX = -Math.sin(vehicleState.yaw) * Math.cos(vehicleState.pitch);
+          const camYaw =
+            vehicleState.yaw + (canVehicleIndependentTurret(localVehicleId) ? vehicleState.turretYaw : 0);
+          const aimX = -Math.sin(camYaw) * Math.cos(vehicleState.pitch);
           const aimY = Math.sin(vehicleState.pitch);
-          const aimZ = -Math.cos(vehicleState.yaw) * Math.cos(vehicleState.pitch);
+          const aimZ = -Math.cos(camYaw) * Math.cos(vehicleState.pitch);
 
           const desiredX = vehicleState.x - aimX * offset.back;
           const desiredZ = vehicleState.z - aimZ * offset.back;
@@ -5183,7 +5299,10 @@ export function GameCanvas(props: GameCanvasProps) {
             vehicleState.z + aimZ * offset.lookAhead
           );
           if (vSpec.category === 'jet' || vSpec.category === 'helicopter') {
-            camera.rotateZ(vehicleState.bankRoll * 0.22);
+            const aerialExtraTilt = canVehicleAerialRoll(localVehicleId)
+              ? Math.sin(vehicleState.extraRoll) * 0.24
+              : 0;
+            camera.rotateZ(vehicleState.bankRoll * 0.22 + aerialExtraTilt);
           }
         } else {
           if (inVehicle || sim.tacMode !== 'none' || sim.fpvActive || sim.dogActive) {
@@ -5263,9 +5382,13 @@ export function GameCanvas(props: GameCanvasProps) {
         }
 
         const activePeekMode =
-          inVehicle || sim.tacMode !== 'none' || sim.fpvActive || sim.dogActive || isDead
+          sim.tacMode !== 'none' || sim.fpvActive || sim.dogActive || isDead
             ? 'none'
-            : sanitizePeekStanceForWeapon(sim.peekInput.stance, effectiveWeaponId);
+            : inVehicle
+              ? canVehicleAerialRoll(localVehicleId)
+                ? sim.peekInput.stance
+                : 'none'
+              : sanitizePeekStanceForWeapon(sim.peekInput.stance, effectiveWeaponId);
         const peekSide = getPeekStanceSide(activePeekMode);
         const isBlindFiring = isBlindFireStance(activePeekMode);
         const weaponCamActive =
@@ -5343,7 +5466,8 @@ export function GameCanvas(props: GameCanvasProps) {
             sim.vx,
             sim.vy,
             sim.vz,
-            sim.bankRoll
+            sim.bankRoll,
+            sim.turretYaw
           );
         }
 
@@ -5446,7 +5570,8 @@ export function GameCanvas(props: GameCanvasProps) {
             missileReloadPct: reloadPct,
             x: Math.round(sim.x),
             z: Math.round(sim.z),
-            yaw: sim.yaw,
+            yaw: canVehicleIndependentTurret(localVehicleId) ? sim.yaw + sim.turretYaw : sim.yaw,
+            turretYaw: sim.turretYaw,
             nearbyBlackbox: wwiiiActive ? null : getNearbyBlackbox(),
             nearWhitebox: !wwiiiActive && Math.hypot(sim.x - WHITEBOX_POS.x, sim.z - WHITEBOX_POS.z) < 5.5,
             hitmarkerAt: sim.hitmarkerAt,

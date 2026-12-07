@@ -38,7 +38,7 @@ export type VehicleId =
   | 'mig29'
   | 'su30'
   | 'su57'
-  | 'blackhawk'
+  | 'hunter'
   | 'armed_drone'
   | 'kamikaze_drone'
   | 'kamikaze_car'
@@ -152,6 +152,7 @@ export interface NetworkPlayer {
   yaw: number;
   pitch: number;
   bankRoll?: number;
+  turretYaw?: number;
   hp: number;
   maxHp: number;
   armor?: number;

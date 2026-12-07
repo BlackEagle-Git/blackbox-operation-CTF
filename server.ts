@@ -32,6 +32,7 @@ import {
   ARMOR_MAX,
   canEatPotatoHeal,
   canUnlockWhitebox,
+  canVehicleAerialRoll,
   canVehicleDeployFlares,
   CHINA_ROBOT_DOG_DAMAGE,
   CHINA_ROBOT_DOG_DURATION_MS,
@@ -56,6 +57,7 @@ import {
   isWeaponAllowedForCountry,
   MINE_BLAST_RADIUS,
   normalizePeekStance,
+  normalizeVehicleId,
   POTATO_EAT_COOLDOWN_MS,
   POTATO_HEAL_HP,
   RUSSIA_CRUISE_DAMAGE,
@@ -188,6 +190,7 @@ function resetArenaMatchState(resetPlayers: boolean, emitMatchReset = true) {
       cp.vx = 0;
       cp.vy = 0;
       cp.vz = 0;
+      cp.turretYaw = 0;
       cp.hp = cp.maxHp;
       cp.armor = 0;
       cp.alive = true;
@@ -714,6 +717,7 @@ function applyDamageToPlayer(
       entry.player.vy = 0;
       entry.player.vz = 0;
       entry.player.bankRoll = 0;
+      entry.player.turretYaw = 0;
       entry.player.yaw = spawn.yaw;
       entry.player.pitch = 0;
       entry.player.hp = entry.player.maxHp;
@@ -1037,8 +1041,8 @@ async function startServer() {
 
         const isAdmin = reg.isAdminVerified;
         let vehicleId: VehicleId = 'none';
-        if (isAdmin && typeof msg.vehicleId === 'string' && msg.vehicleId in VEHICLES) {
-          vehicleId = msg.vehicleId as VehicleId;
+        if (isAdmin && typeof msg.vehicleId === 'string') {
+          vehicleId = normalizeVehicleId(msg.vehicleId);
         }
 
         const name = reg.resolvedName;
@@ -1061,6 +1065,7 @@ async function startServer() {
           yaw: spawn.yaw,
           pitch: 0,
           bankRoll: 0,
+          turretYaw: 0,
           hp: vSpec.maxHp,
           maxHp: vSpec.maxHp,
           armor: 0,
@@ -1104,8 +1109,8 @@ async function startServer() {
       if (msg.type === 'admin_reconfigure' && player.isAdmin) {
         const rawName = typeof msg.name === 'string' ? msg.name : '';
         player.name = rawName.trim().slice(0, 20);
-        if (typeof msg.vehicleId === 'string' && msg.vehicleId in VEHICLES) {
-          player.vehicleId = msg.vehicleId as VehicleId;
+        if (typeof msg.vehicleId === 'string') {
+          player.vehicleId = normalizeVehicleId(msg.vehicleId);
           const vSpec = VEHICLES[player.vehicleId];
           player.maxHp = vSpec.maxHp;
           player.hp = vSpec.maxHp;
@@ -1117,6 +1122,7 @@ async function startServer() {
           player.vy = 0;
           player.vz = 0;
           player.bankRoll = 0;
+          player.turretYaw = 0;
           sendTo(ws, {
             type: 'respawn',
             x: spawn.x,
@@ -1156,6 +1162,11 @@ async function startServer() {
         if (typeof msg.vy === 'number' && Number.isFinite(msg.vy)) player.vy = msg.vy;
         if (typeof msg.vz === 'number' && Number.isFinite(msg.vz)) player.vz = msg.vz;
         if (typeof msg.bankRoll === 'number' && Number.isFinite(msg.bankRoll)) player.bankRoll = msg.bankRoll;
+        if (typeof msg.turretYaw === 'number' && Number.isFinite(msg.turretYaw)) {
+          player.turretYaw = msg.turretYaw;
+        } else if (player.vehicleId !== 't90') {
+          player.turretYaw = 0;
+        }
         if (typeof msg.yaw === 'number' && Number.isFinite(msg.yaw)) player.yaw = msg.yaw;
         if (typeof msg.pitch === 'number' && Number.isFinite(msg.pitch)) player.pitch = msg.pitch;
         if (typeof msg.weaponId === 'string' && msg.weaponId in WEAPONS) {
@@ -1168,7 +1179,9 @@ async function startServer() {
         player.peekMode =
           player.vehicleId === 'none' && !player.inRobotDog && !player.inFpvDrone
             ? sanitizePeekStanceForWeapon(normalizePeekStance(msg.peekMode), player.weaponId)
-            : 'none';
+            : canVehicleAerialRoll(player.vehicleId)
+              ? normalizePeekStance(msg.peekMode)
+              : 'none';
         player.isLoud = Boolean(msg.isLoud);
 
         // Check armed proximity mines indiscriminately — ANY player (including placer) triggers and dies

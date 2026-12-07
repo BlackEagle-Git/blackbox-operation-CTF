@@ -793,7 +793,7 @@ export const ADMIN_VEHICLES: VehicleId[] = [
   'mig29',
   'su30',
   'su57',
-  'blackhawk',
+  'hunter',
   'armed_drone',
   'kamikaze_drone',
   'kamikaze_car',
@@ -931,24 +931,24 @@ export const VEHICLES: Record<VehicleId, VehicleSpec> = {
     explosionStyle: 'electric_blue',
     ammoVisualStyle: 'su57',
   },
-  blackhawk: {
-    id: 'blackhawk',
-    name: 'UH-60 Black Hawk',
+  hunter: {
+    id: 'hunter',
+    name: 'Hunter Attack Helicopter',
     category: 'helicopter',
-    maxHp: 390,
-    speed: 24,
+    maxHp: 420,
+    speed: 26,
     minSpeed: 0,
-    cruiseSpeed: 18,
-    maxSpeed: 31,
-    turnRate: 1.9,
+    cruiseSpeed: 19,
+    maxSpeed: 33,
+    turnRate: 2.05,
     minAltitude: 4.5,
-    maxAltitude: 72,
-    weaponName: 'Dual M134 Heavy Cannon',
-    secondaryWeaponName: 'Hydra-70 Rocket Pod',
-    damage: 58,
-    missileDamage: 240,
-    fireRateMs: 92,
-    missileCooldownMs: 3000,
+    maxAltitude: 75,
+    weaponName: '30mm M230 Chain Gun',
+    secondaryWeaponName: 'AGM-114 Hellfire & Hydra-70',
+    damage: 62,
+    missileDamage: 255,
+    fireRateMs: 90,
+    missileCooldownMs: 2800,
     missileCapacity: 4,
     splashRadius: 0,
     missileSplashRadius: 24.0,
@@ -1269,7 +1269,7 @@ export function getVehicleChaseCameraOffset(vehicleId: VehicleId): {
   if (vehicleId === 'f35' || vehicleId === 'mig29' || vehicleId === 'su30' || vehicleId === 'su57') {
     return { back: 14.2, up: 4.0, lookAhead: 34 };
   }
-  if (vehicleId === 'blackhawk') {
+  if (vehicleId === 'hunter') {
     return { back: 12.2, up: 3.8, lookAhead: 24 };
   }
   if (vehicleId === 't90') {
@@ -1572,6 +1572,22 @@ export function isAerialVehicle(vehicleId: VehicleId): boolean {
 
 export function canVehicleDeployFlares(vehicleId: VehicleId): boolean {
   return vehicleId === 'f35' || vehicleId === 'su57';
+}
+
+export function canVehicleAerialRoll(vehicleId: VehicleId): boolean {
+  return vehicleId === 'f35' || vehicleId === 'su57';
+}
+
+export function canVehicleIndependentTurret(vehicleId: VehicleId): boolean {
+  return vehicleId === 't90';
+}
+
+export function normalizeVehicleId(raw: unknown): VehicleId {
+  if (raw === 'blackhawk') return 'hunter';
+  if (typeof raw === 'string' && raw in VEHICLES) {
+    return raw as VehicleId;
+  }
+  return 'none';
 }
 
 export function isBomberVehicle(vehicleId: VehicleId): boolean {
