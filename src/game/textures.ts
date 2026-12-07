@@ -218,20 +218,17 @@ export function createForestGroundTextures(maxAnisotropy: number) {
       const o3 = smoothNoise2d(x, y, 16, 53);
       const o4 = smoothNoise2d(x, y, 32, 97);
       const micro = hash2d(x * 1.3, y * 1.3);
+      // High-detail neutral organic soil/grain albedo tinted by per-vertex biome colors
+      // (forest moss, dense heavy-pine humus, golden coastal sand, wet surf & seabed)
       const val = o1 * 0.42 + o2 * 0.28 + o3 * 0.18 + o4 * 0.12;
 
       heights[y * size + x] = val * 0.8 + micro * 0.2;
 
-      // Sunlit organic forest moss, warm soil & Mediterranean pine needle blend
-      const earthMix = Math.max(0, Math.min(1, (0.44 - val) * 3.0));
-      const r = 46 + val * 34 + earthMix * 26 + micro * 8;
-      const g = 74 + val * 44 - earthMix * 16 + micro * 10;
-      const b = 32 + val * 20 + micro * 6;
-
+      const grain = 196 + val * 38 + micro * 16;
       const idx = (y * size + x) * 4;
-      albedoImg.data[idx] = Math.min(255, Math.round(r));
-      albedoImg.data[idx + 1] = Math.min(255, Math.round(g));
-      albedoImg.data[idx + 2] = Math.min(255, Math.round(b));
+      albedoImg.data[idx] = Math.min(255, Math.round(grain));
+      albedoImg.data[idx + 1] = Math.min(255, Math.round(grain * 0.99));
+      albedoImg.data[idx + 2] = Math.min(255, Math.round(grain * 0.94));
       albedoImg.data[idx + 3] = 255;
 
       const rough = Math.round(196 + micro * 50);
@@ -244,16 +241,16 @@ export function createForestGroundTextures(maxAnisotropy: number) {
   ctx.putImageData(albedoImg, 0, 0);
   rCtx.putImageData(roughImg, 0, 0);
 
-  // Scattered fine pine needles
-  ctx.lineWidth = 1.1;
-  for (let i = 0; i < 1800; i++) {
+  // Subtle organic micro-flecks & pine-needle stipple
+  ctx.lineWidth = 1.0;
+  for (let i = 0; i < 1600; i++) {
     const px = hash2d(i, 11) * size;
     const py = hash2d(i, 29) * size;
     const ang = hash2d(i, 47) * Math.PI * 2;
-    ctx.strokeStyle = i % 3 === 0 ? 'rgba(92, 68, 42, 0.36)' : 'rgba(34, 68, 28, 0.34)';
+    ctx.strokeStyle = i % 3 === 0 ? 'rgba(135, 115, 92, 0.22)' : 'rgba(90, 108, 78, 0.20)';
     ctx.beginPath();
     ctx.moveTo(px, py);
-    ctx.lineTo(px + Math.cos(ang) * 5, py + Math.sin(ang) * 5);
+    ctx.lineTo(px + Math.cos(ang) * 4.5, py + Math.sin(ang) * 4.5);
     ctx.stroke();
   }
 

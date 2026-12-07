@@ -33,6 +33,7 @@ import {
   getFpsStatusTone,
   getPingStatusTone,
   isBomberVehicle,
+  isGrenadeThrowable,
   type TelemetryTone,
   isSniperWeapon,
   VEHICLES,
@@ -236,8 +237,8 @@ export function GameHud({
                   {hud.tacMode === 'usa_uav'
                     ? `CENTERED AT (${hud.x}, ${hud.z}) · 58m STRIKE ZONE · AUTOMATIC F-35 FLYBY`
                     : hud.tacMode === 'admin_nuke_sat'
-                    ? 'FULL 280m × 280m SATELLITE TARGETING · 3RD-PERSON ICBM CHASE · WWIII FALLOUT'
-                    : 'FULL 280m × 280m SATELLITE COVERAGE · PRECISION CRUISE MISSILE WARHEAD'}
+                    ? 'FULL 450m × 450m ISLAND TARGETING · 3RD-PERSON ICBM CHASE · WWIII FALLOUT'
+                    : 'FULL 450m × 450m ISLAND COVERAGE · PRECISION CRUISE MISSILE WARHEAD'}
                 </div>
               </div>
             </div>
@@ -1138,7 +1139,7 @@ export function GameHud({
                           : 'cryzen-hud-box text-slate-300 hover:border-white/30'
                       }`}
                     >
-                      <div className="text-[10px] font-mono-tabular opacity-75">[{idx + 1}]</div>
+                      <div className="text-[10px] font-mono-tabular opacity-75">[{idx === 9 ? 0 : idx + 1}]</div>
                       <div className="text-[11px] font-semibold whitespace-nowrap">{w.name}</div>
                     </button>
                   );
@@ -1270,6 +1271,14 @@ export function GameHud({
                         {hud.ammo} <span className="text-xs sm:text-sm text-slate-400">/ 1</span>
                       </>
                     )
+                  ) : isGrenadeThrowable(hud.weaponId) ? (
+                    hud.ammo <= 0 ? (
+                      <span className="text-sm text-rose-400">0 / 2 · EMPTY</span>
+                    ) : (
+                      <>
+                        {hud.ammo} <span className="text-xs sm:text-sm text-slate-400">/ 2</span>
+                      </>
+                    )
                   ) : hud.ammo === 0 && hud.reserve === 0 ? (
                     <span className="text-sm text-rose-400">0 / 0 · FIND BULLETS</span>
                   ) : (
@@ -1294,6 +1303,10 @@ export function GameHud({
                     'Unlimited Throwable'
                   ) : hud.weaponId === 'mine' ? (
                     '1 Per Life · Respawn Only'
+                  ) : hud.weaponId === 'smoke' ? (
+                    '[LMB] Throw Smoke · 2 Max'
+                  ) : hud.weaponId === 'grenade' ? (
+                    '[LMB] Throw Frag · 2 Max'
                   ) : (
                     'In Mag · Reserve Bullets'
                   )}

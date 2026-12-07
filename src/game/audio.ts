@@ -1444,6 +1444,23 @@ class SoundEngine {
           usePink: true,
         });
         break;
+
+      case 'smoke':
+      case 'grenade':
+        // Pin pull ring snap + tactical underhand/overhand throw air whoosh
+        this.playMechClick(0, 3250, 0.11 * s);
+        this.scheduleNoiseBurst({
+          delay: 0.03,
+          duration: 0.14,
+          gain: 0.24 * s,
+          filterType: 'bandpass',
+          freqStart: 780,
+          freqEnd: 260,
+          q: 0.75,
+          reverbSend: 0.12 * s,
+          usePink: true,
+        });
+        break;
     }
   }
 
@@ -1534,6 +1551,37 @@ class SoundEngine {
       usePink: true,
     });
     this.scheduleChamberThump(92, 0.05, 0.24);
+  }
+
+  public playGrenadeBounce(gainScale = 1) {
+    const s = Math.max(0.08, Math.min(1, gainScale));
+    this.playMechClick(0, 1950, 0.11 * s);
+    this.scheduleChamberThump(130, 0.025, 0.12 * s);
+  }
+
+  public playSmokeHiss(gainScale = 1) {
+    const s = Math.max(0.06, Math.min(1.2, gainScale));
+    // Initial M18 igniter pop followed by sustained pressurized smoke vent hiss
+    this.playMechClick(0, 2600, 0.14 * s);
+    this.scheduleNoiseBurst({
+      delay: 0.02,
+      duration: 1.55,
+      gain: 0.42 * s,
+      filterType: 'bandpass',
+      freqStart: 3200,
+      freqEnd: 1150,
+      q: 0.55,
+      reverbSend: 0.32 * s,
+    });
+    this.scheduleNoiseBurst({
+      delay: 0.05,
+      duration: 1.8,
+      gain: 0.22 * s,
+      filterType: 'highpass',
+      freqStart: 2200,
+      reverbSend: 0.25 * s,
+      usePink: true,
+    });
   }
 
   public playEvilEyesCast(gender: Gender = 'male', gainScale = 1) {

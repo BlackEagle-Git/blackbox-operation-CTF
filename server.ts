@@ -76,12 +76,15 @@ import {
 } from './src/game/rules.ts';
 import { BLACKBOX_CHALLENGES } from './src/game/cipherChallenges.ts';
 import {
+  clampGroundToIslandShore,
   groundHeightAt,
   pickRandomSupplyNode,
   SPAWN_POINTS,
   SUPPLY_DROP_NODES,
   SUPPLY_STATIONS,
   WHITEBOX_POS,
+  WORLD_AIRSPACE_RADIUS,
+  WORLD_MAX_LAND_RADIUS,
 } from './src/game/worldLayout.ts';
 import type {
   CountryCode,
@@ -1130,14 +1133,24 @@ async function startServer() {
 
       if (msg.type === 'move' && player.alive) {
         if (isFrozen) return;
-        if (typeof msg.x === 'number' && Number.isFinite(msg.x)) {
-          player.x = Math.max(-145, Math.min(145, msg.x));
+        const rawX = typeof msg.x === 'number' && Number.isFinite(msg.x) ? msg.x : player.x;
+        const rawZ = typeof msg.z === 'number' && Number.isFinite(msg.z) ? msg.z : player.z;
+        const isGroundEntity =
+          player.vehicleId === 'none' ||
+          player.vehicleId === 't90' ||
+          player.vehicleId === 'nuclear_truck' ||
+          player.vehicleId === 'gendarmerie_4x4' ||
+          player.vehicleId === 'kamikaze_car';
+        if (isGroundEntity) {
+          const shoreSafe = clampGroundToIslandShore(rawX, rawZ, 0.55);
+          player.x = shoreSafe.x;
+          player.z = shoreSafe.z;
+        } else {
+          player.x = Math.max(-WORLD_AIRSPACE_RADIUS, Math.min(WORLD_AIRSPACE_RADIUS, rawX));
+          player.z = Math.max(-WORLD_AIRSPACE_RADIUS, Math.min(WORLD_AIRSPACE_RADIUS, rawZ));
         }
         if (typeof msg.y === 'number' && Number.isFinite(msg.y)) {
-          player.y = Math.max(-5, Math.min(110, msg.y));
-        }
-        if (typeof msg.z === 'number' && Number.isFinite(msg.z)) {
-          player.z = Math.max(-145, Math.min(145, msg.z));
+          player.y = Math.max(-5, Math.min(125, msg.y));
         }
         if (typeof msg.vx === 'number' && Number.isFinite(msg.vx)) player.vx = msg.vx;
         if (typeof msg.vy === 'number' && Number.isFinite(msg.vy)) player.vy = msg.vy;
@@ -1286,7 +1299,7 @@ async function startServer() {
           const target = clients.get(msg.hitPlayerId)?.player;
           if (target && target.id !== player.id && target.alive) {
             const dist = Math.hypot(target.x - player.x, target.y - player.y, target.z - player.z);
-            const maxRange = player.vehicleId !== 'none' ? 340 : WEAPONS[weaponId].range + 35;
+            const maxRange = player.vehicleId !== 'none' ? 540 : WEAPONS[weaponId].range + 60;
             if (dist <= maxRange || fromDog) {
               const vSpec = VEHICLES[player.vehicleId];
               const dmg = fromDog
@@ -1364,13 +1377,20 @@ async function startServer() {
         if (player.vehicleId !== 'none' && !isSecondary && !vSpec.isKamikaze) {
           return;
         }
+        const isSmoke = weaponId === 'smoke' || msg.style === 'smoke';
         const radius = Math.min(36, Math.max(2, effectiveRadius || Number(msg.radius) || 6));
-        const explosionStyle: ExplosionStyle =
-          msg.style === 'electric_blue' || (player.vehicleId === 'su57' && isVehicleMissile)
+        const explosionStyle: ExplosionStyle = isSmoke
+          ? 'smoke'
+          : msg.style === 'electric_blue' || (player.vehicleId === 'su57' && isVehicleMissile)
             ? 'electric_blue'
             : 'standard';
 
         broadcast({ type: 'explosion', x: ex, y: ey, z: ez, radius, style: explosionStyle });
+
+        // Tactical smoke screens conceal operatives without dealing explosion damage
+        if (isSmoke) {
+          return;
+        }
 
         for (const { player: other } of clients.values()) {
           if (!other.alive) continue;
@@ -1535,8 +1555,8 @@ async function startServer() {
         const rawTx = Number(msg.tx);
         const rawTz = Number(msg.tz);
         if (!Number.isFinite(rawTx) || !Number.isFinite(rawTz)) return;
-        const tx = Math.max(-136, Math.min(136, rawTx));
-        const tz = Math.max(-136, Math.min(136, rawTz));
+        const tx = Math.max(-WORLD_MAX_LAND_RADIUS, Math.min(WORLD_MAX_LAND_RADIUS, rawTx));
+        const tz = Math.max(-WORLD_MAX_LAND_RADIUS, Math.min(WORLD_MAX_LAND_RADIUS, rawTz));
         const ty = groundHeightAt(tx, tz);
         const ox = player.x;
         const oy = player.y + 3.4;
@@ -1639,8 +1659,10 @@ async function startServer() {
         const dz = rawTz - player.z;
         const dist = Math.hypot(dx, dz);
         const maxR = USA_UAV_RADIUS + 14;
-        const tx = Math.max(-136, Math.min(136, dist > maxR ? player.x + (dx / dist) * maxR : rawTx));
-        const tz = Math.max(-136, Math.min(136, dist > maxR ? player.z + (dz / dist) * maxR : rawTz));
+        const candX = dist > maxR ? player.x + (dx / dist) * maxR : rawTx;
+        const candZ = dist > maxR ? player.z + (dz / dist) * maxR : rawTz;
+        const tx = Math.max(-WORLD_MAX_LAND_RADIUS, Math.min(WORLD_MAX_LAND_RADIUS, candX));
+        const tz = Math.max(-WORLD_MAX_LAND_RADIUS, Math.min(WORLD_MAX_LAND_RADIUS, candZ));
         const ty = groundHeightAt(tx, tz);
         const approachYaw = Math.atan2(tx - player.x, tz - player.z);
 
@@ -1678,8 +1700,8 @@ async function startServer() {
         const rawTx = Number(msg.tx);
         const rawTz = Number(msg.tz);
         if (!Number.isFinite(rawTx) || !Number.isFinite(rawTz)) return;
-        const tx = Math.max(-136, Math.min(136, rawTx));
-        const tz = Math.max(-136, Math.min(136, rawTz));
+        const tx = Math.max(-WORLD_MAX_LAND_RADIUS, Math.min(WORLD_MAX_LAND_RADIUS, rawTx));
+        const tz = Math.max(-WORLD_MAX_LAND_RADIUS, Math.min(WORLD_MAX_LAND_RADIUS, rawTz));
         const ty = groundHeightAt(tx, tz);
 
         player.specialReadyAt = now + COUNTRY_SPECIAL_COOLDOWN_MS;
@@ -1723,8 +1745,9 @@ async function startServer() {
         const compId = `dog_${player.id}`;
         const fwdX = -Math.sin(player.yaw);
         const fwdZ = -Math.cos(player.yaw);
-        const sx = Math.max(-136, Math.min(136, player.x + fwdX * 2.4));
-        const sz = Math.max(-136, Math.min(136, player.z + fwdZ * 2.4));
+        const clampedDogSpawn = clampGroundToIslandShore(player.x + fwdX * 2.4, player.z + fwdZ * 2.4, 0.52);
+        const sx = clampedDogSpawn.x;
+        const sz = clampedDogSpawn.z;
         const dog: NetworkCompanion = {
           id: compId,
           ownerId: player.id,
@@ -1750,14 +1773,13 @@ async function startServer() {
       if (msg.type === 'dog_move' && player.alive && player.inRobotDog) {
         const dog = companions.get(`dog_${player.id}`);
         if (!dog) return;
-        if (typeof msg.x === 'number' && Number.isFinite(msg.x)) {
-          dog.x = Math.max(-142, Math.min(142, msg.x));
-        }
+        const rawDogX = typeof msg.x === 'number' && Number.isFinite(msg.x) ? msg.x : dog.x;
+        const rawDogZ = typeof msg.z === 'number' && Number.isFinite(msg.z) ? msg.z : dog.z;
+        const safeDog = clampGroundToIslandShore(rawDogX, rawDogZ, 0.56);
+        dog.x = safeDog.x;
+        dog.z = safeDog.z;
         if (typeof msg.y === 'number' && Number.isFinite(msg.y)) {
-          dog.y = Math.max(-2, Math.min(40, msg.y));
-        }
-        if (typeof msg.z === 'number' && Number.isFinite(msg.z)) {
-          dog.z = Math.max(-142, Math.min(142, msg.z));
+          dog.y = Math.max(-4, Math.min(45, msg.y));
         }
         if (typeof msg.yaw === 'number' && Number.isFinite(msg.yaw)) dog.yaw = msg.yaw;
         if (typeof msg.pitch === 'number' && Number.isFinite(msg.pitch)) dog.pitch = msg.pitch;
@@ -1839,8 +1861,8 @@ async function startServer() {
 
         const fx = -Math.sin(player.yaw);
         const fz = -Math.cos(player.yaw);
-        const dx = Math.max(-136, Math.min(136, player.x + fx * 1.6));
-        const dz = Math.max(-136, Math.min(136, player.z + fz * 1.6));
+        const dx = Math.max(-WORLD_MAX_LAND_RADIUS, Math.min(WORLD_MAX_LAND_RADIUS, player.x + fx * 1.6));
+        const dz = Math.max(-WORLD_MAX_LAND_RADIUS, Math.min(WORLD_MAX_LAND_RADIUS, player.z + fz * 1.6));
         const drone: NetworkFpvDrone = {
           id: `fpv_${player.id}`,
           ownerId: player.id,
@@ -1861,13 +1883,13 @@ async function startServer() {
         const drone = fpvDrones.get(player.id);
         if (!drone) return;
         if (typeof msg.x === 'number' && Number.isFinite(msg.x)) {
-          drone.x = Math.max(-142, Math.min(142, msg.x));
+          drone.x = Math.max(-WORLD_AIRSPACE_RADIUS, Math.min(WORLD_AIRSPACE_RADIUS, msg.x));
         }
         if (typeof msg.y === 'number' && Number.isFinite(msg.y)) {
-          drone.y = Math.max(-2, Math.min(110, msg.y));
+          drone.y = Math.max(-2, Math.min(125, msg.y));
         }
         if (typeof msg.z === 'number' && Number.isFinite(msg.z)) {
-          drone.z = Math.max(-142, Math.min(142, msg.z));
+          drone.z = Math.max(-WORLD_AIRSPACE_RADIUS, Math.min(WORLD_AIRSPACE_RADIUS, msg.z));
         }
         if (typeof msg.yaw === 'number' && Number.isFinite(msg.yaw)) drone.yaw = msg.yaw;
         if (typeof msg.pitch === 'number' && Number.isFinite(msg.pitch)) drone.pitch = msg.pitch;
@@ -1906,8 +1928,13 @@ async function startServer() {
         const mineId = crypto.randomUUID();
         const rawMx = Number(msg.x);
         const rawMz = Number(msg.z);
-        const mx = Number.isFinite(rawMx) ? Math.max(-140, Math.min(140, rawMx)) : player.x;
-        const mz = Number.isFinite(rawMz) ? Math.max(-140, Math.min(140, rawMz)) : player.z;
+        const safeMine = clampGroundToIslandShore(
+          Number.isFinite(rawMx) ? rawMx : player.x,
+          Number.isFinite(rawMz) ? rawMz : player.z,
+          0.35
+        );
+        const mx = safeMine.x;
+        const mz = safeMine.z;
         mines.set(mineId, {
           id: mineId,
           ownerId: player.id,

@@ -28,7 +28,9 @@ export type WeaponId =
   | 'rpg'
   | 'aa'
   | 'mine'
-  | 'potato';
+  | 'potato'
+  | 'smoke'
+  | 'grenade';
 
 export type VehicleId =
   | 'none'
@@ -91,9 +93,10 @@ export interface WeaponSpec {
   color: string;
   isSniper?: boolean;
   infiniteAmmo?: boolean;
+  isThrowable?: boolean;
 }
 
-export type ExplosionStyle = 'standard' | 'electric_blue';
+export type ExplosionStyle = 'standard' | 'electric_blue' | 'smoke';
 export type VehicleAmmoVisualStyle = 'nato' | 'russian' | 'su57' | 'rifle';
 
 export interface VehicleSpec {
@@ -239,7 +242,7 @@ export interface BlackboxChallengePublic {
   x: number;
   y: number;
   z: number;
-  landmarkType: 'house' | 'cave' | 'bunker' | 'ruin' | 'rock' | 'university';
+  landmarkType: 'house' | 'cave' | 'bunker' | 'ruin' | 'rock' | 'university' | 'dugout' | 'forest' | 'beach';
 }
 
 export interface HighScoreEntry {

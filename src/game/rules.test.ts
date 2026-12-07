@@ -38,6 +38,7 @@ import {
   getWeaponInitialReserve,
   getWeaponMaxReserve,
   isBlindFireStance,
+  isGrenadeThrowable,
   isLethalHeadshotSniper,
   isMineArmed,
   isOperativeLoud,
@@ -98,13 +99,20 @@ import {
   getWeaponAudioSampleSpec,
 } from './audio.ts';
 import {
+  clampGroundToIslandShore,
+  getIslandZoneInfo,
   getStructureColliders,
   groundHeightAt,
   isInsideUniversityClearZone,
+  MILITARY_TRENCH_LINES,
   pickRandomSupplyNode,
+  resolveEntityWorldCollision3D,
   resolvePlayerWorldCollision,
+  SEA_LEVEL_Y,
+  STRUCTURES,
   SUPPLY_DROP_NODES,
   UNIVERSITY_POS,
+  WAR_DUGOUTS,
   WHITEBOX_POS,
 } from './worldLayout.ts';
 import { BLACKBOX_CHALLENGES } from './cipherChallenges.ts';
@@ -268,14 +276,156 @@ test('world colliders model Djillali Liabes University with EEDIS Whitebox Lapto
   }
 
   const uniBoxes = BLACKBOX_CHALLENGES.filter((b) => b.landmarkType === 'university');
-  assert.equal(uniBoxes.length, 5, 'Exactly 5 Blackboxes must be placed inside Djillali Liabes University');
+  assert.equal(uniBoxes.length, 1, 'Djillali Liabes University should contain only 1 Blackbox after island redistribution');
   for (const box of uniBoxes) {
     assert.ok(isInsideUniversityClearZone(box.x, box.z), `${box.codeName} must be inside University bounds`);
   }
 
   const clamped = resolvePlayerWorldCollision(500, 0, 0.5, colliders);
-  assert.ok(Math.hypot(clamped.x, clamped.z) <= 138.1);
+  const clampedInfo = getIslandZoneInfo(clamped.x, clamped.z);
+  assert.ok(clampedInfo.dist <= clampedInfo.shoreR && groundHeightAt(clamped.x, clamped.z) >= SEA_LEVEL_Y + 0.2);
   assert.equal(typeof groundHeightAt(0, 0), 'number');
+});
+
+test('expanded island preserves inner arena, adds heavy corner forest, sandy beach, open sea (no swim), war dugouts, and unobstructed redistributed blackboxes', () => {
+  const colliders = getStructureColliders();
+
+  // 1. Inner arena untouched, while outer corners extend into heavy forest -> beach -> sea
+  assert.equal(groundHeightAt(0, 14) > SEA_LEVEL_Y + 1.0, true);
+  assert.equal(getIslandZoneInfo(140, 130).isHeavyForest, true);
+  assert.equal(getIslandZoneInfo(152, 148).isBeach, true);
+  assert.equal(getIslandZoneInfo(152, 148).isWater, false);
+  assert.ok(groundHeightAt(260, 260) < SEA_LEVEL_Y - 2, 'Offshore corners must be deep sea below sea level');
+
+  // 2. Players can walk onto sandy beach corners and are blocked cleanly at shoreline (cannot swim into water)
+  const northShoreClamp = clampGroundToIslandShore(0, -450, 0.6);
+  const cornerShoreClamp = clampGroundToIslandShore(300, 300, 0.6);
+  assert.ok(groundHeightAt(northShoreClamp.x, northShoreClamp.z) >= SEA_LEVEL_Y + 0.25);
+  assert.ok(getIslandZoneInfo(cornerShoreClamp.x, cornerShoreClamp.z).isBeach);
+  assert.ok(Math.hypot(cornerShoreClamp.x, cornerShoreClamp.z) > 205, 'Corners must reach outer beach headlands (>205m)');
+
+  // 3. War dugouts present in heavy forest & all 20 Blackboxes redistributed across landmarks and unobstructed
+  assert.ok(WAR_DUGOUTS.length >= 6);
+  const dugoutBoxes = BLACKBOX_CHALLENGES.filter((b) => b.landmarkType === 'dugout');
+  const beachBoxes = BLACKBOX_CHALLENGES.filter((b) => b.landmarkType === 'beach');
+  assert.ok(dugoutBoxes.length >= 3, 'At least 3 Blackboxes must be placed inside war dugouts');
+  assert.ok(beachBoxes.length >= 2, 'At least 2 Blackboxes must be placed on beach corners');
+
+  for (const box of BLACKBOX_CHALLENGES) {
+    assert.ok(groundHeightAt(box.x, box.z) >= SEA_LEVEL_Y + 0.3, `${box.codeName} must be on dry land`);
+    const res = resolvePlayerWorldCollision(box.x, box.z, 0.45, colliders, groundHeightAt(box.x, box.z));
+    assert.ok(
+      Math.hypot(res.x - box.x, res.z - box.z) < 0.05,
+      `${box.codeName} at (${box.x}, ${box.z}) must not be blocked by trees/walls/props`
+    );
+  }
+});
+
+test('all walls, roofs, ruins, bunkers, trees, and war dugouts enforce 100% solid collision for players, drones, and aircraft', () => {
+  const colliders = getStructureColliders();
+
+  // Watchtower legs / ruin pillars block ground players instead of being transparent
+  const ruinNorth = STRUCTURES.find((s) => s.id === 'ruin_north')!;
+  const legHit = resolvePlayerWorldCollision(ruinNorth.x - 2.2, ruinNorth.z - 2.2, 0.7, colliders);
+  assert.ok(
+    Math.hypot(legHit.x - (ruinNorth.x - 2.2), legHit.z - (ruinNorth.z - 2.2)) > 0.25,
+    'Ruin watchtower pillar must block infantry cleanly'
+  );
+
+  // Flying drones/helicopters colliding horizontally with EEDIS / UDL library wall are pushed out & cannot phase through walls
+  const udlWallY = groundHeightAt(40, -45) + 2.5;
+  const droneWallHit = resolveEntityWorldCollision3D({
+    x: 40,
+    y: udlWallY,
+    z: -45.05,
+    prevY: udlWallY,
+    vx: 0,
+    vy: 0,
+    vz: 15,
+    radius: 1.3,
+    minYOffset: -0.5,
+    maxYOffset: 0.7,
+    colliders,
+    allowWater: true,
+  });
+  assert.equal(droneWallHit.collided, true, 'Drones must collide solidly with building walls instead of phasing through');
+  assert.ok(Math.abs(droneWallHit.z - -45.05) > 0.5, 'Drone must be displaced outside wall geometry');
+
+  // Jets flying well ABOVE building rooftops must fly over unobstructed without false horizontal collision
+  const highAltHit = resolveEntityWorldCollision3D({
+    x: 40,
+    y: udlWallY + 26,
+    z: -40,
+    prevY: udlWallY + 26,
+    vx: 0,
+    vy: 0,
+    vz: -50,
+    radius: 3.2,
+    minYOffset: -1.0,
+    maxYOffset: 1.6,
+    colliders,
+    allowWater: true,
+  });
+  assert.equal(highAltHit.collided, false, 'Aircraft flying high above rooftops must pass cleanly over structures');
+});
+
+test('inland terrain has zero lakes or rivers and converts former lake/river basins into solid walkable military trenches', () => {
+  const colliders = getStructureColliders();
+
+  // 1. Scan entire island interior: zero inland lakes or rivers anywhere inside shore margin
+  for (let x = -220; x <= 220; x += 4) {
+    for (let z = -220; z <= 220; z += 4) {
+      const zone = getIslandZoneInfo(x, z);
+      if (zone.dToShore > 2.5) {
+        assert.ok(
+          groundHeightAt(x, z) > SEA_LEVEL_Y + 0.05,
+          `Inland point (${x}, ${z}) must remain dry above sea level (no lakes or rivers)`
+        );
+      }
+    }
+  }
+
+  // 2. Former lake/river basins now hold fortified military trench networks
+  assert.ok(MILITARY_TRENCH_LINES.length >= 16, 'Military trench networks must span former lake/river zones');
+  for (const tr of MILITARY_TRENCH_LINES) {
+    const ty = groundHeightAt(tr.x, tr.z);
+    // Soldiers walk cleanly down the center duckboard corridor (even under overhead splinter canopies)
+    const walkRes = resolvePlayerWorldCollision(tr.x, tr.z, 0.55, colliders, ty);
+    assert.ok(
+      Math.hypot(walkRes.x - tr.x, walkRes.z - tr.z) < 0.05,
+      `Trench corridor ${tr.id} center must be freely walkable`
+    );
+
+    // Front sandbag firing parapet (+Z local at 1.45m) blocks infantry solidly
+    const sinY = Math.sin(tr.yaw);
+    const cosY = Math.cos(tr.yaw);
+    const frontWallX = tr.x + 1.45 * sinY;
+    const frontWallZ = tr.z + 1.45 * cosY;
+    const wallHit = resolvePlayerWorldCollision(frontWallX, frontWallZ, 0.5, colliders, ty);
+    assert.ok(
+      Math.hypot(wallHit.x - frontWallX, wallHit.z - frontWallZ) > 0.25,
+      `Trench ${tr.id} front sandbag parapet must block soldiers solidly`
+    );
+
+    // Armored trench splinter canopy roof blocks aerial drones from diving through
+    if (tr.hasCanopy) {
+      const roofHit = resolveEntityWorldCollision3D({
+        x: tr.x,
+        y: ty + 2.7,
+        z: tr.z,
+        prevY: ty + 4.5,
+        vx: 0,
+        vy: -5,
+        vz: 0,
+        radius: 0.7,
+        minYOffset: -0.35,
+        maxYOffset: 0.35,
+        colliders,
+        allowWater: true,
+      });
+      assert.equal(roofHit.collided, true, `Trench ${tr.id} canopy roof must solidly deflect drones`);
+    }
+  }
 });
 
 test('all admin vehicles differentiate cannons vs missiles, Su-57 200% electric-blue blast, MQ-9 light drone, and kamikaze 100% kill', () => {
@@ -382,6 +532,11 @@ test('armor mitigation, limited weapon/mine reserves, and random supply nodes wo
       assert.equal(initAmmo, 1);
       assert.equal(initRes, 0);
       assert.equal(maxRes, 0, 'Mines cannot be refilled from ammo crates until respawn');
+    } else if (isGrenadeThrowable(wid)) {
+      assert.equal(WEAPONS[wid].magSize, 2, `${wid} capacity is strictly 2`);
+      assert.equal(initAmmo, 2, `${wid} spawns with 2 grenades`);
+      assert.equal(initRes, 0);
+      assert.equal(maxRes, 0, `${wid} has 0 extra reserve beyond 2 held`);
     } else {
       assert.ok(initAmmo > 0 && initAmmo <= WEAPONS[wid].magSize);
       assert.equal(initRes, 0, `${wid} must start with 0 reserve bullets so players loot ammo on map`);
@@ -967,6 +1122,42 @@ test('Algerian Gendarmerie 4x4 Mercedes G-Class is an Admin ground SUV with cris
   assert.equal(computeVehicleCrushDamage('gendarmerie_4x4', 0, 1), 0);
   assert.ok(computeVehicleCrushDamage('gendarmerie_4x4', 20, 1) >= 60);
 });
+
+test('all military forces carry 2 smoke grenades and 2 frag grenades alongside their weapons', () => {
+  const countries = ['usa', 'china', 'russia', 'algeria', 'uk'] as const;
+  for (const country of countries) {
+    const arsenal = getCountryWeapons(country);
+    assert.ok(arsenal.includes('smoke'), `${country} arsenal must include smoke grenade`);
+    assert.ok(arsenal.includes('grenade'), `${country} arsenal must include frag grenade`);
+    assert.equal(isWeaponAllowedForCountry(country, 'smoke'), true);
+    assert.equal(isWeaponAllowedForCountry(country, 'grenade'), true);
+  }
+  assert.equal(getCountryWeapons('algeria').length, 10);
+  assert.equal(getCountryWeapons('usa').length, 9);
+
+  assert.equal(isGrenadeThrowable('smoke'), true);
+  assert.equal(isGrenadeThrowable('grenade'), true);
+  assert.equal(isGrenadeThrowable('ak47'), false);
+
+  // Strictly 2 smoke and 2 grenade held alongside weapons (max reserve 0)
+  assert.equal(getWeaponInitialAmmo('smoke'), 2);
+  assert.equal(getWeaponInitialReserve('smoke'), 0);
+  assert.equal(getWeaponMaxReserve('smoke'), 0);
+  assert.equal(WEAPONS.smoke.magSize, 2);
+
+  assert.equal(getWeaponInitialAmmo('grenade'), 2);
+  assert.equal(getWeaponInitialReserve('grenade'), 0);
+  assert.equal(getWeaponMaxReserve('grenade'), 0);
+  assert.equal(WEAPONS.grenade.magSize, 2);
+
+  // Smoke grenade provides tactical concealment with zero damage; frag grenade delivers lethal splash damage
+  assert.equal(computeWeaponDamage('smoke', 'none', 0), 0);
+  assert.equal(computeWeaponDamage('smoke', 't90', 0), 0);
+  assert.ok(computeWeaponDamage('grenade', 'none', 0) >= 150);
+  assert.ok(WEAPONS.grenade.splashRadius >= 9);
+  assert.ok(WEAPONS.smoke.splashRadius >= 9);
+});
+
 
 
 

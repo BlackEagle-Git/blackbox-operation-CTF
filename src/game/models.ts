@@ -23,11 +23,17 @@ import {
 import { BLACKBOX_CHALLENGES } from './cipherChallenges.ts';
 import {
   getEnvironmentCoverSpecs,
+  getForestTreeSpecs,
+  getIslandZoneInfo,
+  getOutpostPropSpecs,
   groundHeightAt,
-  isInsideUniversityClearZone,
-  SPAWN_POINTS,
+  islandShoreRadiusAt,
+  MILITARY_TRENCH_LINES,
+  SEA_LEVEL_Y,
   STRUCTURES,
+  TERRAIN_EXTENT,
   UNIVERSITY_BASE_Y,
+  WAR_DUGOUTS,
   WHITEBOX_POS,
 } from './worldLayout.ts';
 
@@ -728,6 +734,79 @@ export function createWeaponViewModel(weaponId: WeaponId, country: CountryCode =
     return g;
   }
 
+  if (weaponId === 'smoke') {
+    // M18 Tactical Smoke Grenade cylindrical canister + yellow/white smoke stripe + pull-ring fuze
+    const canister = new THREE.Group();
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.48, metalness: 0.35 });
+    const bandMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.42, metalness: 0.1 });
+    const yellowMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.4, metalness: 0.15 });
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.3, metalness: 0.8 });
+
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.125, 14), bodyMat);
+    const whiteBand = new THREE.Mesh(new THREE.CylinderGeometry(0.0348, 0.0348, 0.034, 14), bandMat);
+    whiteBand.position.y = 0.016;
+    const yellowStripe = new THREE.Mesh(new THREE.CylinderGeometry(0.0352, 0.0352, 0.01, 14), yellowMat);
+    yellowStripe.position.y = -0.012;
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.034, 0.016, 14), steelMat);
+    cap.position.y = 0.068;
+    const fuzeNeck = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.016, 0.024, 10), steelMat);
+    fuzeNeck.position.y = 0.086;
+    const lever = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.095, 0.016), steelMat);
+    lever.position.set(0.022, 0.042, 0.024);
+    lever.rotation.z = -0.18;
+    const pullRing = new THREE.Mesh(new THREE.TorusGeometry(0.015, 0.003, 6, 12), steelMat);
+    pullRing.position.set(-0.018, 0.084, -0.01);
+    pullRing.rotation.y = Math.PI / 4;
+
+    canister.add(body, whiteBand, yellowStripe, cap, fuzeNeck, lever, pullRing);
+    canister.position.set(0.01, -0.02, -0.08);
+    canister.rotation.x = 0.18;
+
+    const muzzle = new THREE.Object3D();
+    muzzle.name = 'muzzle';
+    muzzle.position.set(0.01, 0.03, -0.18);
+
+    g.add(canister, muzzle);
+    addTacticalHands(-0.22, -0.14, 0.02, -0.05);
+    g.position.set(0.24, -0.22, -0.45);
+    return g;
+  }
+
+  if (weaponId === 'grenade') {
+    // M67 Fragmentation Grenade faceted olive-drab body + spoon lever + safety pull ring
+    const frag = new THREE.Group();
+    const oliveBodyMat = new THREE.MeshStandardMaterial({ color: 0x3f5633, roughness: 0.52, metalness: 0.28 });
+    const beltMat = new THREE.MeshStandardMaterial({ color: 0x2a3b22, roughness: 0.55, metalness: 0.35 });
+    const brassMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.32, metalness: 0.78 });
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.3, metalness: 0.82 });
+
+    const sphere = new THREE.Mesh(new THREE.DodecahedronGeometry(0.046, 1), oliveBodyMat);
+    sphere.scale.set(0.95, 1.08, 0.95);
+    const belt = new THREE.Mesh(new THREE.TorusGeometry(0.044, 0.005, 6, 14), beltMat);
+    belt.rotation.x = Math.PI / 2;
+    const fuzeCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.018, 0.026, 10), brassMat);
+    fuzeCollar.position.y = 0.056;
+    const spoon = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.072, 0.016), steelMat);
+    spoon.position.set(0.032, 0.03, 0.02);
+    spoon.rotation.z = -0.35;
+    const pullRing = new THREE.Mesh(new THREE.TorusGeometry(0.015, 0.003, 6, 12), steelMat);
+    pullRing.position.set(-0.02, 0.06, -0.01);
+    pullRing.rotation.y = Math.PI / 4;
+
+    frag.add(sphere, belt, fuzeCollar, spoon, pullRing);
+    frag.position.set(0.01, -0.02, -0.08);
+    frag.rotation.x = 0.16;
+
+    const muzzle = new THREE.Object3D();
+    muzzle.name = 'muzzle';
+    muzzle.position.set(0.01, 0.03, -0.18);
+
+    g.add(frag, muzzle);
+    addTacticalHands(-0.22, -0.14, 0.02, -0.05);
+    g.position.set(0.24, -0.22, -0.45);
+    return g;
+  }
+
   const isRocketAt = weaponId === 'rpg' || weaponId === 'pf89' || weaponId === 'nlaw';
   const isAaSam =
     weaponId === 'aa' || weaponId === 'igla' || weaponId === 'qw2' || weaponId === 'starstreak';
@@ -1334,6 +1413,47 @@ export function createPotatoProjectileMesh(): THREE.Group {
   const bump = new THREE.Mesh(new THREE.SphereGeometry(0.075, 8, 6), potatoMat);
   bump.position.set(0.04, 0.04, 0.02);
   g.add(core, bump);
+  return g;
+}
+
+export function createSmokeGrenadeProjectileMesh(): THREE.Group {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.08, 0.08, 0.24, 12),
+    new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.48, metalness: 0.35 })
+  );
+  const band = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.083, 0.083, 0.065, 12),
+    new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 })
+  );
+  band.position.y = 0.03;
+  const stripe = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.084, 0.084, 0.02, 12),
+    new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.35 })
+  );
+  stripe.position.y = -0.025;
+  const fuze = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.032, 0.036, 0.055, 8),
+    new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.3, metalness: 0.8 })
+  );
+  fuze.position.y = 0.14;
+  g.add(body, band, stripe, fuze);
+  return g;
+}
+
+export function createFragGrenadeProjectileMesh(): THREE.Group {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(
+    new THREE.DodecahedronGeometry(0.1, 1),
+    new THREE.MeshStandardMaterial({ color: 0x3f5633, roughness: 0.52, metalness: 0.3 })
+  );
+  body.scale.set(0.95, 1.08, 0.95);
+  const fuze = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.032, 0.038, 0.055, 8),
+    new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.32, metalness: 0.78 })
+  );
+  fuze.position.y = 0.115;
+  g.add(body, fuze);
   return g;
 }
 
@@ -4289,10 +4409,10 @@ export function buildForestWorld(
   const worldCollidableMeshes: THREE.Object3D[] = [];
   const structureGroups: Array<{ group: THREE.Group; baseY: number }> = [];
 
-  // Daylight Atmospheric Sky Dome (swaps seamlessly to apocalyptic orange-red on WWIII detonation)
+  // Daylight Atmospheric Sky Dome (expanded to enclose 840m island & sea horizon)
   const skyMat = new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false });
   const skyDome = new THREE.Mesh(
-    new THREE.SphereGeometry(330, 28, 18),
+    new THREE.SphereGeometry(560, 28, 18),
     skyMat
   );
   scene.add(skyDome);
@@ -4305,19 +4425,79 @@ export function buildForestWorld(
   scene.add(universityCampus);
   worldCollidableMeshes.push(universityCampus);
 
-  // PBR Normal-Mapped Forest Terrain extending seamlessly into horizon fog
-  const terrainGeo = new THREE.PlaneGeometry(560, 560, isSoftwareGl ? 76 : 120, isSoftwareGl ? 76 : 120);
+  // Scale ground texture tiling to match expanded 840m x 840m island + ocean seabed plane
+  for (const t of [groundMap, groundNormal, groundRough]) {
+    t.repeat.set(54, 54);
+  }
+
+  // Multi-Biome Island Terrain: Core Forest -> Deep Heavy Corner Forest -> Golden Sandy Beach -> Seabed
+  const terrainSpan = TERRAIN_EXTENT * 2;
+  const terrainSegs = isSoftwareGl ? 96 : 160;
+  const terrainGeo = new THREE.PlaneGeometry(terrainSpan, terrainSpan, terrainSegs, terrainSegs);
   terrainGeo.rotateX(-Math.PI / 2);
   const pos = terrainGeo.attributes.position;
+  const colors = new Float32Array(pos.count * 3);
+  const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+  const smooth01 = (e0: number, e1: number, v: number) => {
+    const t = Math.max(0, Math.min(1, (v - e0) / (e1 - e0)));
+    return t * t * (3 - 2 * t);
+  };
+
   for (let i = 0; i < pos.count; i++) {
     const vx = pos.getX(i);
     const vz = pos.getZ(i);
-    pos.setY(i, groundHeightAt(vx, vz));
+    const vy = groundHeightAt(vx, vz);
+    pos.setY(i, vy);
+
+    const zone = getIslandZoneInfo(vx, vz);
+    // Linear-sRGB biome tinting multiplied over neutral detail groundMap
+    let r = 0.095;
+    let g = 0.215;
+    let b = 0.052;
+
+    // Slight warm earth variation along ridges & dry trenches
+    const ridgeTone = Math.max(0, Math.min(1, (vy + 1.5) / 6.5));
+    r = lerp(0.082, 0.135, ridgeTone);
+    g = lerp(0.185, 0.245, ridgeTone);
+    b = lerp(0.044, 0.068, ridgeTone);
+
+    // Deeper evergreen forest floor in extended heavy forest outer ring & island corners
+    if (zone.dist > 120) {
+      const heavyMix = smooth01(120, 148, zone.dist);
+      r = lerp(r, 0.048, heavyMix);
+      g = lerp(g, 0.125, heavyMix);
+      b = lerp(b, 0.032, heavyMix);
+    }
+
+    // Coastal Dune -> Dry Golden Beach Sand -> Wet Surf Sand -> Deep Turquoise Seabed
+    if (zone.dToShore < 30) {
+      const beachMix = 1 - smooth01(10, 30, zone.dToShore);
+      const wetMix = 1 - smooth01(-1.5, 4.5, zone.dToShore);
+      const seaMix = 1 - smooth01(-14, -1.5, zone.dToShore);
+
+      let sr = lerp(0.68, 0.34, wetMix);
+      let sg = lerp(0.51, 0.24, wetMix);
+      let sb = lerp(0.22, 0.10, wetMix);
+
+      sr = lerp(sr, 0.03, seaMix);
+      sg = lerp(sg, 0.11, seaMix);
+      sb = lerp(sb, 0.16, seaMix);
+
+      r = lerp(r, sr, beachMix);
+      g = lerp(g, sg, beachMix);
+      b = lerp(b, sb, beachMix);
+    }
+
+    colors[i * 3] = r;
+    colors[i * 3 + 1] = g;
+    colors[i * 3 + 2] = b;
   }
+  terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   terrainGeo.computeVertexNormals();
 
   const terrainMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
+    vertexColors: true,
     map: groundMap,
     normalMap: isSoftwareGl ? null : groundNormal,
     normalScale: new THREE.Vector2(0.85, 0.85),
@@ -4329,6 +4509,84 @@ export function buildForestWorld(
   terrainMesh.receiveShadow = true;
   scene.add(terrainMesh);
   worldCollidableMeshes.push(terrainMesh);
+
+  // Open Mediterranean Sea surrounding the entire island + shoreline foam belt (inland vertices buried so zero lakes/rivers appear)
+  const oceanGeo = new THREE.PlaneGeometry(1480, 1480, isSoftwareGl ? 36 : 64, isSoftwareGl ? 36 : 64);
+  oceanGeo.rotateX(-Math.PI / 2);
+  const oceanPos = oceanGeo.attributes.position;
+  const oceanPhase = new Float32Array(oceanPos.count);
+  const oceanInlandMask = new Uint8Array(oceanPos.count);
+  for (let i = 0; i < oceanPos.count; i++) {
+    const ox = oceanPos.getX(i);
+    const oz = oceanPos.getZ(i);
+    oceanPhase[i] = ox * 0.055 + oz * 0.045;
+    if (getIslandZoneInfo(ox, oz).dToShore > 18) {
+      oceanInlandMask[i] = 1;
+      oceanPos.setY(i, -12);
+    } else {
+      oceanPos.setY(i, Math.sin(oceanPhase[i]) * 0.16);
+    }
+  }
+  oceanGeo.computeVertexNormals();
+  const oceanMat = new THREE.MeshStandardMaterial({
+    color: 0x0c7490,
+    emissive: 0x053344,
+    emissiveIntensity: 0.28,
+    roughness: 0.2,
+    metalness: 0.42,
+    flatShading: true,
+    transparent: true,
+    opacity: 0.88,
+  });
+  const oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
+  oceanMesh.position.y = SEA_LEVEL_Y;
+  oceanMesh.receiveShadow = true;
+  scene.add(oceanMesh);
+  worldCollidableMeshes.push(oceanMesh);
+
+  // Crisp Shoreline Surf Foam Ring following the natural island beach curve
+  const surfSegs = 128;
+  const surfPositions: number[] = [];
+  const surfIndices: number[] = [];
+  for (let i = 0; i <= surfSegs; i++) {
+    const theta = (i / surfSegs) * Math.PI * 2;
+    const cx = Math.cos(theta);
+    const cz = Math.sin(theta);
+    const sr = islandShoreRadiusAt(cx, cz);
+    const rIn = sr - 2.6;
+    const rOut = sr + 3.2;
+    surfPositions.push(cx * rIn, SEA_LEVEL_Y + 0.06, cz * rIn);
+    surfPositions.push(cx * rOut, SEA_LEVEL_Y + 0.04, cz * rOut);
+    if (i < surfSegs) {
+      const base = i * 2;
+      surfIndices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
+    }
+  }
+  const surfGeo = new THREE.BufferGeometry();
+  surfGeo.setAttribute('position', new THREE.Float32BufferAttribute(surfPositions, 3));
+  surfGeo.setIndex(surfIndices);
+  surfGeo.computeVertexNormals();
+  const surfMat = new THREE.MeshBasicMaterial({
+    color: 0xe0f2fe,
+    transparent: true,
+    opacity: 0.56,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const surfMesh = new THREE.Mesh(surfGeo, surfMat);
+  scene.add(surfMesh);
+
+  let lastWaveUpdate = -10;
+  const updateOceanWaves = (timeSec: number) => {
+    if (timeSec - lastWaveUpdate < 0.05) return;
+    lastWaveUpdate = timeSec;
+    for (let i = 0; i < oceanPos.count; i++) {
+      if (oceanInlandMask[i]) continue;
+      oceanPos.setY(i, Math.sin(oceanPhase[i] + timeSec * 1.45) * 0.16);
+    }
+    oceanPos.needsUpdate = true;
+    surfMat.opacity = (falloutActive ? 0.24 : 0.48) + Math.sin(timeSec * 1.8) * 0.12;
+  };
 
   // Shared Structure Materials (Synty POLYGON flatShading faceted architecture)
   const woodMat = new THREE.MeshStandardMaterial({
@@ -4406,7 +4664,6 @@ export function buildForestWorld(
       const lintel = new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.1, 0.45), mat);
       lintel.position.set(0, h - 0.55, hd - 0.22);
 
-      // Corner concrete structural buttress columns (Synty POLYGON military architecture detail)
       for (const cx of [-hw + 0.16, hw - 0.16]) {
         for (const cz of [-hd + 0.16, hd - 0.16]) {
           const col = new THREE.Mesh(new THREE.BoxGeometry(0.62, h + 0.12, 0.62), stoneMat);
@@ -4433,7 +4690,6 @@ export function buildForestWorld(
       } else {
         const roof = new THREE.Mesh(new THREE.BoxGeometry(s.width + 0.6, 0.55, s.depth + 0.6), bunkerMat);
         roof.position.y = h + 0.26;
-        // Battlement parapet blocks along bunker roof edge
         for (const bx of [-hw * 0.72, 0, hw * 0.72]) {
           const battlement = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.48, 0.38), stoneMat);
           battlement.position.set(bx, h + 0.72, hd - 0.1);
@@ -4496,8 +4752,9 @@ export function buildForestWorld(
     worldCollidableMeshes.push(sg);
   }
 
-  // Dense Synty POLYGON Faceted 4-Tier Pine Forest
-  const treeCount = 440;
+  // Dense Synty POLYGON Faceted 4-Tier Pine Forest + Heavy Outer Corner Evergreens (100% synced with colliders)
+  const treeSpecs = getForestTreeSpecs();
+  const treeCount = treeSpecs.length;
   const trunkBase = transformedGeo(new THREE.CylinderGeometry(0.2, 0.42, 3.6, 7), 0, 1.8, 0);
   const trunkRoot = transformedGeo(new THREE.ConeGeometry(0.56, 1.15, 6), 0, 0.55, 0);
   const trunkGeo = mergeClean([trunkBase, trunkRoot]);
@@ -4529,7 +4786,7 @@ export function buildForestWorld(
   const crownsUpper = new THREE.InstancedMesh(crownUpperGeo, foliageMat, treeCount);
   const crownsTop = new THREE.InstancedMesh(crownTopGeo, foliageMat, treeCount);
 
-  const shrubCount = 280;
+  const shrubCount = Math.min(520, treeCount);
   const shrubGeo = new THREE.DodecahedronGeometry(0.74, 0);
   shrubGeo.scale(1.45, 0.72, 1.45);
   shrubGeo.translate(0, 0.4, 0);
@@ -4537,88 +4794,51 @@ export function buildForestWorld(
 
   const dummy = new THREE.Object3D();
   const tint = new THREE.Color();
-  let placed = 0;
-  let attempt = 0;
-  while (placed < treeCount && attempt < 2600) {
-    attempt++;
-    const angle = attempt * 2.39996;
-    const radius = 9 + ((attempt * 17.3) % 146);
-    const tx = Math.cos(angle) * radius;
-    const tz = Math.sin(angle) * radius;
-
-    let blocked = isInsideUniversityClearZone(tx, tz, 2.5);
-    if (!blocked) {
-      for (const sp of SPAWN_POINTS) {
-        if (Math.hypot(tx - sp.x, tz - sp.z) < 6.5) {
-          blocked = true;
-          break;
-        }
-      }
-    }
-    if (!blocked) {
-      for (const s of STRUCTURES) {
-        if (s.kind === 'university' || s.kind === 'whitebox') continue;
-        if (Math.hypot(tx - s.x, tz - s.z) < 10.5) {
-          blocked = true;
-          break;
-        }
-      }
-    }
-    if (!blocked) {
-      for (const b of BLACKBOX_CHALLENGES) {
-        if (Math.hypot(tx - b.x, tz - b.z) < 3.4) {
-          blocked = true;
-          break;
-        }
-      }
-    }
-    if (blocked) continue;
-
-    const ty = groundHeightAt(tx, tz);
-    const s = 0.85 + ((attempt * 31) % 38) / 100;
-    dummy.position.set(tx, ty - 0.12, tz);
-    dummy.rotation.set(0, (attempt * 1.17) % (Math.PI * 2), 0);
-    dummy.scale.set(s, s * (0.95 + (attempt % 5) * 0.06), s);
+  for (let idx = 0; idx < treeSpecs.length; idx++) {
+    const tr = treeSpecs[idx];
+    const ty = groundHeightAt(tr.x, tr.z);
+    dummy.position.set(tr.x, ty - 0.12, tr.z);
+    dummy.rotation.set(0, tr.rotY, 0);
+    dummy.scale.set(tr.scale, tr.scaleY, tr.scale);
     dummy.updateMatrix();
 
-    trunks.setMatrixAt(placed, dummy.matrix);
-    crownsLow.setMatrixAt(placed, dummy.matrix);
-    crownsMid.setMatrixAt(placed, dummy.matrix);
-    crownsUpper.setMatrixAt(placed, dummy.matrix);
-    crownsTop.setMatrixAt(placed, dummy.matrix);
+    trunks.setMatrixAt(idx, dummy.matrix);
+    crownsLow.setMatrixAt(idx, dummy.matrix);
+    crownsMid.setMatrixAt(idx, dummy.matrix);
+    crownsUpper.setMatrixAt(idx, dummy.matrix);
+    crownsTop.setMatrixAt(idx, dummy.matrix);
 
-    const gVal = 0.095 + ((attempt * 17) % 55) / 1000;
-    tint.setRGB(0.028, gVal, 0.026);
-    crownsLow.setColorAt(placed, tint);
-    crownsMid.setColorAt(placed, tint.clone().multiplyScalar(1.12));
-    crownsUpper.setColorAt(placed, tint.clone().multiplyScalar(1.22));
-    crownsTop.setColorAt(placed, tint.clone().multiplyScalar(1.32));
+    tint.setRGB(tr.isOuterHeavy ? 0.02 : 0.028, tr.greenTone, 0.025);
+    crownsLow.setColorAt(idx, tint);
+    crownsMid.setColorAt(idx, tint.clone().multiplyScalar(1.12));
+    crownsUpper.setColorAt(idx, tint.clone().multiplyScalar(1.22));
+    crownsTop.setColorAt(idx, tint.clone().multiplyScalar(1.32));
 
-    if (placed < shrubCount) {
-      const sx = tx + Math.cos(attempt) * 1.9;
-      const sz = tz + Math.sin(attempt) * 1.9;
+    if (idx < shrubCount) {
+      const sx = tr.x + Math.cos(idx * 1.7) * 1.9;
+      const sz = tr.z + Math.sin(idx * 1.7) * 1.9;
       dummy.position.set(sx, groundHeightAt(sx, sz) - 0.05, sz);
-      dummy.scale.setScalar(0.8 + (placed % 5) * 0.16);
+      dummy.scale.setScalar(0.8 + (idx % 5) * 0.16);
       dummy.updateMatrix();
-      shrubs.setMatrixAt(placed, dummy.matrix);
-      shrubs.setColorAt(placed, tint.clone().multiplyScalar(1.16));
+      shrubs.setMatrixAt(idx, dummy.matrix);
+      shrubs.setColorAt(idx, tint.clone().multiplyScalar(1.16));
     }
-    placed++;
   }
-  trunks.count = placed;
-  crownsLow.count = placed;
-  crownsMid.count = placed;
-  crownsUpper.count = placed;
-  crownsTop.count = placed;
-  shrubs.count = Math.min(placed, shrubCount);
+  trunks.count = treeCount;
+  crownsLow.count = treeCount;
+  crownsMid.count = treeCount;
+  crownsUpper.count = treeCount;
+  crownsTop.count = treeCount;
+  shrubs.count = shrubCount;
   for (const im of [trunks, crownsLow, crownsMid, crownsUpper, crownsTop, shrubs]) {
     im.computeBoundingSphere();
     im.matrixAutoUpdate = false;
   }
   scene.add(trunks, crownsLow, crownsMid, crownsUpper, crownsTop, shrubs);
-  worldCollidableMeshes.push(trunks);
+  // All solid trunk & canopy instanced meshes participate in projectile/ray/FPV blocking
+  worldCollidableMeshes.push(trunks, crownsLow, crownsMid, crownsUpper);
 
-  // Deterministic Synty POLYGON Faceted Boulders & Fallen Logs
+  // Deterministic Synty POLYGON Faceted Boulders & Fallen Logs (Core + Heavy Forest + Coastal Shore)
   const coverSpecs = getEnvironmentCoverSpecs();
   const boulderSpecs = coverSpecs.filter((c) => c.kind === 'boulder');
   const logSpecs = coverSpecs.filter((c) => c.kind === 'log');
@@ -4656,7 +4876,7 @@ export function buildForestWorld(
   scene.add(fallenLogs);
   worldCollidableMeshes.push(fallenLogs);
 
-  // Synty POLYGON Military Outpost Props (Corrugated Containers, Concrete Jersey Barriers, Sandbag Walls, Ammo Crates)
+  // Synty POLYGON Military Outpost Props (100% synced with shared OutpostPropSpecs colliders)
   const containerTex = createCorrugatedContainerTexture('#3e523e', maxAnisotropy);
   const containerMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
@@ -4686,47 +4906,24 @@ export function buildForestWorld(
     flatShading: true,
   });
 
-  const canPlaceProp = (px: number, pz: number, clearance = 2.6): boolean => {
-    if (isInsideUniversityClearZone(px, pz, clearance)) return false;
-    for (const sp of SPAWN_POINTS) {
-      if (Math.hypot(px - sp.x, pz - sp.z) < 6.5) return false;
-    }
-    for (const b of BLACKBOX_CHALLENGES) {
-      if (Math.hypot(px - b.x, pz - b.z) < 3.4) return false;
-    }
-    for (const s of STRUCTURES) {
-      if (s.kind === 'university' || s.kind === 'whitebox') continue;
-      if (Math.hypot(px - s.x, pz - s.z) < Math.max(s.width, s.depth) * 0.65) return false;
-    }
-    return true;
-  };
+  const outpostProps = getOutpostPropSpecs();
+  const containerList = outpostProps.filter((p) => p.kind === 'container');
+  const barrierList = outpostProps.filter((p) => p.kind === 'barrier');
+  const crateList = outpostProps.filter((p) => p.kind === 'crate');
+  const sandbagList = outpostProps.filter((p) => p.kind === 'sandbag');
 
-  // Corrugated Shipping Containers placed safely beside bunkers & perimeter outposts
-  const containerPlacements: Array<[number, number, number]> = [
-    [-64, 58, 0.2],
-    [66, 62, -0.35],
-    [-62, -46, 0.9],
-    [10, 68, 0.0],
-    [-28, 72, 1.57],
-    [88, 22, -0.4],
-  ].filter(([px, pz]) => canPlaceProp(px, pz, 4.0)) as Array<[number, number, number]>;
   const containerGeo = new THREE.BoxGeometry(2.5, 2.6, 6.0);
-  const containers = new THREE.InstancedMesh(
-    containerGeo,
-    containerMat,
-    Math.max(1, containerPlacements.length)
-  );
-  containerPlacements.forEach(([cx, cz, ry], idx) => {
-    dummy.position.set(cx, groundHeightAt(cx, cz) + 1.3, cz);
-    dummy.rotation.set(0, ry, 0);
+  const containers = new THREE.InstancedMesh(containerGeo, containerMat, Math.max(1, containerList.length));
+  containerList.forEach((c, idx) => {
+    dummy.position.set(c.x, groundHeightAt(c.x, c.z) + 1.3, c.z);
+    dummy.rotation.set(0, c.rotY, 0);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     containers.setMatrixAt(idx, dummy.matrix);
-    if (idx % 2 === 1) tint.setHex(0xcbd5e1);
-    else tint.setHex(0xffffff);
+    tint.setHex(c.tintAlt ? 0xcbd5e1 : 0xffffff);
     containers.setColorAt(idx, tint);
   });
-  containers.count = containerPlacements.length;
+  containers.count = containerList.length;
   containers.castShadow = !isSoftwareGl;
   containers.receiveShadow = true;
   containers.computeBoundingSphere();
@@ -4734,7 +4931,6 @@ export function buildForestWorld(
   scene.add(containers);
   worldCollidableMeshes.push(containers);
 
-  // Jersey Barriers & Stacked Sandbag Emplacements
   const barrierShape = new THREE.Shape();
   barrierShape.moveTo(-0.32, 0);
   barrierShape.lineTo(0.32, 0);
@@ -4746,25 +4942,15 @@ export function buildForestWorld(
   const barrierGeo = new THREE.ExtrudeGeometry(barrierShape, { depth: 2.8, bevelEnabled: false });
   barrierGeo.translate(0, 0, -1.4);
 
-  const barrierSeeds: Array<[number, number, number]> = [
-    [-44, 48, 0.4],
-    [-40, 50, 0.4],
-    [42, 48, -0.5],
-    [46, 50, -0.5],
-    [-42, -32, 1.1],
-    [8, -52, 0.1],
-    [-12, 52, 1.5],
-    [2, 56, 1.5],
-  ].filter(([px, pz]) => canPlaceProp(px, pz, 2.5)) as Array<[number, number, number]>;
-  const barriers = new THREE.InstancedMesh(barrierGeo, barrierMat, Math.max(1, barrierSeeds.length));
-  barrierSeeds.forEach(([bx, bz, ry], idx) => {
-    dummy.position.set(bx, groundHeightAt(bx, bz), bz);
-    dummy.rotation.set(0, ry, 0);
+  const barriers = new THREE.InstancedMesh(barrierGeo, barrierMat, Math.max(1, barrierList.length));
+  barrierList.forEach((b, idx) => {
+    dummy.position.set(b.x, groundHeightAt(b.x, b.z), b.z);
+    dummy.rotation.set(0, b.rotY, 0);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     barriers.setMatrixAt(idx, dummy.matrix);
   });
-  barriers.count = barrierSeeds.length;
+  barriers.count = barrierList.length;
   barriers.castShadow = !isSoftwareGl;
   barriers.receiveShadow = true;
   barriers.computeBoundingSphere();
@@ -4772,43 +4958,232 @@ export function buildForestWorld(
   scene.add(barriers);
   worldCollidableMeshes.push(barriers);
 
-  // Military Supply Crates & Sandbag Clusters
   const crateGeo = new THREE.BoxGeometry(1.1, 0.85, 1.1);
   const sandbagGeo = new THREE.BoxGeometry(2.2, 0.72, 0.78);
-  const outpostSeeds: Array<[number, number, number]> = [
-    [-60, 52, 0.3],
-    [60, 56, -0.2],
-    [-56, -42, 0.7],
-    [14, 62, 0.1],
-    [-22, 66, 1.2],
-    [82, 18, -0.3],
-    [-36, 44, 0.4],
-    [36, 44, -0.5],
-  ].filter(([px, pz]) => canPlaceProp(px, pz, 2.2)) as Array<[number, number, number]>;
-  const ammoCrates = new THREE.InstancedMesh(crateGeo, crateMat, Math.max(1, outpostSeeds.length));
-  const sandbagWalls = new THREE.InstancedMesh(sandbagGeo, sandbagMat, Math.max(1, outpostSeeds.length));
-  outpostSeeds.forEach(([ox, oz, ry], idx) => {
-    dummy.position.set(ox, groundHeightAt(ox, oz) + 0.425, oz);
-    dummy.rotation.set(0, ry, 0);
+  const ammoCrates = new THREE.InstancedMesh(crateGeo, crateMat, Math.max(1, crateList.length));
+  const sandbagWalls = new THREE.InstancedMesh(sandbagGeo, sandbagMat, Math.max(1, sandbagList.length));
+  crateList.forEach((cr, idx) => {
+    dummy.position.set(cr.x, groundHeightAt(cr.x, cr.z) + 0.425, cr.z);
+    dummy.rotation.set(0, cr.rotY, 0);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     ammoCrates.setMatrixAt(idx, dummy.matrix);
-
-    const sx = ox + Math.cos(ry) * 1.9;
-    const sz = oz - Math.sin(ry) * 1.9;
-    dummy.position.set(sx, groundHeightAt(sx, sz) + 0.36, sz);
-    dummy.rotation.set(0, ry + 0.15, 0);
+  });
+  sandbagList.forEach((sb, idx) => {
+    dummy.position.set(sb.x, groundHeightAt(sb.x, sb.z) + 0.36, sb.z);
+    dummy.rotation.set(0, sb.rotY, 0);
+    dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     sandbagWalls.setMatrixAt(idx, dummy.matrix);
   });
-  ammoCrates.count = outpostSeeds.length;
+  ammoCrates.count = crateList.length;
   ammoCrates.computeBoundingSphere();
   ammoCrates.matrixAutoUpdate = false;
-  sandbagWalls.count = outpostSeeds.length;
+  sandbagWalls.count = sandbagList.length;
   sandbagWalls.computeBoundingSphere();
   sandbagWalls.matrixAutoUpdate = false;
   scene.add(ammoCrates, sandbagWalls);
   worldCollidableMeshes.push(ammoCrates, sandbagWalls);
+
+  // Ukraine–Russia Frontline War Dugouts & Fortified Firing Trenches (100% synced with getWarDugoutLocalParts)
+  const trenchEarthMat = new THREE.MeshStandardMaterial({
+    color: 0x4b3a29,
+    roughness: 0.94,
+    metalness: 0.02,
+    flatShading: true,
+  });
+  const rustedSteelMat = new THREE.MeshStandardMaterial({
+    color: 0x3b4248,
+    roughness: 0.65,
+    metalness: 0.62,
+    flatShading: true,
+  });
+  const camoNetMat = new THREE.MeshStandardMaterial({
+    color: 0x3f5132,
+    roughness: 0.9,
+    metalness: 0.04,
+    side: THREE.DoubleSide,
+    flatShading: true,
+  });
+  for (const dg of WAR_DUGOUTS) {
+    const baseY = groundHeightAt(dg.x, dg.z);
+    const dGroup = new THREE.Group();
+    dGroup.position.set(dg.x, baseY, dg.z);
+    dGroup.rotation.y = dg.yaw;
+
+    // 1. Central Bunker Timber-Revetted Walls + Duckboard Floor
+    const floorDeck = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.14, 4.8), woodMat);
+    floorDeck.position.set(0, 0.04, 0);
+    floorDeck.receiveShadow = true;
+
+    const backTimber = new THREE.Mesh(new THREE.BoxGeometry(6.4, 2.55, 0.48), woodMat);
+    backTimber.position.set(0, 1.28, -2.5);
+    backTimber.castShadow = !isSoftwareGl;
+    backTimber.receiveShadow = true;
+
+    const leftTimber = new THREE.Mesh(new THREE.BoxGeometry(0.48, 2.55, 5.4), woodMat);
+    leftTimber.position.set(-3.0, 1.28, 0);
+    leftTimber.castShadow = !isSoftwareGl;
+
+    const rightTimber = new THREE.Mesh(new THREE.BoxGeometry(0.48, 2.55, 5.4), woodMat);
+    rightTimber.position.set(3.0, 1.28, 0);
+    rightTimber.castShadow = !isSoftwareGl;
+
+    const frontWallL = new THREE.Mesh(new THREE.BoxGeometry(1.9, 2.55, 0.5), sandbagMat);
+    frontWallL.position.set(-2.18, 1.28, 2.5);
+    const frontWallR = new THREE.Mesh(new THREE.BoxGeometry(1.9, 2.55, 0.5), sandbagMat);
+    frontWallR.position.set(2.18, 1.28, 2.5);
+    const frontLintel = new THREE.Mesh(new THREE.BoxGeometry(2.7, 0.6, 0.52), woodMat);
+    frontLintel.position.set(0, 2.25, 2.5);
+
+    // 2. Layered Log + Corrugated Steel + Earth Blast Overhead Roof
+    const corrugatedRoof = new THREE.Mesh(new THREE.BoxGeometry(6.6, 0.16, 5.6), containerMat);
+    corrugatedRoof.position.set(0, 2.56, 0);
+    for (let li = -2.4; li <= 2.41; li += 0.6) {
+      const roofLog = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 6.8, 6), trunkMat);
+      roofLog.rotation.z = Math.PI / 2;
+      roofLog.position.set(0, 2.82, li);
+      dGroup.add(roofLog);
+    }
+    const earthCap = new THREE.Mesh(new THREE.BoxGeometry(6.9, 0.42, 5.9), trenchEarthMat);
+    earthCap.position.set(0, 3.12, 0);
+    earthCap.castShadow = !isSoftwareGl;
+    earthCap.receiveShadow = true;
+
+    // Camo Netting Canopy over approach + Tactical Radio Antenna
+    const camoCanopy = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 3.2), camoNetMat);
+    camoCanopy.position.set(0, 2.88, 3.6);
+    camoCanopy.rotation.x = -Math.PI / 2 + 0.18;
+    const radioMast = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.04, 2.5, 6), rustedSteelMat);
+    radioMast.position.set(-2.4, 4.4, -2.0);
+
+    // Interior field crate & warm lantern
+    const innerCrate = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.75, 0.9), crateMat);
+    innerCrate.position.set(1.8, 0.42, -1.6);
+    const dugoutLantern = new THREE.Mesh(new THREE.SphereGeometry(0.18, 7, 7), lanternMat);
+    dugoutLantern.position.set(0, 2.3, -1.5);
+
+    dGroup.add(
+      floorDeck,
+      backTimber,
+      leftTimber,
+      rightTimber,
+      frontWallL,
+      frontWallR,
+      frontLintel,
+      corrugatedRoof,
+      earthCap,
+      camoCanopy,
+      radioMast,
+      innerCrate,
+      dugoutLantern
+    );
+
+    // 3. Flanking Revetted Firing Trenches (Left & Right Sandbag Parapets + Rear Timber Retaining Walls + Duckboards)
+    for (const side of [-1, 1]) {
+      const wingCenterX = side * 5.4;
+      const duckboard = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.1, 2.4), woodMat);
+      duckboard.position.set(wingCenterX, 0.03, 0.6);
+      duckboard.receiveShadow = true;
+
+      // Double-stacked sandbag firing parapet facing front (+Z)
+      const sandParapetLow = new THREE.Mesh(new THREE.BoxGeometry(4.3, 0.68, 0.76), sandbagMat);
+      sandParapetLow.position.set(wingCenterX, 0.34, 2.1);
+      const sandParapetTop = new THREE.Mesh(new THREE.BoxGeometry(4.1, 0.62, 0.68), sandbagMat);
+      sandParapetTop.position.set(wingCenterX, 0.98, 2.1);
+
+      const rearWall = new THREE.Mesh(new THREE.BoxGeometry(4.3, 1.32, 0.5), woodMat);
+      rearWall.position.set(wingCenterX, 0.66, -0.9);
+      const endTraverse = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.32, 3.5), sandbagMat);
+      endTraverse.position.set(side * 7.5, 0.66, 0.6);
+
+      // Czech Steel Anti-Tank Hedgehog in front of trench
+      const hhX = side * 4.8;
+      const hhZ = 4.6;
+      for (const [rx, ry, rz] of [
+        [0.65, 0, 0.65],
+        [-0.65, 0, 0.65],
+        [0.65, 0, -0.65],
+      ]) {
+        const beam = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.65, 0.16), rustedSteelMat);
+        beam.position.set(hhX, 0.68, hhZ);
+        beam.rotation.set(rx, ry, rz);
+        dGroup.add(beam);
+      }
+
+      dGroup.add(duckboard, sandParapetLow, sandParapetTop, rearWall, endTraverse);
+    }
+
+    dGroup.updateMatrixWorld(true);
+    scene.add(dGroup);
+    worldCollidableMeshes.push(dGroup);
+  }
+
+  // Frontline Military Trench Networks across all former lake/river basins (100% synced with getMilitaryTrenchLocalParts)
+  for (const tr of MILITARY_TRENCH_LINES) {
+    const baseY = groundHeightAt(tr.x, tr.z);
+    const tGroup = new THREE.Group();
+    tGroup.position.set(tr.x, baseY, tr.z);
+    tGroup.rotation.y = tr.yaw;
+
+    // 1. Walkable Wooden Duckboard Corridor Floor
+    const trenchFloor = new THREE.Mesh(new THREE.BoxGeometry(tr.length - 0.25, 0.1, 2.15), woodMat);
+    trenchFloor.position.set(0, 0.04, 0);
+    trenchFloor.receiveShadow = true;
+
+    // 2. Front Double-Tiered Sandbag Parapet (+Z) & Exterior Earth Berm
+    const frontBagsLow = new THREE.Mesh(new THREE.BoxGeometry(tr.length, 0.64, 0.68), sandbagMat);
+    frontBagsLow.position.set(0, 0.32, 1.45);
+    frontBagsLow.receiveShadow = true;
+    const frontBagsTop = new THREE.Mesh(new THREE.BoxGeometry(tr.length - 0.35, 0.58, 0.56), sandbagMat);
+    frontBagsTop.position.set(0, 0.94, 1.45);
+    frontBagsTop.castShadow = !isSoftwareGl;
+    const frontBerm = new THREE.Mesh(new THREE.BoxGeometry(tr.length + 0.6, 0.52, 0.9), trenchEarthMat);
+    frontBerm.position.set(0, 0.18, 2.05);
+
+    // 3. Rear Timber-Log Revetment Wall (-Z) & Vertical Timber Retaining Stakes
+    const rearWall = new THREE.Mesh(new THREE.BoxGeometry(tr.length, 1.32, 0.48), woodMat);
+    rearWall.position.set(0, 0.64, -1.45);
+    rearWall.castShadow = !isSoftwareGl;
+    rearWall.receiveShadow = true;
+    const rearBerm = new THREE.Mesh(new THREE.BoxGeometry(tr.length + 0.5, 0.48, 0.8), trenchEarthMat);
+    rearBerm.position.set(0, 0.16, -2.0);
+    for (let sx = -tr.length * 0.42; sx <= tr.length * 0.42 + 0.01; sx += tr.length * 0.28) {
+      const stake = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 1.48, 5), trunkMat);
+      stake.position.set(sx, 0.72, -1.18);
+      tGroup.add(stake);
+    }
+
+    tGroup.add(trenchFloor, frontBagsLow, frontBagsTop, frontBerm, rearWall, rearBerm);
+
+    // 4. Optional Armored Overhead Splinter Canopy (walkable underneath, solid top for aerial drones)
+    if (tr.hasCanopy) {
+      const cw = tr.length * 0.46;
+      const canopySteel = new THREE.Mesh(new THREE.BoxGeometry(cw, 0.16, 3.3), containerMat);
+      canopySteel.position.set(0, 2.48, 0);
+      const canopyEarth = new THREE.Mesh(new THREE.BoxGeometry(cw + 0.35, 0.36, 3.45), trenchEarthMat);
+      canopyEarth.position.set(0, 2.74, 0);
+      canopyEarth.castShadow = !isSoftwareGl;
+      const canopyCamo = new THREE.Mesh(new THREE.PlaneGeometry(cw + 1.2, 4.1), camoNetMat);
+      canopyCamo.position.set(0, 2.95, 0);
+      canopyCamo.rotation.x = -Math.PI / 2;
+
+      for (const px of [-cw * 0.45, cw * 0.45]) {
+        for (const pz of [-1.35, 1.35]) {
+          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.11, 2.46, 5), trunkMat);
+          post.position.set(px, 1.22, pz);
+          tGroup.add(post);
+        }
+      }
+      const crateProps = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.65, 0.75), crateMat);
+      crateProps.position.set(0.8, 0.36, -0.78);
+      tGroup.add(canopySteel, canopyEarth, canopyCamo, crateProps);
+    }
+
+    tGroup.updateMatrixWorld(true);
+    scene.add(tGroup);
+    worldCollidableMeshes.push(tGroup);
+  }
 
   // Pre-allocated Burned Graveyard Tree Limbs (hidden until WWIII nuclear blast)
   const graveyardBranchCount = 150;
@@ -4828,7 +5203,7 @@ export function buildForestWorld(
   );
   graveyardBranches.visible = false;
   let gbIdx = 0;
-  for (let i = 0; i < Math.min(placed, graveyardBranchCount); i++) {
+  for (let i = 0; i < Math.min(treeCount, graveyardBranchCount); i++) {
     trunks.getMatrixAt(i, dummy.matrix);
     dummy.matrix.decompose(dummy.position, dummy.quaternion, dummy.scale);
     for (let b = 0; b < 2; b++) {
@@ -4882,7 +5257,7 @@ export function buildForestWorld(
   const mushroomRig = createMushroomCloudRig();
   scene.add(mushroomRig.group);
 
-  // 20 Hidden Blackboxes (dismissed automatically during WWIII)
+  // 20 Hidden Blackboxes (distributed island-wide; dismissed automatically during WWIII)
   const blackboxMeshes = new Map<number, THREE.Group>();
   for (const box of BLACKBOX_CHALLENGES) {
     const bm = createBlackboxMesh();
@@ -4896,12 +5271,14 @@ export function buildForestWorld(
     if (falloutActive === active) return;
     falloutActive = active;
 
-    // 1. Orange-Red Post-Nuclear Sky & Dusty Ash-Scorched Terrain
+    // 1. Orange-Red Post-Nuclear Sky, Dusty Ash-Scorched Terrain & Dark Polluted Sea
     skyMat.map = active ? apocalypticSkyTex : skyTex;
     skyMat.needsUpdate = true;
-    terrainMat.color.setHex(active ? 0x5c5045 : 0xffffff);
+    terrainMat.color.setHex(active ? 0x6b5c4d : 0xffffff);
+    oceanMat.color.setHex(active ? 0x2f3b38 : 0x0c7490);
+    oceanMat.emissive.setHex(active ? 0x1a1510 : 0x053344);
 
-    // 2. Dusty Ghost-Town University Buildings, Outpost Containers/Crates/Barriers & Houses/Rocks
+    // 2. Dusty Ghost-Town University Buildings, Outpost Props & Houses/Rocks/Dugouts
     applyCampusFallout(active);
     woodMat.color.setHex(active ? 0x504942 : 0xffffff);
     roofMat.color.setHex(active ? 0x3a3632 : 0x332821);
@@ -4911,6 +5288,8 @@ export function buildForestWorld(
     barrierMat.color.setHex(active ? 0x55504a : 0x9ca3af);
     crateMat.color.setHex(active ? 0x524c45 : 0xffffff);
     sandbagMat.color.setHex(active ? 0x5a544d : 0xffffff);
+    trenchEarthMat.color.setHex(active ? 0x3d3630 : 0x4b3a29);
+    camoNetMat.color.setHex(active ? 0x423d37 : 0x3f5132);
     windowGlowMat.color.setHex(active ? 0x3a3733 : 0xfde68a);
     windowGlowMat.emissive.setHex(active ? 0x000000 : 0xf59e0b);
     windowGlowMat.emissiveIntensity = active ? 0 : 0.75;
@@ -4924,7 +5303,7 @@ export function buildForestWorld(
     crownsUpper.visible = !active;
     crownsTop.visible = !active;
     shrubs.visible = !active;
-    trunks.count = active ? Math.min(placed, 130) : placed;
+    trunks.count = active ? Math.min(treeCount, 130) : treeCount;
     trunkMat.color.setHex(active ? 0x26221e : 0xffffff);
     graveyardBranches.visible = active;
 
@@ -4960,5 +5339,6 @@ export function buildForestWorld(
     crowFlock,
     mushroomRig,
     applyWorldFallout,
+    updateOceanWaves,
   };
 }

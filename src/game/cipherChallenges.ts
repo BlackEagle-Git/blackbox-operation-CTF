@@ -131,22 +131,22 @@ export const BLACKBOX_CHALLENGES: BlackboxChallengePublic[] = [
     'Stream Cipher // 16-Bit Weak Seed',
     'Keystream comes from a weak 16-bit seeded PRG. Find the initial seed using the known prefix "BBX09{".',
     `prg: x = (x * 75 + 74) % 65537; byte = x & 0xff (16-bit seed)\nknown_prefix = "BBX09{"\nct_hex = "209328273a77c93f9edf2ca2d84177ad60625b2da65c981ca5"`,
-    101.2,
-    86.6,
+    100.2,
+    85.4,
     0.45,
     'cave'
   ),
   boxAt(
     10,
     'BLACKBOX-10',
-    'UDL Landscaped Courtyard Garden',
+    'NW Heavy Forest War Dugout (Bunker Interior)',
     'RSA // Prime Square Modulus',
     'Keygen malfunction reused p = q so n = p^2. Compute p = isqrt(n) and phi(n) = p*(p-1) to decrypt.',
     `n = 1942668892225729070919461906823518906859680211928273566191902220904533190318862554961  (note: n = p^2)\ne = 65537\nc = 36426560705586453923392335654991091314085408037672307396282900561494712269382469408`,
-    42.0,
-    -23.5,
+    -136.0,
+    -128.0,
     0.45,
-    'university'
+    'dugout'
   ),
   boxAt(
     11,
@@ -175,14 +175,14 @@ export const BLACKBOX_CHALLENGES: BlackboxChallengePublic[] = [
   boxAt(
     13,
     'BLACKBOX-13',
-    'UDL PAIISE Cafe Pavilion (West Wing)',
+    'NE Coastal Ridge Trench (Dugout Floor)',
     'Block Cipher // ECB Block Oracle',
     'Deterministic 4-byte ECB blocks leak plaintext blocks directly via the captured oracle table.',
     `4-byte ECB blocks:\nct_blocks = [9207c6da, f9f57072, e69e7af1, 36dcea8e, 95ba7f82, 565b9663]\nknown_block_table:\n3{EC -> f9f57072\nATS} -> 565b9663\nBBX1 -> 9207c6da\nB_BL -> e69e7af1\nOCK_ -> 36dcea8e\nREPE -> 95ba7f82`,
-    24.5,
-    -35.5,
-    0.55,
-    'university'
+    134.0,
+    -122.0,
+    0.45,
+    'dugout'
   ),
   boxAt(
     14,
@@ -199,73 +199,73 @@ export const BLACKBOX_CHALLENGES: BlackboxChallengePublic[] = [
   boxAt(
     15,
     'BLACKBOX-15',
-    'UDL Radial Fan Amphitheater',
+    'SW Pine Frontline Dugout (Command Bay)',
     'RSA // Shared Prime Batch GCD',
     'Moduli n1 and n2 accidentally share a prime factor p. Compute gcd(n1, n2) to break n1.',
     `n1 = 115792089237316195423570985008688090084005377101974025653534352727927079871399\nn2 = 115792089237316195423570985008688354714115919443556414923772311050896168551881\ne = 65537\nc1 = 62137946306407496453199714235220172973936582318224415265739222352468035203123`,
-    65.5,
-    -22.5,
+    -134.0,
+    126.0,
     0.45,
-    'university'
+    'dugout'
   ),
   boxAt(
     16,
     'BLACKBOX-16',
-    'East Ridge Outcrop (Cliff Base)',
+    'SE Timber Trench Bunker (Firing Bay)',
     'Classical // Vigenere Key Reuse',
     'A 6-letter repeating Vigenere key encrypts A-Z characters. Recover the key from known prefix letters "BBXVIG" (corresponding to "BBX16{VIG").',
     `Vigenere cipher (6-letter key, known prefix "BBX16{VIG" -> letters "BBXVIG")\nct = "DJM16{CMXGVTYI_BGG_RYETM}"`,
-    112.0,
-    -24.0,
+    136.0,
+    124.0,
     0.45,
-    'rock'
+    'dugout'
   ),
   boxAt(
     17,
     'BLACKBOX-17',
-    'South Valley Deadwood (Hollow)',
+    'NW Corner Sandy Beach (Coastal Overlook)',
     'RSA // Tiny Private Exponent d',
     'Private exponent d is dangerously tiny (single digit!). Recover d via small-d search or Wiener convergents and decrypt c.',
     `n = 115792089237316195423570985008687941971341221626614664731249223546723318025983\ne = 99250362203413881791632272864589664546280563050948103832276406570165527002407\nc = 100349918488840989436200690700441971734716755763584338391440059306430479676782`,
-    -24.0,
-    98.0,
+    -154.0,
+    -148.0,
     0.45,
-    'rock'
+    'beach'
   ),
   boxAt(
     18,
     'BLACKBOX-18',
-    'UDL EEDIS Research Lab (West Workstation)',
+    'SE Corner Beach Cove (Surf Shoreline)',
     'Stream Cipher // CTR Nonce Reuse',
     'AES-CTR style stream reused the same nonce/counter for two messages. XOR c1, c2, and known_msg1 to reveal the key.',
     `known_msg1 = "BLACKBOX_CTR_DUMMY_MSG_1"\nc1_hex = "1f36c3b380b1efae5c8c44bde48d5c71834e987c0f8f7a6c"\nc2_hex = "1f38dac1f388e3a251905ea0f58a4c639c529262198c58"`,
-    60.5,
-    -38.0,
-    0.55,
-    'university'
+    152.0,
+    146.0,
+    0.45,
+    'beach'
   ),
   boxAt(
     19,
     'BLACKBOX-19',
-    'Sunken Creekbed (Mossy Boulder)',
+    'SW Corner Heavy Evergreen Forest (Deep Pines)',
     'Byte Cipher // Linear Mod 256',
     'Each byte was encrypted via c_i = (m_i * 131 + 17) % 256. Compute the modular inverse of 131 mod 256 to invert every byte.',
     `c_i = (m_i * 131 + 17) % 256\nct_hex = "d7d719243c02f56cfb605407ae787edda730b3ae6cfb1308"`,
-    32.0,
-    108.0,
+    -126.0,
+    144.0,
     0.45,
-    'rock'
+    'forest'
   ),
   boxAt(
     20,
     'BLACKBOX-20',
-    'Northern Sentinel Rock (Crag Ridge)',
+    'NE Corner Beach Headland (Sea Horizon)',
     'RSA // Hastad Broadcast (e=3)',
     'The exact same key was broadcast to 3 recipients with e = 3. Combine (c1, c2, c3) with CRT and take the integer cube root.',
     `e = 3\nn1 = 115792089237316195423570985008687979327539462207239183740513627406237343414363\nc1 = 106024489954605967364040622808167117105472825791909473596268066765674724484534\nn2 = 463168356949264781694283940034751924375780915575322990315564858338188629062793\nc2 = 210066286170797464682695941631359543030414104662673261984567196408945437322723\nn3 = 1852673427797059126777135760139007410696811267722149908083898308701762558749003\nc3 = 1483574689188646395617903059035604637751729276719514964083710382610506875943149`,
-    -14.0,
-    -116.0,
+    150.0,
+    -146.0,
     0.45,
-    'rock'
+    'beach'
   ),
 ];

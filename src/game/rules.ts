@@ -659,15 +659,54 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     zoomFov: 66,
     color: '#b48342',
     infiniteAmmo: true,
+    isThrowable: true,
+  },
+  smoke: {
+    id: 'smoke',
+    name: 'Smoke',
+    role: 'M18 Tactical Smoke Screen (2)',
+    slot: 9,
+    damage: 0,
+    vehicleMultiplier: 0,
+    fireRateMs: 650,
+    magSize: 2,
+    reloadMs: 400,
+    spread: 0.008,
+    pellets: 1,
+    range: 70,
+    projectileSpeed: 28,
+    splashRadius: 9.0,
+    zoomFov: 66,
+    color: '#94a3b8',
+    isThrowable: true,
+  },
+  grenade: {
+    id: 'grenade',
+    name: 'Grenade',
+    role: 'M67 Frag Grenade (2)',
+    slot: 10,
+    damage: 185,
+    vehicleMultiplier: 1.75,
+    fireRateMs: 700,
+    magSize: 2,
+    reloadMs: 400,
+    spread: 0.008,
+    pellets: 1,
+    range: 70,
+    projectileSpeed: 30,
+    splashRadius: 9.5,
+    zoomFov: 66,
+    color: '#4d6b3c',
+    isThrowable: true,
   },
 };
 
 export const COUNTRY_ARSENALS: Record<CountryCode, WeaponId[]> = {
-  usa: ['m4', 'm16', 'scar', 'm1014', 'barrett', 'aa', 'mine'],
-  china: ['qbz95', 'qbz191', 'qbs09', 'qbu88', 'pf89', 'qw2', 'mine'],
-  russia: ['ak47', 'ak74m', 'saiga12', 'svd', 'rpg', 'igla', 'mine'],
-  algeria: ['ak47', 'ak74m', 'saiga12', 'svd', 'rpg', 'igla', 'mine', 'potato'],
-  uk: ['l85a3', 'l119a2', 'l128a1', 'awm', 'nlaw', 'starstreak', 'mine'],
+  usa: ['m4', 'm16', 'scar', 'm1014', 'barrett', 'aa', 'mine', 'smoke', 'grenade'],
+  china: ['qbz95', 'qbz191', 'qbs09', 'qbu88', 'pf89', 'qw2', 'mine', 'smoke', 'grenade'],
+  russia: ['ak47', 'ak74m', 'saiga12', 'svd', 'rpg', 'igla', 'mine', 'smoke', 'grenade'],
+  algeria: ['ak47', 'ak74m', 'saiga12', 'svd', 'rpg', 'igla', 'mine', 'potato', 'smoke', 'grenade'],
+  uk: ['l85a3', 'l119a2', 'l128a1', 'awm', 'nlaw', 'starstreak', 'mine', 'smoke', 'grenade'],
 };
 
 export const WEAPON_ORDER: WeaponId[] = Object.keys(WEAPONS) as WeaponId[];
@@ -688,10 +727,15 @@ export function isSniperWeapon(weaponId: WeaponId): boolean {
   return Boolean(WEAPONS[weaponId]?.isSniper);
 }
 
+export function isGrenadeThrowable(weaponId: WeaponId): boolean {
+  return weaponId === 'smoke' || weaponId === 'grenade';
+}
+
 export function getWeaponInitialAmmo(weaponId: WeaponId): number {
   const spec = WEAPONS[weaponId];
   if (spec.infiniteAmmo) return 999;
   if (weaponId === 'mine') return 1; // Strictly 1 mine per life; not included in ammo crates
+  if (weaponId === 'smoke' || weaponId === 'grenade') return 2; // Strictly 2 smoke & 2 frag grenades held
   if (spec.splashRadius > 0) return 1; // 1 starter warhead
   if (spec.isSniper) return Math.min(spec.magSize, 3);
   if (spec.pellets > 1) return Math.min(spec.magSize, 4);
@@ -701,13 +745,13 @@ export function getWeaponInitialAmmo(weaponId: WeaponId): number {
 export function getWeaponInitialReserve(weaponId: WeaponId): number {
   const spec = WEAPONS[weaponId];
   if (spec.infiniteAmmo) return 999; // Only Algerian Batata (∞) is unlimited
-  return 0; // Players must find bullet packages on the map (mines stay 0 until respawn)
+  return 0; // Players must find bullet packages on the map (mines & grenades stay 0 reserve)
 }
 
 export function getWeaponMaxReserve(weaponId: WeaponId): number {
   const spec = WEAPONS[weaponId];
   if (spec.infiniteAmmo) return 999;
-  if (weaponId === 'mine') return 0; // Strictly 1 mine per life, never refilled by ammo crates
+  if (weaponId === 'mine' || weaponId === 'smoke' || weaponId === 'grenade') return 0; // Max 1 mine / 2 smoke / 2 frag held
   if (spec.splashRadius > 0) return 6;
   if (spec.isSniper) return spec.magSize * 4;
   if (spec.pellets > 1) return 32;
@@ -1092,6 +1136,9 @@ export function computeWeaponDamage(
   isHeadshot = false
 ): number {
   const spec = WEAPONS[weaponId];
+  if (weaponId === 'smoke' || spec.damage <= 0) {
+    return 0;
+  }
   // AWM and Barrett (.50) headshots cause immediate death (even through full 100 armor)
   if (targetVehicle === 'none' && isHeadshot && isLethalHeadshotSniper(weaponId)) {
     return SNIPER_LETHAL_HEADSHOT_DAMAGE;
@@ -1290,6 +1337,10 @@ export function getWeaponBallistics(weaponId: WeaponId): BallisticProfile {
       return { muzzleSpeed: 104, gravity: 0.7, tracerColor: 0x38bdf8, tracerLength: 1.5, tracerRadius: 0.075 };
     case 'potato':
       return { muzzleSpeed: 40, gravity: 15.0, tracerColor: 0xd9a05b, tracerLength: 0.34, tracerRadius: 0.13 };
+    case 'smoke':
+      return { muzzleSpeed: 28, gravity: 18.0, tracerColor: 0xcbd5e1, tracerLength: 0.25, tracerRadius: 0.08 };
+    case 'grenade':
+      return { muzzleSpeed: 30, gravity: 18.0, tracerColor: 0x4d6b3c, tracerLength: 0.22, tracerRadius: 0.08 };
     default:
       return { muzzleSpeed: 0, gravity: 0, tracerColor: 0xef4444, tracerLength: 0, tracerRadius: 0 };
   }

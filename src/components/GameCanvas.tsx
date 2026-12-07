@@ -9,6 +9,7 @@ import {
   buildForestWorld,
   createCruiseMissileMesh,
   createEvilEyeProjectileMesh,
+  createFragGrenadeProjectileMesh,
   createFrozenCrystalShell,
   createLandmineMesh,
   createNameplateSprite,
@@ -16,6 +17,7 @@ import {
   createOperativeMesh,
   createPotatoProjectileMesh,
   createRobotDogMesh,
+  createSmokeGrenadeProjectileMesh,
   createVehicleMesh,
   createWeaponViewModel,
   createWhiteboxSanctuaryMesh,
@@ -55,6 +57,7 @@ import {
   isAerialVehicle,
   isBlindFireStance,
   isBomberVehicle,
+  isGrenadeThrowable,
   isHomingAaWeapon,
   isMineArmed,
   isOperativeLoud,
@@ -83,8 +86,12 @@ import {
   getRubbleColliders,
   getStructureColliders,
   groundHeightAt,
+  resolveEntityWorldCollision3D,
   resolvePlayerWorldCollision,
+  SEA_LEVEL_Y,
   WHITEBOX_POS,
+  WORLD_AIRSPACE_RADIUS,
+  WORLD_MAX_LAND_RADIUS,
 } from '../game/worldLayout.ts';
 import { soundEngine, type RemoteVehicleSource } from '../game/audio.ts';
 import {
@@ -493,6 +500,7 @@ interface ActiveProjectile {
   isLocalOwned: boolean;
   isMissile?: boolean;
   isBomb?: boolean;
+  isGrenade?: boolean;
   isSecondary?: boolean;
   fromDog?: boolean;
   homingTargetId?: string;
@@ -574,13 +582,13 @@ export function GameCanvas(props: GameCanvasProps) {
     const scene = new THREE.Scene();
     const fogColor = new THREE.Color(0x9ab8cf);
     scene.background = fogColor;
-    scene.fog = new THREE.FogExp2(0x9ab8cf, 0.0052);
+    scene.fog = new THREE.FogExp2(0x9ab8cf, 0.0032);
 
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
     pmremGenerator.dispose();
 
-    const camera = new THREE.PerspectiveCamera(72, initW / initH, 0.1, 460);
+    const camera = new THREE.PerspectiveCamera(72, initW / initH, 0.1, 780);
     camera.rotation.order = 'YXZ';
 
     // Weapon-mounted corner camera (USA & Russia exclusive PiP feed during blind-fire)
@@ -669,6 +677,7 @@ export function GameCanvas(props: GameCanvasProps) {
       crowFlock,
       mushroomRig,
       applyWorldFallout,
+      updateOceanWaves,
     } = buildForestWorld(scene, maxAniso, isSoftwareGl);
     const whiteboxGroup = createWhiteboxSanctuaryMesh(maxAniso);
     scene.add(whiteboxGroup);
@@ -975,6 +984,101 @@ export function GameCanvas(props: GameCanvasProps) {
       }
     }
 
+    // Pooled Volumetric 3D Tactical Smoke Screens (concealment clouds synced across match)
+    const SMOKE_POOL_SIZE = 8;
+    const SMOKE_PUFFS_PER_CLOUD = 16;
+    const SMOKE_CLOUD_DURATION_SEC = 12.8;
+    const smokePuffGeo = new THREE.IcosahedronGeometry(1, 1);
+    const smokeCanisterMat = new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.55 });
+    const smokeCanisterGeo = new THREE.CylinderGeometry(0.08, 0.08, 0.24, 10);
+
+    interface SmokePuffSlot {
+      mesh: THREE.Mesh;
+      mat: THREE.MeshStandardMaterial;
+      dirX: number;
+      baseY: number;
+      dirZ: number;
+      distRatio: number;
+      baseScale: number;
+      phase: number;
+    }
+
+    const smokeCloudPool = Array.from({ length: SMOKE_POOL_SIZE }, () => {
+      const group = new THREE.Group();
+      group.visible = false;
+      const canister = new THREE.Mesh(smokeCanisterGeo, smokeCanisterMat);
+      canister.rotation.z = Math.PI / 2;
+      canister.position.y = 0.08;
+      group.add(canister);
+
+      const puffs: SmokePuffSlot[] = [];
+      for (let i = 0; i < SMOKE_PUFFS_PER_CLOUD; i++) {
+        const ringLayer = i < 4 ? 0 : i < 11 ? 1 : 2;
+        const angle = (i * 2.39996) % (Math.PI * 2);
+        const distRatio = ringLayer === 0 ? 0.14 + (i % 2) * 0.12 : ringLayer === 1 ? 0.52 + (i % 3) * 0.08 : 0.76 + (i % 2) * 0.1;
+        const baseY = ringLayer === 0 ? 2.6 + (i % 2) * 0.9 : ringLayer === 1 ? 1.55 + (i % 3) * 0.45 : 0.95 + (i % 2) * 0.35;
+        const baseScale = ringLayer === 0 ? 2.95 : ringLayer === 1 ? 2.45 : 2.05;
+        const shade = i % 3 === 0 ? 0xe2e8f0 : i % 3 === 1 ? 0xcbd5e1 : 0xdbe4ee;
+        const mat = new THREE.MeshStandardMaterial({
+          color: shade,
+          roughness: 0.98,
+          metalness: 0.0,
+          transparent: true,
+          opacity: 0,
+          depthWrite: false,
+        });
+        const mesh = new THREE.Mesh(smokePuffGeo, mat);
+        group.add(mesh);
+        puffs.push({
+          mesh,
+          mat,
+          dirX: Math.cos(angle),
+          baseY,
+          dirZ: Math.sin(angle),
+          distRatio,
+          baseScale,
+          phase: i * 0.73,
+        });
+      }
+      scene.add(group);
+      return {
+        inUse: false,
+        group,
+        puffs,
+      };
+    });
+
+    const activeSmokeClouds: Array<{
+      poolIdx: number;
+      life: number;
+      maxLife: number;
+      radius: number;
+    }> = [];
+
+    function spawnSmokeCloud(x: number, y: number, z: number, radius = 9.0) {
+      let poolIdx = smokeCloudPool.findIndex((s) => !s.inUse);
+      if (poolIdx === -1) {
+        const recycled = activeSmokeClouds.shift();
+        poolIdx = recycled ? recycled.poolIdx : 0;
+      }
+      const slot = smokeCloudPool[poolIdx];
+      slot.inUse = true;
+      slot.group.position.set(x, y, z);
+      slot.group.visible = true;
+      for (const puff of slot.puffs) {
+        puff.mesh.position.set(puff.dirX * 0.25, 0.3, puff.dirZ * 0.25);
+        puff.mesh.scale.setScalar(0.35);
+        puff.mat.opacity = 0.05;
+      }
+      activeSmokeClouds.push({
+        poolIdx,
+        life: 0,
+        maxLife: SMOKE_CLOUD_DURATION_SEC,
+        radius: Math.max(6.5, Math.min(11.5, radius)),
+      });
+      spawnParticles(x, y + 0.35, z, 14, 5.5, 0xe2e8f0, 1.35, 1.6);
+    }
+
     // Pooled Ejected Brass Shell Casings (Zero-GC InstancedMesh)
     const SHELL_CAP = 48;
     const shellGeo = new THREE.CylinderGeometry(0.012, 0.012, 0.048, 6);
@@ -1147,6 +1251,7 @@ export function GameCanvas(props: GameCanvasProps) {
               params.weaponId === 'nlaw' ||
               isHomingAa)));
       const isPotato = !isVehicleShot && params.weaponId === 'potato';
+      const isGrenade = !isVehicleShot && isGrenadeThrowable(params.weaponId);
 
       const speed = isBomb
         ? params.projectileSpeed ?? 26
@@ -1210,12 +1315,19 @@ export function GameCanvas(props: GameCanvasProps) {
           ? 0
           : WEAPONS[params.weaponId].splashRadius;
       const explosionStyle: ExplosionStyle =
-        params.explosionStyle ||
-        (isVehicleShot && params.isSecondary ? vSpec.explosionStyle || 'standard' : 'standard');
+        params.weaponId === 'smoke' && !isVehicleShot
+          ? 'smoke'
+          : params.explosionStyle ||
+            (isVehicleShot && params.isSecondary ? vSpec.explosionStyle || 'standard' : 'standard');
 
       let mesh: THREE.Object3D;
       if (isPotato) {
         mesh = createPotatoProjectileMesh();
+      } else if (isGrenade) {
+        mesh =
+          params.weaponId === 'smoke'
+            ? createSmokeGrenadeProjectileMesh()
+            : createFragGrenadeProjectileMesh();
       } else if (isBomb) {
         const bGroup = new THREE.Group();
         const body = new THREE.Mesh(bombBodyGeo, bombBodyMat);
@@ -1258,12 +1370,25 @@ export function GameCanvas(props: GameCanvasProps) {
         vy: _v2.y * speed,
         vz: _v2.z * speed,
         gravity,
-        life: isBomb ? 8.5 : params.homingTargetId ? 7.5 : splashRadius > 0 ? 4.2 : isPotato ? 3.5 : 1.8,
+        life: isGrenade
+          ? params.weaponId === 'smoke'
+            ? 1.15
+            : 1.55
+          : isBomb
+            ? 8.5
+            : params.homingTargetId
+              ? 7.5
+              : splashRadius > 0
+                ? 4.2
+                : isPotato
+                  ? 3.5
+                  : 1.8,
         weaponId: params.weaponId,
         splashRadius,
         isLocalOwned: params.isLocalOwned,
         isMissile,
         isBomb,
+        isGrenade,
         isSecondary: params.isSecondary,
         fromDog: params.fromDog,
         homingTargetId: params.homingTargetId,
@@ -1452,7 +1577,7 @@ export function GameCanvas(props: GameCanvasProps) {
       tacMode: 'none' as 'none' | 'usa_uav' | 'russia_sat' | 'admin_nuke_sat',
       satX: 0,
       satZ: 0,
-      satHeight: 195,
+      satHeight: 255,
       fpvActive: false,
       fpvX: 0,
       fpvY: 2,
@@ -1657,15 +1782,15 @@ export function GameCanvas(props: GameCanvasProps) {
         }
         if (sim.tacMode === 'russia_sat' || sim.tacMode === 'admin_nuke_sat') {
           if (code === 'Equal' || code === 'NumpadAdd') {
-            sim.satHeight = Math.max(45, sim.satHeight - 24);
+            sim.satHeight = Math.max(50, sim.satHeight - 28);
             sim.lastHudSync = 0;
           } else if (code === 'Minus' || code === 'NumpadSubtract') {
-            sim.satHeight = Math.min(225, sim.satHeight + 24);
+            sim.satHeight = Math.min(350, sim.satHeight + 28);
             sim.lastHudSync = 0;
           } else if (code === 'Digit0' || code === 'Home') {
             sim.satX = 0;
             sim.satZ = 0;
-            sim.satHeight = 195;
+            sim.satHeight = 255;
             sim.lastHudSync = 0;
           }
         }
@@ -1840,8 +1965,8 @@ export function GameCanvas(props: GameCanvasProps) {
     const onWheel = (e: WheelEvent) => {
       if (propsRef.current.phase !== 'playing' || propsRef.current.modalOpen || sim.isFrozen) return;
       if (sim.tacMode === 'russia_sat' || sim.tacMode === 'admin_nuke_sat') {
-        const delta = e.deltaY < 0 ? -20 : 20;
-        sim.satHeight = THREE.MathUtils.clamp(sim.satHeight + delta, 45, 225);
+        const delta = e.deltaY < 0 ? -24 : 24;
+        sim.satHeight = THREE.MathUtils.clamp(sim.satHeight + delta, 50, 350);
         sim.lastHudSync = 0;
         return;
       }
@@ -2028,7 +2153,7 @@ export function GameCanvas(props: GameCanvasProps) {
 
       camera.updateMatrixWorld();
       _raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
-      _raycaster.far = 420;
+      _raycaster.far = 680;
       const hits = _raycaster.intersectObjects(worldCollidableMeshes, true);
       let tx = sim.x;
       let tz = sim.z;
@@ -2053,17 +2178,17 @@ export function GameCanvas(props: GameCanvasProps) {
         }
       } else {
         const d = Math.hypot(tx, tz);
-        if (d > 136) {
-          tx = (tx / d) * 136;
-          tz = (tz / d) * 136;
+        if (d > WORLD_MAX_LAND_RADIUS) {
+          tx = (tx / d) * WORLD_MAX_LAND_RADIUS;
+          tz = (tz / d) * WORLD_MAX_LAND_RADIUS;
         }
       }
 
       if (mode === 'admin_nuke_sat') {
         const d = Math.hypot(tx, tz);
-        if (d > 136) {
-          tx = (tx / d) * 136;
-          tz = (tz / d) * 136;
+        if (d > WORLD_MAX_LAND_RADIUS) {
+          tx = (tx / d) * WORLD_MAX_LAND_RADIUS;
+          tz = (tz / d) * WORLD_MAX_LAND_RADIUS;
         }
         const nowLaunch = Date.now();
         nukeFlightState.active = true;
@@ -2105,7 +2230,7 @@ export function GameCanvas(props: GameCanvasProps) {
         soundEngine.playExplosion(1.6);
         spawnMultiStageExplosion(
           sim.fpvX,
-          Math.max(groundHeightAt(sim.fpvX, sim.fpvZ) + 0.35, sim.fpvY),
+          Math.max(SEA_LEVEL_Y + 0.35, groundHeightAt(sim.fpvX, sim.fpvZ) + 0.35, sim.fpvY),
           sim.fpvZ,
           13
         );
@@ -2236,7 +2361,7 @@ export function GameCanvas(props: GameCanvasProps) {
         if (sim.tacMode !== 'none') {
           sim.satX = 0;
           sim.satZ = 0;
-          sim.satHeight = 195;
+          sim.satHeight = 255;
           propsRef.current.touchInputRef.current.satPanX = 0;
           propsRef.current.touchInputRef.current.satPanY = 0;
           propsRef.current.touchInputRef.current.satStepX = 0;
@@ -2257,7 +2382,7 @@ export function GameCanvas(props: GameCanvasProps) {
         sim.ads = false;
         const fwdX = -Math.sin(sim.yaw);
         const fwdZ = -Math.cos(sim.yaw);
-        const resolved = resolvePlayerWorldCollision(sim.x + fwdX * 2.2, sim.z + fwdZ * 2.2, 0.56, getActiveColliders());
+        const resolved = resolvePlayerWorldCollision(sim.x + fwdX * 2.2, sim.z + fwdZ * 2.2, 0.56, getActiveColliders(), sim.y);
         sim.dogActive = true;
         sim.dogX = resolved.x;
         sim.dogZ = resolved.z;
@@ -2374,7 +2499,7 @@ export function GameCanvas(props: GameCanvasProps) {
         sim.tacMode = 'admin_nuke_sat';
         sim.satX = 0;
         sim.satZ = 0;
-        sim.satHeight = 195;
+        sim.satHeight = 255;
         propsRef.current.touchInputRef.current.satPanX = 0;
         propsRef.current.touchInputRef.current.satPanY = 0;
         propsRef.current.touchInputRef.current.satStepX = 0;
@@ -2586,7 +2711,9 @@ export function GameCanvas(props: GameCanvasProps) {
         activeWeaponId === 'qw2' ||
         activeWeaponId === 'starstreak' ||
         activeWeaponId === 'mine' ||
-        activeWeaponId === 'potato';
+        activeWeaponId === 'potato' ||
+        activeWeaponId === 'smoke' ||
+        activeWeaponId === 'grenade';
 
       if (!isInitialClick && semiAuto) {
         return;
@@ -2608,18 +2735,19 @@ export function GameCanvas(props: GameCanvasProps) {
 
       const crouchFactor = sim.crouched || keys.has('ControlLeft') ? 0.58 : 1;
       const adsFactor = sim.ads ? (isSniperWeapon(activeWeaponId) ? 0.05 : 0.38) : 1;
-      const isHeavyGun = isSniperWeapon(activeWeaponId) || spec.splashRadius > 0;
+      const isThrowableItem = activeWeaponId === 'potato' || isGrenadeThrowable(activeWeaponId);
+      const isHeavyGun = isSniperWeapon(activeWeaponId) || (!isThrowableItem && spec.splashRadius > 0);
       const recoilWeight =
-        (activeWeaponId === 'barrett' || spec.splashRadius > 0
+        (activeWeaponId === 'barrett' || (!isThrowableItem && spec.splashRadius > 0)
           ? 0.055
           : isSniperWeapon(activeWeaponId)
           ? 0.045
-          : activeWeaponId === 'potato'
-          ? 0.01
+          : isThrowableItem
+          ? 0.012
           : 0.015) * crouchFactor;
       sim.recoilPitch += recoilWeight;
       sim.recoilKickZ = Math.min(0.14, sim.recoilKickZ + 0.072);
-      sim.trauma = Math.min(1, sim.trauma + (spec.splashRadius > 0 ? 0.44 : activeWeaponId === 'potato' ? 0.06 : 0.17));
+      sim.trauma = Math.min(1, sim.trauma + (!isThrowableItem && spec.splashRadius > 0 ? 0.44 : isThrowableItem ? 0.06 : 0.17));
 
       if (activeWeaponId === 'mine') {
         camera.getWorldDirection(_forward);
@@ -2671,7 +2799,7 @@ export function GameCanvas(props: GameCanvasProps) {
       } else {
         computeCrosshairAimPoint(spec.range, _v3);
       }
-      if (activeWeaponId !== 'potato') {
+      if (!isThrowableItem) {
         if (currentWeaponVm?.visible) {
           triggerMuzzleFlash(_v1, isHeavyGun);
         } else {
@@ -2682,7 +2810,7 @@ export function GameCanvas(props: GameCanvasProps) {
       }
 
       // Eject spinning brass shell casing for ballistic firearms
-      if (spec.splashRadius === 0 && activeWeaponId !== 'potato') {
+      if (spec.splashRadius === 0 && !isThrowableItem) {
         _right.set(Math.cos(sim.yaw), 0, -Math.sin(sim.yaw)).normalize();
         ejectBrassShell(
           _shellSpawnPos.copy(_v1).addScaledVector(_right, 0.08).addScaledVector(_forward, -0.25),
@@ -2695,6 +2823,9 @@ export function GameCanvas(props: GameCanvasProps) {
       _v2.subVectors(_v3, _v1).normalize();
       if (activeWeaponId === 'potato') {
         _v2.y += 0.08;
+        _v2.normalize();
+      } else if (isGrenadeThrowable(activeWeaponId)) {
+        _v2.y += 0.22;
         _v2.normalize();
       }
       const aaLockedTarget = isHomingAaWeapon(activeWeaponId)
@@ -2999,7 +3130,7 @@ export function GameCanvas(props: GameCanvasProps) {
       while (netEventsRef.current.length > 0) {
         const ev = netEventsRef.current.shift()!;
         if (ev.kind === 'fire') {
-          if (ev.weaponId !== 'potato' && !ev.isBomb) {
+          if (ev.weaponId !== 'potato' && !isGrenadeThrowable(ev.weaponId) && !ev.isBomb) {
             spawnParticles(ev.ox, ev.oy, ev.oz, 5, 4.5, 0xfbbf24, 0.55, 0.8);
           }
           const fireDist = Math.hypot(ev.ox - sim.x, ev.oy - sim.y, ev.oz - sim.z);
@@ -3040,13 +3171,21 @@ export function GameCanvas(props: GameCanvasProps) {
             targetRp.flaresUntil = ev.flaresUntil;
           }
         } else if (ev.kind === 'explosion') {
-          const expScale = Math.max(0.75, ev.radius / 7);
-          soundEngine.playExplosion(expScale);
-          spawnMultiStageExplosion(ev.x, ev.y + 0.35, ev.z, ev.radius, ev.style || 'standard');
-          const dist = Math.hypot(ev.x - sim.x, ev.z - sim.z);
-          const traumaDist = Math.max(45, ev.radius * 2.5);
-          if (dist < traumaDist) {
-            sim.trauma = Math.min(1, sim.trauma + (1 - dist / traumaDist) * 0.65);
+          if (ev.style === 'smoke') {
+            const smokeDist = Math.hypot(ev.x - sim.x, ev.y - sim.y, ev.z - sim.z);
+            if (smokeDist < 130) {
+              soundEngine.playSmokeHiss(Math.max(0.08, 1 - smokeDist / 130));
+            }
+            spawnSmokeCloud(ev.x, Math.max(groundHeightAt(ev.x, ev.z) + 0.1, ev.y), ev.z, ev.radius);
+          } else {
+            const expScale = Math.max(0.75, ev.radius / 7);
+            soundEngine.playExplosion(expScale);
+            spawnMultiStageExplosion(ev.x, ev.y + 0.35, ev.z, ev.radius, ev.style || 'standard');
+            const dist = Math.hypot(ev.x - sim.x, ev.z - sim.z);
+            const traumaDist = Math.max(45, ev.radius * 2.5);
+            if (dist < traumaDist) {
+              sim.trauma = Math.min(1, sim.trauma + (1 - dist / traumaDist) * 0.65);
+            }
           }
         } else if (ev.kind === 'evil_eyes_cast') {
           const caster = propsRef.current.remotePlayersRef.current.find((p) => p.id === ev.casterId);
@@ -3189,6 +3328,7 @@ export function GameCanvas(props: GameCanvasProps) {
         snapNukeCamera = true;
       }
 
+      updateOceanWaves(now * 0.001);
       applyWorldFallout(wwiiiActive);
       whiteboxGroup.visible = !wwiiiActive;
       whiteboxGroup.position.y = wwiiiActive ? -50 : groundHeightAt(WHITEBOX_POS.x, WHITEBOX_POS.z);
@@ -3862,6 +4002,98 @@ export function GameCanvas(props: GameCanvasProps) {
         }
 
         const gh = groundHeightAt(nextX, nextZ);
+        if (pr.isGrenade) {
+          if (hitKind === 'player') {
+            pr.vx *= 0.35;
+            pr.vz *= 0.35;
+            pr.vy = Math.min(pr.vy, -0.5);
+          } else if (hitKind === 'world' || nextY <= gh + 0.1) {
+            // Realistic grenade bounce off terrain, roofs, or cover walls while fuse ticks down
+            const bounceDist = Math.hypot(nextX - sim.x, nextY - sim.y, nextZ - sim.z);
+            if (bounceDist < 42 && Math.hypot(pr.vx, pr.vy, pr.vz) > 2.4) {
+              soundEngine.playGrenadeBounce(Math.max(0.1, 1 - bounceDist / 42));
+            }
+            if (nextY <= gh + 0.1) {
+              pr.x = nextX;
+              pr.y = gh + 0.11;
+              pr.z = nextZ;
+              pr.vy = Math.abs(pr.vy) > 1.8 ? Math.min(5.2, Math.abs(pr.vy) * 0.34) : 0;
+              pr.vx *= 0.52;
+              pr.vz *= 0.52;
+            } else if (pr.vy < -1.5 && _hitPoint.y <= pr.y + 0.15) {
+              pr.vy = Math.min(4.8, Math.abs(pr.vy) * 0.34);
+              pr.vx *= 0.54;
+              pr.vz *= 0.54;
+            } else {
+              pr.vx *= -0.42;
+              pr.vz *= -0.42;
+              pr.vy *= 0.55;
+            }
+            if (pr.weaponId === 'smoke') {
+              pr.life = Math.min(pr.life, 0.04);
+            }
+          } else {
+            pr.x = nextX;
+            pr.y = nextY;
+            pr.z = nextZ;
+          }
+          if (pr.life <= 0) {
+            scene.remove(pr.mesh);
+            activeProjectiles.splice(i, 1);
+            const detX = pr.x;
+            const detY = Math.max(groundHeightAt(pr.x, pr.z) + 0.15, pr.y);
+            const detZ = pr.z;
+            if (pr.weaponId === 'smoke') {
+              const sDist = Math.hypot(detX - sim.x, detY - sim.y, detZ - sim.z);
+              if (sDist < 130) {
+                soundEngine.playSmokeHiss(Math.max(0.1, 1 - sDist / 130));
+              }
+              spawnSmokeCloud(detX, detY, detZ, pr.splashRadius);
+              if (pr.isLocalOwned) {
+                propsRef.current.onSendExplosion(
+                  detX,
+                  detY,
+                  detZ,
+                  pr.splashRadius,
+                  'smoke',
+                  false,
+                  'smoke'
+                );
+              }
+            } else {
+              const expScale = Math.max(0.75, pr.splashRadius / 7);
+              soundEngine.playExplosion(expScale);
+              spawnMultiStageExplosion(detX, detY + 0.2, detZ, pr.splashRadius, 'standard');
+              if (pr.isLocalOwned) {
+                sim.trauma = Math.min(1, sim.trauma + 0.52);
+                propsRef.current.onSendExplosion(
+                  detX,
+                  detY,
+                  detZ,
+                  pr.splashRadius,
+                  pr.weaponId,
+                  false,
+                  'standard'
+                );
+                for (const m of minesRef.current) {
+                  if (Math.hypot(m.x - detX, m.y - detY, m.z - detZ) <= pr.splashRadius) {
+                    propsRef.current.onDetonateMine(m.id, m.x, m.y, m.z, true);
+                  }
+                }
+              }
+            }
+            continue;
+          }
+          pr.mesh.position.set(pr.x, pr.y, pr.z);
+          const spinFactor = Math.min(1.4, Math.hypot(pr.vx, pr.vy, pr.vz) / 14);
+          pr.mesh.rotation.x += dt * 10 * spinFactor;
+          pr.mesh.rotation.z += dt * 7 * spinFactor;
+          if (Math.random() < 0.38) {
+            spawnParticles(pr.x, pr.y, pr.z, 1, 0.8, pr.weaponId === 'smoke' ? 0xe2e8f0 : 0x94a3b8, 0.2, 0.4);
+          }
+          continue;
+        }
+
         if (hitKind === 'none' && nextY <= gh + 0.08) {
           hitKind = 'world';
           _hitPoint.set(nextX, gh + 0.08, nextZ);
@@ -3999,6 +4231,38 @@ export function GameCanvas(props: GameCanvasProps) {
         explosionLights[ex.lightIdx].intensity = Math.max(0, ex.peakLightIntensity * (1 - p * 1.35));
       }
 
+      // Step Volumetric 3D Tactical Smoke Clouds (dense expanding tactical concealment dome)
+      for (let i = activeSmokeClouds.length - 1; i >= 0; i--) {
+        const sc = activeSmokeClouds[i];
+        sc.life += dt;
+        const p = Math.min(1, sc.life / sc.maxLife);
+        const slot = smokeCloudPool[sc.poolIdx];
+        if (p >= 1) {
+          slot.group.visible = false;
+          slot.inUse = false;
+          activeSmokeClouds.splice(i, 1);
+          continue;
+        }
+        const bloomIn = Math.min(1, sc.life / 0.95);
+        const bloomEase = 1 - Math.pow(1 - bloomIn, 2.4);
+        const fadeOut = p > 0.78 ? Math.max(0, 1 - (p - 0.78) / 0.22) : 1;
+        const opacity = 0.86 * Math.min(1, sc.life / 0.45) * fadeOut;
+
+        for (let k = 0; k < slot.puffs.length; k++) {
+          const puff = slot.puffs[k];
+          const swirl = sc.life * 0.22 + puff.phase;
+          const r = sc.radius * puff.distRatio * (0.28 + 0.72 * bloomEase) * (1 + Math.max(0, p - 0.72) * 0.35);
+          const wx = puff.dirX * r + Math.cos(swirl) * 0.45 * bloomEase;
+          const wz = puff.dirZ * r + Math.sin(swirl) * 0.45 * bloomEase;
+          const wy = 0.35 + puff.baseY * (0.35 + 0.65 * bloomEase) + Math.sin(swirl * 0.8) * 0.22;
+          const s = puff.baseScale * (0.32 + 0.74 * bloomEase) * (1 + Math.max(0, p - 0.72) * 0.25);
+          puff.mesh.position.set(wx, wy, wz);
+          puff.mesh.rotation.y = swirl * 0.4;
+          puff.mesh.scale.set(s * 1.15, s * 0.92, s * 1.15);
+          puff.mat.opacity = opacity;
+        }
+      }
+
       // Step Dodgeable Evil Eyes Projectiles
       let incomingEvilEye = false;
       for (let i = evilEyeOrbs.length - 1; i >= 0; i--) {
@@ -4073,6 +4337,11 @@ export function GameCanvas(props: GameCanvasProps) {
         soundEngine.stopRemoteVehiclesAudio();
         ensureLocalVehicleMesh('none', false);
         ensureLocalDogMesh(false);
+        for (const sc of activeSmokeClouds) {
+          smokeCloudPool[sc.poolIdx].group.visible = false;
+          smokeCloudPool[sc.poolIdx].inUse = false;
+        }
+        activeSmokeClouds.length = 0;
         flashlight.intensity = 0;
         sim.tacMode = 'none';
         sim.fpvActive = false;
@@ -4342,16 +4611,28 @@ export function GameCanvas(props: GameCanvasProps) {
               }
             }
 
-            const radial = Math.hypot(nextFpvX, nextFpvZ);
-            if (radial > 137) {
-              sim.fpvX = (nextFpvX / radial) * 137;
-              sim.fpvZ = (nextFpvZ / radial) * 137;
-            } else {
-              sim.fpvX = nextFpvX;
-              sim.fpvZ = nextFpvZ;
+            const prevFpvY = sim.fpvY;
+            const fpvRes = resolveEntityWorldCollision3D({
+              x: nextFpvX,
+              y: nextFpvY,
+              z: nextFpvZ,
+              prevY: prevFpvY,
+              radius: 0.48,
+              minYOffset: -0.24,
+              maxYOffset: 0.24,
+              colliders: getActiveColliders(),
+              allowWater: true,
+              maxAirRadius: WORLD_AIRSPACE_RADIUS,
+            });
+            if (fpvArmed && fpvRes.collided) {
+              hitSolidWorld = true;
             }
+
+            sim.fpvX = fpvRes.x;
+            sim.fpvZ = fpvRes.z;
             const fpvGh = groundHeightAt(sim.fpvX, sim.fpvZ);
-            sim.fpvY = fpvArmed ? nextFpvY : Math.max(fpvGh + 3.0, nextFpvY);
+            const fpvSurfaceY = Math.max(SEA_LEVEL_Y + 0.35, fpvGh + 0.45);
+            sim.fpvY = fpvArmed ? fpvRes.y : Math.max(fpvGh + 3.0, fpvRes.y);
 
             let hitEnemyTarget = false;
             if (fpvArmed) {
@@ -4374,7 +4655,7 @@ export function GameCanvas(props: GameCanvasProps) {
               }
             }
 
-            if (hitSolidWorld || hitEnemyTarget || (fpvArmed && sim.fpvY <= fpvGh + 0.45) || nowMs >= sim.fpvExpiresAt) {
+            if (hitSolidWorld || hitEnemyTarget || (fpvArmed && sim.fpvY <= fpvSurfaceY) || nowMs >= sim.fpvExpiresAt) {
               detonateUkFpv(false);
             } else if (now - sim.fpvLastSync > 55) {
               sim.fpvLastSync = now;
@@ -4390,31 +4671,31 @@ export function GameCanvas(props: GameCanvasProps) {
             if (sim.tacMode === 'russia_sat' || sim.tacMode === 'admin_nuke_sat') {
               const panRight = THREE.MathUtils.clamp(strafeIn + (touch.satPanX || 0), -1.5, 1.5);
               const panDown = THREE.MathUtils.clamp(-forwardIn + (touch.satPanY || 0), -1.5, 1.5);
-              const panSpeed = 145 * (sim.satHeight / 195);
+              const panSpeed = 205 * (sim.satHeight / 255);
               if (panRight !== 0 || panDown !== 0 || touch.satStepX || touch.satStepZ) {
                 sim.satX = THREE.MathUtils.clamp(
                   sim.satX + panRight * panSpeed * dt + (touch.satStepX || 0),
-                  -125,
-                  125
+                  -210,
+                  210
                 );
                 sim.satZ = THREE.MathUtils.clamp(
                   sim.satZ + panDown * panSpeed * dt + (touch.satStepZ || 0),
-                  -125,
-                  125
+                  -210,
+                  210
                 );
                 touch.satStepX = 0;
                 touch.satStepZ = 0;
                 sim.lastHudSync = 0;
               }
               if (touch.satZoomDelta) {
-                sim.satHeight = THREE.MathUtils.clamp(sim.satHeight + touch.satZoomDelta, 45, 225);
+                sim.satHeight = THREE.MathUtils.clamp(sim.satHeight + touch.satZoomDelta, 50, 350);
                 touch.satZoomDelta = 0;
                 sim.lastHudSync = 0;
               }
               if (touch.satResetPressed) {
                 sim.satX = 0;
                 sim.satZ = 0;
-                sim.satHeight = 195;
+                sim.satHeight = 255;
                 touch.satResetPressed = false;
                 sim.lastHudSync = 0;
               }
@@ -4424,6 +4705,7 @@ export function GameCanvas(props: GameCanvasProps) {
               (keys.has('Space') ? 1 : 0) -
               (keys.has('KeyC') || keys.has('ControlLeft') ? 1 : 0);
 
+            const prevVehicleY = vehicleState.y;
             vehicleState.yaw = sim.yaw;
             vehicleState.pitch = sim.pitch;
             stepVehiclePhysics(
@@ -4440,25 +4722,78 @@ export function GameCanvas(props: GameCanvasProps) {
               dt
             );
 
-            // Ground vehicles (RC Bot, T-90 Panzer, Russian Nuclear Handler, Gendarmerie 4x4) respect active world colliders
-            if (
+            // Solid 3D obstacle collision enforcement for ALL ground vehicles, drones, helicopters & jets
+            const isGroundVehicle =
               localVehicleId === 'kamikaze_car' ||
               localVehicleId === 't90' ||
               localVehicleId === 'nuclear_truck' ||
-              localVehicleId === 'gendarmerie_4x4'
-            ) {
-              const colR =
-                localVehicleId === 'kamikaze_car'
-                  ? 0.72
+              localVehicleId === 'gendarmerie_4x4';
+            const colR = isGroundVehicle
+              ? localVehicleId === 'kamikaze_car'
+                ? 0.72
+                : localVehicleId === 'gendarmerie_4x4'
+                  ? 1.65
+                  : localVehicleId === 't90'
+                    ? 2.35
+                    : 2.6
+              : vSpec.category === 'drone'
+                ? 1.35
+                : vSpec.category === 'helicopter'
+                  ? 3.0
+                  : 3.4;
+            const colMinYOff = isGroundVehicle
+              ? 0.05
+              : vSpec.category === 'drone'
+                ? -0.55
+                : vSpec.category === 'helicopter'
+                  ? -1.1
+                  : -1.0;
+            const colMaxYOff = isGroundVehicle
+              ? localVehicleId === 'nuclear_truck'
+                ? 3.5
+                : localVehicleId === 't90'
+                  ? 2.6
                   : localVehicleId === 'gendarmerie_4x4'
-                    ? 1.65
-                    : localVehicleId === 't90'
-                      ? 2.35
-                      : 2.6;
-              const resolved = resolvePlayerWorldCollision(vehicleState.x, vehicleState.z, colR, getActiveColliders());
-              vehicleState.x = resolved.x;
-              vehicleState.z = resolved.z;
+                    ? 2.2
+                    : 1.0
+              : vSpec.category === 'drone'
+                ? 0.75
+                : vSpec.category === 'helicopter'
+                  ? 2.3
+                  : 1.8;
+
+            const resolved3D = resolveEntityWorldCollision3D({
+              x: vehicleState.x,
+              y: vehicleState.y,
+              z: vehicleState.z,
+              prevY: prevVehicleY,
+              vx: vehicleState.vx,
+              vy: vehicleState.vy,
+              vz: vehicleState.vz,
+              radius: colR,
+              minYOffset: colMinYOff,
+              maxYOffset: colMaxYOff,
+              colliders: getActiveColliders(),
+              allowWater: !isGroundVehicle,
+              maxAirRadius:
+                vSpec.category === 'jet'
+                  ? WORLD_AIRSPACE_RADIUS
+                  : vSpec.category === 'helicopter'
+                    ? 265
+                    : 255,
+            });
+            vehicleState.x = resolved3D.x;
+            vehicleState.z = resolved3D.z;
+            vehicleState.vx = resolved3D.vx;
+            vehicleState.vy = resolved3D.vy;
+            vehicleState.vz = resolved3D.vz;
+            if (isGroundVehicle) {
               vehicleState.y = groundHeightAt(vehicleState.x, vehicleState.z);
+            } else {
+              vehicleState.y = resolved3D.y;
+              if (resolved3D.collided) {
+                vehicleState.airspeed = Math.max(vSpec.minSpeed, vehicleState.airspeed * 0.9);
+              }
             }
 
             // Ground vehicle ram / crush collision check for T-90 Panzer, Nuclear Handler & Gendarmerie 4x4
@@ -4542,7 +4877,7 @@ export function GameCanvas(props: GameCanvasProps) {
               sim.currentSpeed = 0;
             }
 
-            const resolved = resolvePlayerWorldCollision(sim.x, sim.z, 0.88, getActiveColliders());
+            const resolved = resolvePlayerWorldCollision(sim.x, sim.z, 0.88, getActiveColliders(), sim.y);
             sim.x = resolved.x;
             sim.z = resolved.z;
 
@@ -4676,15 +5011,15 @@ export function GameCanvas(props: GameCanvasProps) {
           scene.fog.density =
             sim.tacMode === 'russia_sat' || sim.tacMode === 'admin_nuke_sat'
               ? wwiiiActive
-                ? 0.0022
-                : 0.0012
+                ? 0.0018
+                : 0.001
               : sim.tacMode === 'usa_uav'
               ? wwiiiActive
-                ? 0.004
-                : 0.003
+                ? 0.0032
+                : 0.0022
               : wwiiiActive
-              ? 0.0115
-              : 0.0082;
+              ? 0.0068
+              : 0.0046;
         }
 
         if (nukeFlightState.active) {
@@ -5130,7 +5465,7 @@ export function GameCanvas(props: GameCanvasProps) {
             tacMode: sim.tacMode,
             satX: Math.round(sim.satX),
             satZ: Math.round(sim.satZ),
-            satZoom: Number((195 / Math.max(45, sim.satHeight)).toFixed(1)),
+            satZoom: Number((255 / Math.max(50, sim.satHeight)).toFixed(1)),
             fpvActive: sim.fpvActive,
             fpvRemainingSec: sim.fpvActive
               ? Math.max(0, Math.ceil((sim.fpvExpiresAt - nowMs) / 1000))

@@ -208,7 +208,7 @@ export function createLocalCompanion(owner: NetworkPlayer, now = Date.now()): Ne
   const fwdZ = -Math.cos(owner.yaw);
   const spawnX = owner.x + fwdX * 2.2;
   const spawnZ = owner.z + fwdZ * 2.2;
-  const resolved = resolvePlayerWorldCollision(spawnX, spawnZ, 0.52, ARENA_COLLIDERS);
+  const resolved = resolvePlayerWorldCollision(spawnX, spawnZ, 0.52, ARENA_COLLIDERS, owner.y);
   return {
     id: `dog_${owner.id}`,
     ownerId: owner.id,
@@ -245,7 +245,7 @@ export function stepRemoteRobotDog(
     const step = Math.min(1, mag) * speed * dt;
     const nextX = dog.x + (moveX / mag) * step;
     const nextZ = dog.z + (moveZ / mag) * step;
-    const resolved = resolvePlayerWorldCollision(nextX, nextZ, 0.56, ARENA_COLLIDERS);
+    const resolved = resolvePlayerWorldCollision(nextX, nextZ, 0.56, ARENA_COLLIDERS, dog.y);
     dog.x = resolved.x;
     dog.z = resolved.z;
     dog.moving = true;

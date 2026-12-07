@@ -1732,7 +1732,7 @@ export default function App() {
                 Boolean(p.isHomingAa) &&
                 (me.vehicleId === 'f35' || me.vehicleId === 'su57') &&
                 Date.now() < (me.flaresUntil || 0);
-              if (!flaredJetSafe && dist <= er && Number(p.damage) > 0) {
+              if (style !== 'smoke' && !flaredJetSafe && dist <= er && Number(p.damage) > 0) {
                 const falloff = computeBlastFalloff(dist, er);
                 applyLocalDamage(
                   Math.round(Number(p.damage) * falloff),
@@ -1741,7 +1741,7 @@ export default function App() {
                 );
               }
               const ownFpv = me.inFpvDrone ? fpvDronesRef.current.find((d) => d.ownerId === me.id) : null;
-              if (ownFpv && Math.hypot(ownFpv.x - ex, ownFpv.y - ey, ownFpv.z - ez) <= Math.max(er, 5.5)) {
+              if (style !== 'smoke' && ownFpv && Math.hypot(ownFpv.x - ex, ownFpv.y - ey, ownFpv.z - ez) <= Math.max(er, 5.5)) {
                 me.inFpvDrone = false;
                 fpvDronesRef.current = fpvDronesRef.current.filter((d) => d.ownerId !== me.id);
                 netEventsRef.current.push({ kind: 'fpv_ended', reason: 'destroyed' });
@@ -2219,9 +2219,12 @@ export default function App() {
           if (vId !== 'none' && !isSecondary && !vSpec.isKamikaze) {
             return;
           }
-          const dmg = isVehicleBlast
-            ? computeVehicleWeaponDamage(vId, Boolean(isSecondary), 'none')
-            : computeWeaponDamage(weaponId, 'none', 0);
+          const dmg =
+            weaponId === 'smoke'
+              ? 0
+              : isVehicleBlast
+                ? computeVehicleWeaponDamage(vId, Boolean(isSecondary), 'none')
+                : computeWeaponDamage(weaponId, 'none', 0);
           queueArenaEvent('explosion', {
             attackerId: me?.id || 'local',
             x,
@@ -2230,7 +2233,7 @@ export default function App() {
             radius,
             damage: dmg,
             isHomingAa: vId === 'none' && (weaponId === 'igla' || weaponId === 'aa' || weaponId === 'qw2' || weaponId === 'starstreak'),
-            style: style || (vId !== 'none' ? vSpec.explosionStyle || 'standard' : 'standard'),
+            style: weaponId === 'smoke' ? 'smoke' : style || (vId !== 'none' ? vSpec.explosionStyle || 'standard' : 'standard'),
             source: isVehicleBlast
               ? Boolean(isSecondary)
                 ? vId === 'su30'

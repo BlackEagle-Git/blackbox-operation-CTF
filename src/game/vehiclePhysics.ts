@@ -1,5 +1,6 @@
 import { VEHICLES } from './rules.ts';
 import type { VehicleId } from './types.ts';
+import { clampGroundToIslandShore, WORLD_AIRSPACE_RADIUS } from './worldLayout.ts';
 
 export interface VehiclePhysicsState {
   x: number;
@@ -115,9 +116,9 @@ export function stepVehiclePhysics(
     const bankTurnRate = Math.sin(state.bankRoll) * spec.turnRate * (1.25 / Math.sqrt(speedRatio));
     state.yaw += bankTurnRate * dt;
 
-    // Gentle auto-turnback inside outer airspace perimeter so jets circle naturally back over combat zone
+    // Gentle auto-turnback over surrounding sea perimeter so jets circle naturally back over the island
     const distFromCenter = Math.hypot(state.x, state.z);
-    if (distFromCenter > 195) {
+    if (distFromCenter > WORLD_AIRSPACE_RADIUS - 30) {
       const toCenterYaw = Math.atan2(-(-state.x), -(-state.z)); // Three.js forward is (-sin(yaw), -cos(yaw))
       let diff = ((toCenterYaw - state.yaw + Math.PI) % (Math.PI * 2)) - Math.PI;
       if (diff < -Math.PI) diff += Math.PI * 2;
@@ -138,6 +139,11 @@ export function stepVehiclePhysics(
     state.x += state.vx * dt;
     state.y += state.vy * dt;
     state.z += state.vz * dt;
+    const jetDist = Math.hypot(state.x, state.z);
+    if (jetDist > WORLD_AIRSPACE_RADIUS) {
+      state.x *= WORLD_AIRSPACE_RADIUS / jetDist;
+      state.z *= WORLD_AIRSPACE_RADIUS / jetDist;
+    }
     state.visualPitch = damp(state.visualPitch, state.pitch, 10, dt);
 
     const nextGround = groundAt(state.x, state.z);
@@ -183,10 +189,11 @@ export function stepVehiclePhysics(
 
     const nextGround = groundAt(state.x, state.z);
     state.y = clamp(state.y, nextGround + spec.minAltitude, nextGround + spec.maxAltitude);
+    const heliAirLim = 265;
     const r = Math.hypot(state.x, state.z);
-    if (r > 175) {
-      state.x *= 175 / r;
-      state.z *= 175 / r;
+    if (r > heliAirLim) {
+      state.x *= heliAirLim / r;
+      state.z *= heliAirLim / r;
     }
     void accelRate;
     return;
@@ -225,10 +232,11 @@ export function stepVehiclePhysics(
 
     const nextGround = groundAt(state.x, state.z);
     state.y = clamp(state.y, nextGround + spec.minAltitude, nextGround + spec.maxAltitude);
+    const droneAirLim = 255;
     const r = Math.hypot(state.x, state.z);
-    if (r > 168) {
-      state.x *= 168 / r;
-      state.z *= 168 / r;
+    if (r > droneAirLim) {
+      state.x *= droneAirLim / r;
+      state.z *= droneAirLim / r;
     }
     return;
   }
@@ -280,13 +288,11 @@ export function stepVehiclePhysics(
   const wheelRadius = isNukeTruck ? 0.72 : isTank ? 0.48 : isGendarmerie ? 0.42 : 0.22;
   state.wheelAngle += (state.airspeed / wheelRadius) * dt;
 
-  // Keep heavy ground armor inside combat arena perimeter (137m)
-  const boundR = isNukeTruck ? 131 : isTank ? 133 : isGendarmerie ? 134 : 136;
-  const r = Math.hypot(state.x, state.z);
-  if (r > boundR) {
-    state.x *= boundR / r;
-    state.z *= boundR / r;
-  }
+  // Keep ground vehicles on dry island / beach shoreline (cannot drive into deep ocean water)
+  const footprintR = isNukeTruck ? 2.6 : isTank ? 2.35 : isGendarmerie ? 1.65 : 0.72;
+  const clamped = clampGroundToIslandShore(state.x, state.z, footprintR);
+  state.x = clamped.x;
+  state.z = clamped.z;
 
   // Compute terrain slope pitch & roll alignment over vehicle footprint
   const halfLen = isNukeTruck ? 4.4 : isTank ? 2.6 : isGendarmerie ? 2.15 : 0.7;

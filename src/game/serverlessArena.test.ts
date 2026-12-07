@@ -10,10 +10,10 @@ import {
 } from './serverlessArena.ts';
 import { ARMOR_MAX, CHINA_ROBOT_DOG_MAX_HP } from './rules.ts';
 
-test('serverlessArena initializes all 18 random supply crates and 4 campfires and handles pickup + respawn', () => {
+test('serverlessArena initializes all 18 random supply crates and 6 campfires and handles pickup + respawn', () => {
   const pickups = createInitialArenaPickups();
-  assert.equal(pickups.length, 22);
-  assert.equal(pickups.filter((p) => p.type === 'campfire').length, 4);
+  assert.equal(pickups.length, 24);
+  assert.equal(pickups.filter((p) => p.type === 'campfire').length, 6);
   assert.equal(pickups.filter((p) => p.type === 'armor').length, 6);
   assert.equal(pickups.filter((p) => p.type === 'ammo').length, 8);
   assert.equal(pickups.filter((p) => p.type === 'medkit').length, 4);

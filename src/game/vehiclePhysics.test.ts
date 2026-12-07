@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createInitialVehicleState, stepVehiclePhysics } from './vehiclePhysics.ts';
 import { VEHICLES } from './rules.ts';
+import { groundHeightAt, SEA_LEVEL_Y } from './worldLayout.ts';
 
 const flatGround = () => 0;
 const slopedGround = (x: number, z: number) => x * 0.1 + z * 0.05;
@@ -57,7 +58,7 @@ test('drones retain agile forward, backward, and strafe flight capability', () =
   assert.ok(drone.z > 10, 'Drone should be able to fly backward cleanly unlike fixed-wing jets');
 });
 
-test('ground RC bot, T-90 Panzer, Russian Nuclear Handler, and Gendarmerie 4x4 drive, steer, reverse, and align to terrain slope', () => {
+test('ground RC bot, T-90 Panzer, Russian Nuclear Handler, and Gendarmerie 4x4 drive, steer, reverse, align to slope, and stop at beach shoreline', () => {
   for (const vid of ['kamikaze_car', 't90', 'nuclear_truck', 'gendarmerie_4x4'] as const) {
     const state = createInitialVehicleState(vid, 0, 0, 0, 0);
     // 1. Drive forward straight along -Z and conform to terrain slope
@@ -81,4 +82,11 @@ test('ground RC bot, T-90 Panzer, Russian Nuclear Handler, and Gendarmerie 4x4 d
     }
     assert.ok(state.airspeed < -1, `${vid} should support reverse gear`);
   }
+
+  // 4. Driving off into outer beach stops cleanly before deep sea water
+  const jeep = createInitialVehicleState('gendarmerie_4x4', 0, 0, -185, 0);
+  for (let i = 0; i < 80; i++) {
+    stepVehiclePhysics(jeep, 'gendarmerie_4x4', { forwardIn: 1, strafeIn: 0, ascendIn: 0, boost: true }, groundHeightAt, 0.03);
+  }
+  assert.ok(groundHeightAt(jeep.x, jeep.z) >= SEA_LEVEL_Y + 0.2, 'Ground vehicle must stop on beach shoreline above deep sea');
 });
